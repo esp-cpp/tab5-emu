@@ -38,6 +38,8 @@ void pd_reset(void);
 /// save (save != 0) or load a state file; 0 on success
 int pd_state(const char *path, int save);
 void pd_deinit(void);
+/// (profile builds) the recompiler's blocks and the SH-2s' memory, to files
+void pd_dump_debug(void);
 
 /// The SH-2s on a thread of the platform's (another core): pd_par_start()
 /// once the 32X is running (from the emulation thread, between frames),

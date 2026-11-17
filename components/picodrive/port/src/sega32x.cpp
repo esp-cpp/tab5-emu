@@ -83,9 +83,11 @@ uint16_t pad_bits() {
 #if PD_PROFILE
 } // namespace
 extern "C" unsigned int pd_stat_sh2_cycles[3];
-extern "C" unsigned int pd_stat_par[12];
+extern "C" unsigned int pd_stat_par[16];
 extern "C" unsigned int pd_stat_acc[2][0x100];
 std::atomic<uint32_t> g_sh2_idle_cycles{0}, g_sh2_sleep_cycles{0}, g_md_frame_cycles{0};
+// the SH-2 thread's instructions per cycle while it works
+std::atomic<uint32_t> g_sh2_work_cycles{0}, g_sh2_work_insns{0};
 extern "C" unsigned int pd_stat_clock(void) { return esp_cpu_get_cycle_count(); }
 namespace {
 #endif
@@ -119,10 +121,17 @@ void perf_report(uint64_t now) {
                       pd_stat_par[5] / n, pd_stat_par[6] * us_per / 1000, g_sh2_idle_cycles.exchange(0) * us_per / 1000,
                       g_sh2_sleep_cycles.exchange(0) * us_per / 1000, g_md_frame_cycles.exchange(0) * us_per / 1000,
                       vs.convert_us / 1000.0 / n, vs.blit_us / 1000.0 / n);
-  line += fmt::format("[32x perf]   catch-up={:.1f}ms park={:.1f}ms | frame syncs: lag avg={} max={} (m68k cycles)\n",
+  line += fmt::format("[32x perf]   catch-up={:.1f}ms park={:.1f}ms | frame syncs: lag avg={} max={} (m68k cycles) | "
+                      "queued writes={}/frame full={}\n",
                       pd_stat_par[9] * us_per / 1000, pd_stat_par[8] * us_per / 1000,
-                      pd_stat_par[5] ? pd_stat_par[11] / pd_stat_par[5] : 0, pd_stat_par[10]);
+                      pd_stat_par[5] ? pd_stat_par[11] / pd_stat_par[5] : 0, pd_stat_par[10], pd_stat_par[12] / n,
+                      pd_stat_par[13]);
   memset(pd_stat_par, 0, sizeof(pd_stat_par));
+  {
+    const uint32_t wc = g_sh2_work_cycles.exchange(0), wi = g_sh2_work_insns.exchange(0);
+    line += fmt::format("[32x perf]   sh2 thread working {:.1f}ms/frame at {:.2f} insns/cycle\n", wc * us_per / 1000,
+                        wc ? double(wi) / wc : 0.0);
+  }
   {
     // the 68k's busiest 32X registers (a15000 + offset)
     std::vector<std::pair<uint32_t, int>> top;
@@ -147,51 +156,58 @@ void perf_report(uint64_t now) {
 } // namespace
 
 /////////////////////////////////////////////////////////////////////////////
-// Sampling profiler (idf.py -DPD_PROFILE=1 build): core 0's PC at each tick,
-// recompiled SH-2 code as one bucket; /sdcard/saves/32x_prof.txt at the end
+// Sampling profiler (idf.py -DPD_PROFILE=1 build): each core's PC at each
+// tick while it runs the game's task there (core 0: the SH-2s, core 1: the
+// rest), recompiled code included; /sdcard/saves/32x_prof.txt at the end,
+// with the hot recompiled code (32x_tc.bin) and its blocks (pd_dump_debug)
 /////////////////////////////////////////////////////////////////////////////
 #if PD_PROFILE
 #include <esp_freertos_hooks.h>
 #include <riscv/csr.h>
 namespace {
-constexpr int PROF_SLOTS = 4096;
+constexpr int PROF_SLOTS = 16384;
 struct ProfSlot {
-  uint32_t pc, count;
+  uint32_t key, count; // key: pc | core
 };
 ProfSlot *g_prof = nullptr;
-volatile uint32_t g_prof_total = 0, g_prof_drc = 0, g_prof_other_task = 0, g_prof_dropped = 0;
+struct ProfCore {
+  volatile uint32_t total, drc, other_task, dropped;
+};
+ProfCore g_prof_core[2];
 volatile bool g_prof_on = false;
-TaskHandle_t g_prof_task = nullptr;
+TaskHandle_t g_prof_task[2] = {};
 uint32_t g_prof_tc0 = 0, g_prof_tc1 = 0;
 
-void IRAM_ATTR prof_tick() {
+void IRAM_ATTR prof_sample(int core) {
   if (!g_prof_on)
     return;
-  g_prof_total = g_prof_total + 1;
-  if (xTaskGetCurrentTaskHandle() != g_prof_task) {
-    g_prof_other_task = g_prof_other_task + 1;
+  auto &c = g_prof_core[core];
+  c.total = c.total + 1;
+  if (!g_prof_task[core] || xTaskGetCurrentTaskHandle() != g_prof_task[core]) {
+    c.other_task = c.other_task + 1;
     return;
   }
   const uint32_t pc = RV_READ_CSR(mepc);
-  if (pc >= g_prof_tc0 && pc < g_prof_tc1) {
-    g_prof_drc = g_prof_drc + 1;
-    return;
-  }
-  const uint32_t h = (pc >> 1) * 2654435761u;
-  for (int i = 0; i < 8; i++) {
+  if (pc >= g_prof_tc0 && pc < g_prof_tc1)
+    c.drc = c.drc + 1;
+  const uint32_t key = pc | core;
+  const uint32_t h = (key >> 1) * 2654435761u;
+  for (int i = 0; i < 16; i++) {
     auto &s = g_prof[(h + i) & (PROF_SLOTS - 1)];
-    if (s.pc == pc) {
+    if (s.key == key) {
       s.count++;
       return;
     }
-    if (!s.pc) {
-      s.pc = pc;
+    if (!s.key) {
+      s.key = key;
       s.count = 1;
       return;
     }
   }
-  g_prof_dropped = g_prof_dropped + 1;
+  c.dropped = c.dropped + 1;
 }
+void IRAM_ATTR prof_tick0() { prof_sample(0); }
+void IRAM_ATTR prof_tick1() { prof_sample(1); }
 
 void prof_start() {
   static bool registered = false;
@@ -200,10 +216,10 @@ void prof_start() {
   if (!g_prof)
     return;
   memset(g_prof, 0, PROF_SLOTS * sizeof(ProfSlot));
-  g_prof_total = g_prof_drc = g_prof_other_task = g_prof_dropped = 0;
-  g_prof_task = xTaskGetCurrentTaskHandle();
+  memset((void *)g_prof_core, 0, sizeof(g_prof_core));
   if (!registered) {
-    esp_register_freertos_tick_hook_for_cpu(prof_tick, 0);
+    esp_register_freertos_tick_hook_for_cpu(prof_tick0, 0);
+    esp_register_freertos_tick_hook_for_cpu(prof_tick1, 1);
     registered = true;
   }
   g_prof_on = true;
@@ -215,12 +231,40 @@ void prof_dump() {
     return;
   std::sort(g_prof, g_prof + PROF_SLOTS, [](const ProfSlot &a, const ProfSlot &b) { return a.count > b.count; });
   if (FILE *f = fopen("/sdcard/saves/32x_prof.txt", "w")) {
-    fprintf(f, "total %lu drc %lu other_task %lu dropped %lu\n", (unsigned long)g_prof_total,
-            (unsigned long)g_prof_drc, (unsigned long)g_prof_other_task, (unsigned long)g_prof_dropped);
+    for (int c = 0; c < 2; c++)
+      fprintf(f, "core %d total %lu drc %lu other_task %lu dropped %lu\n", c, (unsigned long)g_prof_core[c].total,
+              (unsigned long)g_prof_core[c].drc, (unsigned long)g_prof_core[c].other_task,
+              (unsigned long)g_prof_core[c].dropped);
+    fprintf(f, "tcache %08lx %08lx\n", (unsigned long)g_prof_tc0, (unsigned long)g_prof_tc1);
     for (int i = 0; i < PROF_SLOTS && g_prof[i].count; i++)
-      fprintf(f, "%08lx %lu\n", (unsigned long)g_prof[i].pc, (unsigned long)g_prof[i].count);
+      fprintf(f, "%08lx %d %lu\n", (unsigned long)(g_prof[i].key & ~1u), (int)(g_prof[i].key & 1),
+              (unsigned long)g_prof[i].count);
     fclose(f);
   }
+  // the recompiled code around the hot spots, and the generated helpers at
+  // the start of the cache: records of (address, 2 KB)
+  if (FILE *f = fopen("/sdcard/saves/32x_tc.bin", "wb")) {
+    std::vector<uint32_t> pages;
+    for (uint32_t a = g_prof_tc0; a < g_prof_tc0 + 16 * 1024 && a < g_prof_tc1; a += 2048)
+      pages.push_back(a);
+    for (int i = 0; i < PROF_SLOTS && g_prof[i].count >= 2; i++) {
+      const uint32_t pc = g_prof[i].key & ~1u;
+      if (pc < g_prof_tc0 || pc >= g_prof_tc1)
+        continue;
+      const uint32_t pg = g_prof_tc0 + ((pc - g_prof_tc0) & ~2047u);
+      for (uint32_t a : {pg - 2048, pg, pg + 2048})
+        if (a >= g_prof_tc0 && a + 2048 <= g_prof_tc1)
+          pages.push_back(a);
+    }
+    std::sort(pages.begin(), pages.end());
+    pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
+    for (uint32_t a : pages) {
+      fwrite(&a, 4, 1, f);
+      fwrite(reinterpret_cast<const void *>(a), 1, 2048, f);
+    }
+    fclose(f);
+  }
+  pd_dump_debug();
   heap_caps_free(g_prof);
   g_prof = nullptr;
 }
@@ -248,7 +292,17 @@ void sh2_task(void *) {
   uint32_t idle_since = 0;
 #endif
   while (!g_sh2_quit.load(std::memory_order_relaxed)) {
+#if PD_PROFILE
+    const uint32_t w0 = esp_cpu_get_cycle_count(), i0 = RV_READ_CSR(minstret);
+    const int worked = pd_par_work();
+    if (worked) {
+      g_sh2_work_cycles += esp_cpu_get_cycle_count() - w0;
+      g_sh2_work_insns += RV_READ_CSR(minstret) - i0;
+    }
+    if (worked) {
+#else
     if (pd_par_work()) {
+#endif
 #if PD_PROFILE
       if (idle)
         g_sh2_idle_cycles += esp_cpu_get_cycle_count() - idle_since;
@@ -488,6 +542,8 @@ bool init_32x(const std::string &rom_path) {
     fmt::print("32x: one core (sh2 task {}, md task {})\n", g_sh2_task != nullptr, g_md_task != nullptr);
   g_initialized = true;
 #if PD_PROFILE
+  g_prof_task[0] = g_sh2_task ? g_sh2_task : xTaskGetCurrentTaskHandle();
+  g_prof_task[1] = g_md_task;
   prof_start();
 #endif
   fmt::print("32x: '{}' loaded ({}), psram free {}, internal free {}\n", rom_path, pd_is_pal() ? "PAL" : "NTSC",
@@ -571,9 +627,6 @@ void deinit_32x() {
   if (!g_initialized)
     return;
   g_initialized = false;
-#if PD_PROFILE
-  prof_dump();
-#endif
   if (FILE *f = fopen("/sdcard/saves/32x_perf.txt", "w")) {
     fputs(g_perf_log.c_str(), f);
     fclose(f);
@@ -581,6 +634,9 @@ void deinit_32x() {
   std::string().swap(g_perf_log); // (its buffer too: it would split the PSRAM heap)
   stop_sh2_task();
   stop_md_task();
+#if PD_PROFILE
+  prof_dump(); // (with the cores' tasks gone: it walks the recompiler's tables)
+#endif
   pd_deinit();
   if (!g_tcache_in_arena)
     heap_caps_free(g_tcache);

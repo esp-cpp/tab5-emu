@@ -124,6 +124,26 @@ int pd_par_work(void) { return 0; }
 int pd_par_pending(void) { return 0; }
 #endif
 
+#ifdef PD_SH2_STATS
+void sh2_drc_dump_blocks(FILE *f);
+
+void pd_dump_debug(void) {
+  // for the profile: the translated blocks, and the SH-2s' memory to
+  // disassemble them from (SDRAM and each SH-2's data array)
+  FILE *f = fopen("/sdcard/saves/32x_blocks.txt", "w");
+  if (f) {
+    sh2_drc_dump_blocks(f);
+    fclose(f);
+  }
+  if (Pico32xMem && (f = fopen("/sdcard/saves/32x_sdram.bin", "wb"))) {
+    fwrite(Pico32xMem->sdram, 1, sizeof(Pico32xMem->sdram), f);
+    fwrite(msh2.data_array, 1, sizeof(msh2.data_array), f);
+    fwrite(ssh2.data_array, 1, sizeof(ssh2.data_array), f);
+    fclose(f);
+  }
+}
+#endif
+
 void pd_deinit(void) {
   pd_par_stop();
   if (pd_loaded) {
