@@ -19,6 +19,8 @@ idf_build_set_property(COMPILE_OPTIONS "-Wno-error=missing-field-initializers" A
 set(JK_COMPONENTS "jk")
 ### GENESIS (gwenesis, shared with esp-box-emu) ###
 set(GENESIS_COMPONENTS genesis shared_memory)
+### Sega 32X (PicoDrive) ###
+set(SEGA32X_COMPONENTS picodrive)
 ### SNES (snes9x2005) ###
 set(SNES_COMPONENTS snes)
 ### GBA (gpSP) ###
@@ -51,6 +53,9 @@ if(JK_COMPONENTS)
 endif()
 if(GENESIS_COMPONENTS)
   add_compile_definitions(ENABLE_GENESIS)
+endif()
+if(SEGA32X_COMPONENTS)
+  add_compile_definitions(ENABLE_32X)
 endif()
 if(SNES_COMPONENTS)
   add_compile_definitions(ENABLE_SNES)
@@ -93,6 +98,7 @@ endif()
 set(GAME_COMPONENTS
   ${JK_COMPONENTS}
   ${GENESIS_COMPONENTS}
+  ${SEGA32X_COMPONENTS}
   ${SNES_COMPONENTS}
   ${GBA_COMPONENTS}
   ${MGS_COMPONENTS}

@@ -1,0 +1,105 @@
+#include "pd_port.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <pico/pico_int.h>
+
+static int pd_width = 320, pd_height = 224, pd_start_line = 8;
+static int16_t pd_sound[2 * 2048];
+static pd_audio_cb pd_audio;
+static int pd_loaded;
+
+void lprintf(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vprintf(fmt, ap);
+  va_end(ap);
+}
+
+// no Mega CD here: its audio tracks never play
+int mp3_get_bitrate(void *f, int size) { return -1; }
+void mp3_start_play(void *f, int pos) {}
+void mp3_update(s32 *buffer, int length, int stereo) {}
+int ogg_get_length(void *f) { return -1; }
+void ogg_start_play(void *f, int sample_offset) {}
+void ogg_stop_play(void) {}
+void ogg_update(s32 *buffer, int length, int stereo) {}
+
+void emu_video_mode_change(int start_line, int line_count, int start_col, int col_count) {
+  pd_start_line = start_line;
+  pd_height = line_count;
+  pd_width = col_count;
+}
+
+void emu_32x_startup(void) {
+  // the 32X renderer composes both layers into the RGB565 frame in one pass,
+  // the MD layer kept as palette indices (PicoDrive's RGB mode converts every
+  // MD line to RGB first, then overlays the 32X layer: twice the pixel work)
+  PicoDrawSetOutFormat(PDF_8BIT, 0);
+}
+
+static void pd_write_sound(int len) {
+  if (pd_audio)
+    pd_audio(PicoIn.sndOut, len / 4); // len: bytes of stereo s16
+}
+
+int pd_init(int sound_rate, pd_audio_cb audio) {
+  pd_audio = audio;
+  PicoIn.opt = POPT_EN_STEREO | POPT_EN_FM | POPT_EN_PSG | POPT_EN_Z80 | POPT_EN_32X |
+               POPT_EN_PWM | POPT_ACC_SPRITES | POPT_DIS_32C_BORDER;
+#ifdef DRC_SH2
+  PicoIn.opt |= POPT_EN_DRC;
+#endif
+  PicoIn.sndRate = sound_rate;
+  PicoIn.autoRgnOrder = 0x184; // US, EU, JP
+  PicoInit();
+  PicoSetInputDevice(0, PICO_INPUT_PAD_6BTN);
+  PicoSetInputDevice(1, PICO_INPUT_PAD_3BTN);
+  return 0;
+}
+
+int pd_load(const char *path) {
+  enum media_type_e type = PicoLoadMedia(path, NULL, 0, NULL, NULL, NULL, NULL);
+  if (type != PM_MD_CART) {
+    printf("pd: can't load %s (%d)\n", path, type);
+    return -1;
+  }
+  PicoDrawSetOutFormat(PDF_RGB555, 0);
+  PicoLoopPrepare();
+  PicoIn.writeSound = pd_write_sound;
+  PicoIn.sndOut = pd_sound;
+  PsndRerate(0);
+  pd_loaded = 1;
+  return 0;
+}
+
+int pd_is_32x(void) { return (PicoIn.AHW & PAHW_32X) != 0; }
+
+int pd_is_pal(void) { return Pico.m.pal; }
+
+void pd_run_frame(uint16_t pad, uint16_t *frame) {
+  PicoIn.pad[0] = pad;
+  PicoIn.skipFrame = frame == NULL;
+  if (frame) // drawn lines land at the top of the frame
+    PicoDrawSetOutBuf(frame - pd_start_line * PD_MAX_WIDTH, PD_MAX_WIDTH * 2);
+  PicoFrame();
+}
+
+void pd_video_size(int *width, int *height) {
+  *width = pd_width;
+  *height = pd_height;
+}
+
+void pd_reset(void) { PicoReset(); }
+
+int pd_state(const char *path, int save) { return PicoState(path, save); }
+
+void pd_deinit(void) {
+  if (pd_loaded) {
+    PicoCartUnload();
+    pd_loaded = 0;
+  }
+  PicoExit();
+}

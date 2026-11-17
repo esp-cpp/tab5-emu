@@ -15,6 +15,7 @@
 #include "nes_cart.hpp"
 #include "pico8_cart.hpp"
 #include "scummvm_cart.hpp"
+#include "sega32x_cart.hpp"
 #include "sms_cart.hpp"
 #include "snes_cart.hpp"
 #include "tpm_cart.hpp"
@@ -100,6 +101,9 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info) {
   case Emulator::SEGA_MEGA_DRIVE:
     return std::make_unique<GenesisCart>(Cart::Config{
         .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO});
+  case Emulator::SEGA_32X:
+    return std::make_unique<Sega32xCart>(Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}); // the core loads the ROM
   case Emulator::PICO8:
     return std::make_unique<Pico8Cart>(Cart::Config{
         .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO});
