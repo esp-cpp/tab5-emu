@@ -11,6 +11,13 @@ static int16_t pd_sound[2 * 2048];
 static pd_audio_cb pd_audio;
 static int pd_loaded;
 
+// the cores' big tables, allocated at init (the platform builds them with
+// -DPICOMEM_ALLOC and so on: no ~1 MB of .bss while no game uses them)
+void fm68k_free_tables(void);
+void Cz80_FreeTables(void);
+void YM2612_FreeTables(void);
+void PicoDraw2Free(void);
+
 void lprintf(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -92,14 +99,40 @@ void pd_video_size(int *width, int *height) {
   *height = pd_height;
 }
 
-void pd_reset(void) { PicoReset(); }
+void pd_reset(void) {
+  pd_par_stop();
+  PicoReset();
+}
 
-int pd_state(const char *path, int save) { return PicoState(path, save); }
+int pd_state(const char *path, int save) {
+  pd_par_stop();
+  return PicoState(path, save);
+}
+
+#ifdef P32X_SH2_THREAD
+int pd_par_available(void) { return 1; }
+void pd_par_start(void) { p32x_par_start(); }
+void pd_par_stop(void) { p32x_par_stop(); }
+int pd_par_work(void) { return p32x_par_work(); }
+int pd_par_pending(void) { return p32x_par_pending(); }
+void plat_sh2_thread_kick(void) { pd_par_kick(); }
+#else
+int pd_par_available(void) { return 0; }
+void pd_par_start(void) {}
+void pd_par_stop(void) {}
+int pd_par_work(void) { return 0; }
+int pd_par_pending(void) { return 0; }
+#endif
 
 void pd_deinit(void) {
+  pd_par_stop();
   if (pd_loaded) {
     PicoCartUnload();
     pd_loaded = 0;
   }
   PicoExit();
+  fm68k_free_tables();
+  Cz80_FreeTables();
+  YM2612_FreeTables();
+  PicoDraw2Free();
 }

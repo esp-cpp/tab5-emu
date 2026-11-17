@@ -33,6 +33,11 @@ idf_component_register(
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
   EMU_F68K _USE_CZ80
+  # the 68000's RAM and VRAM from the heap (with the jump and flag tables, see
+  # port/src/pd_port.c), not ~1 MB of .bss resident while no game uses them
+  PICOMEM_ALLOC
+  # the SH-2s on their own thread (core 1), chasing the 68000 (port/src/sega32x.cpp)
+  P32X_SH2_THREAD P32X_PAR_AHEAD=977
   # the SH-2 recompiler: its code cache comes from PSRAM, flushed by the port
   DRC_SH2 DRC_NO_TCACHE_DEFAULT DRC_PLATFORM_CACHE_FLUSH "DRC_TCACHE_SIZE=(2*1024*1024)"
   # and its block tables, ~1 MB instead of ~5 MB (the oldest blocks recycle sooner)
@@ -47,14 +52,16 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 # the cold parts (loading, states, zlib, the add-ons a 32X game never uses)
 # for size: the app partition is nearly full
 set(PD_COLD ${PD_SOURCES})
-list(FILTER PD_COLD INCLUDE REGEX "/(cart|state|media|patch|debug|eeprom|sms|mode4|draw2)\\.c$|/pico/(cd|pico|carthw/svp)/|/(zlib|unzip)/|carthw|ym2413|vgm")
+# (and the SH-2 interpreter: the recompiler runs the 32X)
+list(FILTER PD_COLD INCLUDE REGEX "/(cart|state|media|patch|debug|eeprom|sms|mode4|draw2)\\.c$|/pico/(cd|pico|carthw/svp)/|/(zlib|unzip)/|carthw|ym2413|vgm|sh2/mame")
 set_source_files_properties(${PD_COLD} PROPERTIES COMPILE_OPTIONS "-Os")
 # the core's static state in PSRAM like the other cores (see
 # tools/bss_to_psram.py; keeping the CPU contexts internal measured no faster)
+# and the big tables allocated while a game runs (PICOMEM_ALLOC etc.)
 add_custom_command(TARGET ${COMPONENT_LIB} POST_BUILD
   COMMAND ${PYTHON} ${CMAKE_CURRENT_LIST_DIR}/../../tools/bss_to_psram.py
-          ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} $<TARGET_FILE:${COMPONENT_LIB}>
-  COMMENT "Moving PicoDrive's .bss to PSRAM"
+          ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} $<TARGET_FILE:${COMPONENT_LIB}> --data
+  COMMENT "Moving PicoDrive's .bss and .data to PSRAM"
   VERBATIM)
 # globals another core also defines (zlib's crc32, the Z80 entry points, the
 # YM2612 state, ...; all the cores link into one image): renamed in this
@@ -66,5 +73,5 @@ add_custom_command(TARGET ${COMPONENT_LIB} POST_BUILD
 # sampling profile of a run: idf.py -DPD_PROFILE=1 build (=0 to turn it off
 # again); written to /sdcard/saves/32x_prof.txt when the game ends
 if(PD_PROFILE)
-  target_compile_definitions(${COMPONENT_LIB} PRIVATE PD_PROFILE=1)
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE PD_PROFILE=1 PD_SH2_STATS)
 endif()

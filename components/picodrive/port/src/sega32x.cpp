@@ -3,15 +3,22 @@
 #include "sega32x.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
+#include <freertos/idf_additions.h>
+#include <esp_task.h>
+#include <esp_cpu.h>
+#include <esp_rom_sys.h>
 #include <esp_timer.h>
 #include <hal/cache_ll.h>
 
@@ -73,6 +80,16 @@ uint16_t pad_bits() {
   return pad;
 }
 
+#if PD_PROFILE
+} // namespace
+extern "C" unsigned int pd_stat_sh2_cycles[3];
+extern "C" unsigned int pd_stat_par[12];
+extern "C" unsigned int pd_stat_acc[2][0x100];
+std::atomic<uint32_t> g_sh2_idle_cycles{0}, g_sh2_sleep_cycles{0}, g_md_frame_cycles{0};
+extern "C" unsigned int pd_stat_clock(void) { return esp_cpu_get_cycle_count(); }
+namespace {
+#endif
+
 void perf_report(uint64_t now) {
   if (!g_perf.start_us) {
     g_perf = {.start_us = now};
@@ -81,11 +98,47 @@ void perf_report(uint64_t now) {
   if (now - g_perf.start_us < 5'000'000)
     return;
   const double secs = (now - g_perf.start_us) / 1e6;
-  const auto line =
+  auto line =
       fmt::format("[32x perf] fps={:.1f} drawn={:.1f}/s emu={:.1f}ms drawn_frame={:.1f}ms int_free={} psram_free={}\n",
                   g_perf.frames / secs, g_perf.drawn / secs, g_perf.emu_us / 1000.0 / std::max<uint32_t>(g_perf.frames, 1),
                   g_perf.drawn_us / 1000.0 / std::max<uint32_t>(g_perf.drawn, 1),
                   heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#if PD_PROFILE
+  // where core 0's time went per frame: each SH-2, the whole SH-2 sync, rest
+  const double us_per = 1.0 / esp_rom_get_cpu_ticks_per_us() / std::max<uint32_t>(g_perf.frames, 1);
+  line += fmt::format("[32x perf]   msh2={:.1f}ms ssh2={:.1f}ms sync_total={:.1f}ms\n", pd_stat_sh2_cycles[0] * us_per / 1000,
+                      pd_stat_sh2_cycles[1] * us_per / 1000, pd_stat_sh2_cycles[2] * us_per / 1000);
+  pd_stat_sh2_cycles[0] = pd_stat_sh2_cycles[1] = pd_stat_sh2_cycles[2] = 0;
+  const uint32_t n = std::max<uint32_t>(g_perf.frames, 1);
+  line += fmt::format("[32x perf]   accesses={}/frame wait={:.1f}ms lag={} throttles={}/frame wait={:.1f}ms\n",
+                      pd_stat_par[0] / n, pd_stat_par[1] * us_per / 1000,
+                      pd_stat_par[0] ? pd_stat_par[2] / pd_stat_par[0] : 0, pd_stat_par[3] / n,
+                      pd_stat_par[4] * us_per / 1000);
+  const auto vs = Tab5Emu::get().video_stats(true);
+  line += fmt::format("[32x perf]   barriers={}/frame wait={:.1f}ms | sh2 task idle={:.1f}ms asleep={:.1f}ms | md frame={:.1f}ms | video (core 1) convert={:.1f}ms blit={:.1f}ms per frame\n",
+                      pd_stat_par[5] / n, pd_stat_par[6] * us_per / 1000, g_sh2_idle_cycles.exchange(0) * us_per / 1000,
+                      g_sh2_sleep_cycles.exchange(0) * us_per / 1000, g_md_frame_cycles.exchange(0) * us_per / 1000,
+                      vs.convert_us / 1000.0 / n, vs.blit_us / 1000.0 / n);
+  line += fmt::format("[32x perf]   catch-up={:.1f}ms park={:.1f}ms | frame syncs: lag avg={} max={} (m68k cycles)\n",
+                      pd_stat_par[9] * us_per / 1000, pd_stat_par[8] * us_per / 1000,
+                      pd_stat_par[5] ? pd_stat_par[11] / pd_stat_par[5] : 0, pd_stat_par[10]);
+  memset(pd_stat_par, 0, sizeof(pd_stat_par));
+  {
+    // the 68k's busiest 32X registers (a15000 + offset)
+    std::vector<std::pair<uint32_t, int>> top;
+    for (int w = 0; w < 2; w++)
+      for (int i = 0; i < 0x100; i++)
+        if (pd_stat_acc[w][i])
+          top.push_back({pd_stat_acc[w][i], (w << 16) | (i * 2)});
+    std::sort(top.begin(), top.end(), [](auto &x, auto &y) { return x.first > y.first; });
+    line += "[32x perf]   busiest:";
+    for (size_t i = 0; i < std::min<size_t>(top.size(), 8); i++)
+      line += fmt::format(" {}{:03x}={}/f", (top[i].second >> 16) ? "w" : "r", top[i].second & 0xffff,
+                          top[i].first / n);
+    line += "\n";
+    memset(pd_stat_acc, 0, sizeof(pd_stat_acc));
+  }
+#endif
   fmt::print("{}", line);
   if (g_perf_log.size() < 16 * 1024)
     g_perf_log += line;
@@ -173,6 +226,151 @@ void prof_dump() {
 }
 } // namespace
 #endif
+
+/////////////////////////////////////////////////////////////////////////////
+// Two cores: the SH-2s on core 0 (their own task; the main task only waits
+// for frames), the rest of the console (68000, Z80, VDP, sound) on core 1
+// next to the video task. The SH-2s chase the 68000, which waits for them
+// whenever it touches 32X state (see P32X_SH2_THREAD in pico/32x/32x.c).
+/////////////////////////////////////////////////////////////////////////////
+namespace {
+TaskHandle_t g_sh2_task = nullptr;
+UBaseType_t g_main_priority = ESP_TASK_MAIN_PRIO; // the main task's, while no 32X game runs
+std::atomic<bool> g_sh2_quit{false};
+std::atomic<bool> g_sh2_sleeping{false};
+// spins (empty polls) before the thread blocks: work is posted every
+// scanline while a game runs, so it rarely sleeps then
+constexpr int SH2_IDLE_SPINS = 2000;
+
+void sh2_task(void *) {
+  int idle = 0;
+#if PD_PROFILE
+  uint32_t idle_since = 0;
+#endif
+  while (!g_sh2_quit.load(std::memory_order_relaxed)) {
+    if (pd_par_work()) {
+#if PD_PROFILE
+      if (idle)
+        g_sh2_idle_cycles += esp_cpu_get_cycle_count() - idle_since;
+#endif
+      idle = 0;
+      continue;
+    }
+#if PD_PROFILE
+    if (!idle)
+      idle_since = esp_cpu_get_cycle_count();
+#endif
+    if (++idle < SH2_IDLE_SPINS)
+      continue;
+    g_sh2_sleeping.store(true, std::memory_order_seq_cst);
+#if PD_PROFILE
+    const uint32_t s0 = esp_cpu_get_cycle_count();
+    g_sh2_idle_cycles += s0 - idle_since;
+#endif
+    if (!pd_par_pending() && !g_sh2_quit.load())
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+    g_sh2_sleeping.store(false, std::memory_order_relaxed);
+#if PD_PROFILE
+    g_sh2_sleep_cycles += esp_cpu_get_cycle_count() - s0;
+#endif
+    idle = 0;
+  }
+  g_sh2_task = nullptr;
+  vTaskDelete(nullptr);
+}
+
+bool start_sh2_task() {
+  if (!pd_par_available() || g_sh2_task)
+    return g_sh2_task != nullptr;
+  g_sh2_quit = false;
+  // above the main task, which only waits for the frames meanwhile and runs
+  // at the bottom while the game does (it blocks when it runs out of work, so
+  // the main task gets its turn); the USB and input tasks preempt both
+  g_main_priority = uxTaskPriorityGet(nullptr);
+  vTaskPrioritySet(nullptr, ESP_TASK_MAIN_PRIO);
+  if (xTaskCreatePinnedToCore(sh2_task, "sh2", 8 * 1024, nullptr, ESP_TASK_MAIN_PRIO + 1, &g_sh2_task, 0) != pdPASS) {
+    vTaskPrioritySet(nullptr, g_main_priority);
+    return false;
+  }
+  return true;
+}
+
+void stop_sh2_task() {
+  if (!g_sh2_task)
+    return;
+  pd_par_stop();
+  g_sh2_quit = true;
+  xTaskNotifyGive(g_sh2_task);
+  while (g_sh2_task)
+    vTaskDelay(1);
+  vTaskPrioritySet(nullptr, g_main_priority);
+}
+
+// the emulation thread: one frame per request from run_32x_rom()
+TaskHandle_t g_md_task = nullptr;
+SemaphoreHandle_t g_md_done = nullptr;
+std::atomic<bool> g_md_quit{false};
+uint16_t g_md_pad = 0;
+uint16_t *g_md_frame = nullptr;
+
+void md_task(void *) {
+  while (true) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (g_md_quit.load())
+      break;
+    if (pd_is_32x() && g_sh2_task)
+      pd_par_start(); // (once the game started the 32X; no-op after that)
+#if PD_PROFILE
+    const uint32_t c0 = esp_cpu_get_cycle_count();
+#endif
+    pd_run_frame(g_md_pad, g_md_frame);
+#if PD_PROFILE
+    g_md_frame_cycles += esp_cpu_get_cycle_count() - c0;
+#endif
+    xSemaphoreGive(g_md_done);
+  }
+  xSemaphoreGive(g_md_done);
+  vTaskSuspend(nullptr); // deleted by stop_md_task()
+}
+
+bool start_md_task() {
+  if (!g_md_done)
+    g_md_done = xSemaphoreCreateBinary();
+  g_md_quit = false;
+  // core 1 below the video task (20), which preempts it to present a frame;
+  // the stack in PSRAM (internal RAM is short; the core's state is there too)
+  return g_md_done && xTaskCreatePinnedToCoreWithCaps(md_task, "md", 16 * 1024, nullptr, 5, &g_md_task, 1,
+                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+}
+
+void stop_md_task() {
+  if (!g_md_task)
+    return;
+  g_md_quit = true;
+  xTaskNotifyGive(g_md_task);
+  xSemaphoreTake(g_md_done, portMAX_DELAY);
+  vTaskDeleteWithCaps(g_md_task);
+  g_md_task = nullptr;
+}
+
+void run_frame(uint16_t pad, uint16_t *frame) {
+  if (!g_md_task) {
+    if (pd_is_32x() && g_sh2_task)
+      pd_par_start();
+    pd_run_frame(pad, frame);
+    return;
+  }
+  g_md_pad = pad;
+  g_md_frame = frame;
+  xTaskNotifyGive(g_md_task);
+  xSemaphoreTake(g_md_done, portMAX_DELAY);
+}
+} // namespace
+
+extern "C" void pd_par_kick(void) {
+  if (g_sh2_sleeping.load(std::memory_order_seq_cst) && g_sh2_task)
+    xTaskNotifyGive(g_sh2_task);
+}
 
 /////////////////////////////////////////////////////////////////////////////
 // PicoDrive's platform hooks
@@ -286,6 +484,8 @@ bool init_32x(const std::string &rom_path) {
   g_frames = 0;
   g_perf_log.clear();
   reset_frame_time();
+  if (!start_sh2_task() || !start_md_task())
+    fmt::print("32x: one core (sh2 task {}, md task {})\n", g_sh2_task != nullptr, g_md_task != nullptr);
   g_initialized = true;
 #if PD_PROFILE
   prof_start();
@@ -312,7 +512,7 @@ void run_32x_rom() {
   const bool draw = !behind || g_skip_run >= MAX_SKIPS;
 
   uint8_t *dst = g_frame_index ? emu.frame_buffer1() : emu.frame_buffer0();
-  pd_run_frame(pad_bits(), draw ? reinterpret_cast<uint16_t *>(dst) : nullptr);
+  run_frame(pad_bits(), draw ? reinterpret_cast<uint16_t *>(dst) : nullptr);
   g_frames++;
   if (draw) {
     int w, h;
@@ -378,7 +578,9 @@ void deinit_32x() {
     fputs(g_perf_log.c_str(), f);
     fclose(f);
   }
-  g_perf_log.clear();
+  std::string().swap(g_perf_log); // (its buffer too: it would split the PSRAM heap)
+  stop_sh2_task();
+  stop_md_task();
   pd_deinit();
   if (!g_tcache_in_arena)
     heap_caps_free(g_tcache);

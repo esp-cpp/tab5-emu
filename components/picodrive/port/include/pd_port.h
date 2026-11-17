@@ -39,6 +39,19 @@ void pd_reset(void);
 int pd_state(const char *path, int save);
 void pd_deinit(void);
 
+/// The SH-2s on a thread of the platform's (another core): pd_par_start()
+/// once the 32X is running (from the emulation thread, between frames),
+/// pd_par_stop() before anything that isn't a frame (states, reset, exit).
+/// The platform's thread calls pd_par_work() (non-zero when it ran the
+/// SH-2s), pd_par_pending() says whether work was posted, and the platform
+/// implements pd_par_kick() to wake its thread.
+int pd_par_available(void);
+void pd_par_start(void);
+void pd_par_stop(void);
+int pd_par_work(void);
+int pd_par_pending(void);
+void pd_par_kick(void);
+
 #ifdef __cplusplus
 }
 #endif
