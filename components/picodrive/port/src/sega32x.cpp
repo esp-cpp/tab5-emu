@@ -29,7 +29,7 @@
 namespace {
 constexpr int SOUND_RATE = 48000; // the DAC's rate: the HAL passes it straight through
 constexpr size_t W = PD_MAX_WIDTH, H = PD_MAX_HEIGHT;
-constexpr int MAX_SKIPS = 2; // frames in a row drawn to nowhere when behind
+constexpr int MAX_SKIPS = 1; // frames in a row drawn to nowhere when behind: draw at least every other one
 
 bool g_initialized = false;
 int g_frame_index = 0;
