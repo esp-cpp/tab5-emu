@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -27,7 +28,7 @@
 #include "statistics.hpp"
 
 namespace {
-constexpr int SOUND_RATE = 48000; // the DAC's rate: the HAL passes it straight through
+constexpr int SOUND_RATE = 22050; // (resampled to the DAC's 48 kHz: less sound to make, ~5% faster)
 constexpr size_t W = PD_MAX_WIDTH, H = PD_MAX_HEIGHT;
 constexpr int MAX_SKIPS = 1; // frames in a row drawn to nowhere when behind: draw at least every other one
 
@@ -53,11 +54,150 @@ std::string g_perf_log;
 struct Perf {
   uint64_t start_us{0}, emu_us{0}, drawn_us{0};
   uint32_t frames{0}, drawn{0};
+  uint64_t sound_frames{0}; // (sound played: 100% of real time keeps the DAC fed)
 } g_perf;
 
+// Time stretch (WSOLA). When the emulation runs slower than the console, a
+// frame's sound takes longer than its own length to make and the DAC drains
+// the queue between frames: the sound comes out in bursts with gaps. Instead
+// each frame's sound is stretched over the real time the frame took: grains
+// of the input, each started where it best continues the one before (so the
+// waveforms line up and the pitch stays), crossfaded together.
+class Stretch {
+public:
+  static constexpr int HOP = 256;  // output frames per grain = crossfade length
+  static constexpr int SEEK = 128; // how far a grain may move to line up
+  static constexpr int CAP = 4096; // input frames held
+
+  bool init() {
+    if (!buf_)
+      buf_ = static_cast<int16_t *>(heap_caps_malloc(CAP * 4, MALLOC_CAP_SPIRAM));
+    for (int i = 0; i < HOP; i++)
+      fade_[i] = static_cast<int16_t>(32767 * (0.5f - 0.5f * cosf(3.14159265f * (i + 0.5f) / HOP)));
+    reset();
+    return buf_ != nullptr;
+  }
+  void release() {
+    heap_caps_free(buf_);
+    buf_ = nullptr;
+  }
+  void reset() {
+    len_ = 0;
+    pos_ = SEEK;
+    prev_ = SEEK - HOP;
+  }
+  // takes frames of stereo input, writes (about) frames * factor to out;
+  // returns the frames written
+  int process(const int16_t *in, int frames, float factor, int16_t *out, int out_cap) {
+    frames = std::min(frames, CAP - len_);
+    memcpy(buf_ + 2 * len_, in, frames * 4);
+    len_ += frames;
+    int n = 0;
+    while (static_cast<int>(pos_) + SEEK + HOP <= len_ && prev_ + 2 * HOP <= len_ && n + HOP <= out_cap) {
+      const int natural = prev_ + HOP;
+      const int best = seek(natural, static_cast<int>(pos_));
+      const int16_t *a = buf_ + 2 * natural, *b = buf_ + 2 * best;
+      for (int i = 0; i < 2 * HOP; i++) {
+        const int32_t w = fade_[i >> 1];
+        out[2 * n + i] = static_cast<int16_t>((a[i] * (32767 - w) + b[i] * w) >> 15);
+      }
+      n += HOP;
+      prev_ = best;
+      pos_ += HOP / factor;
+    }
+    // drop what no grain can reach any more
+    const int keep_from = std::min(prev_ + HOP, static_cast<int>(pos_) - SEEK);
+    if (keep_from > 0) {
+      memmove(buf_, buf_ + 2 * keep_from, (len_ - keep_from) * 4);
+      len_ -= keep_from;
+      prev_ -= keep_from;
+      pos_ -= keep_from;
+    }
+    return n;
+  }
+
+private:
+  // the start near target whose first HOP frames look most like those at
+  // natural (normalised cross-correlation of the mono mix): coarse, then fine
+  int seek(int natural, int target) const {
+    const int lo = std::max(0, target - SEEK), hi = std::min(target + SEEK, len_ - HOP);
+    if (natural >= lo && natural <= hi)
+      return natural; // (the continuation itself is in range: a perfect match)
+    auto score = [&](int c, int step) {
+      float xy = 0, yy = 1;
+      for (int i = 0; i < HOP; i += step) {
+        const float x = buf_[2 * (natural + i)] + buf_[2 * (natural + i) + 1];
+        const float y = buf_[2 * (c + i)] + buf_[2 * (c + i) + 1];
+        xy += x * y;
+        yy += y * y;
+      }
+      return xy * fabsf(xy) / yy; // (sign kept, no sqrt)
+    };
+    int best = std::clamp(target, lo, hi);
+    float best_s = -3.4e38f;
+    for (int c = lo; c <= hi; c += 4) {
+      const float s = score(c, 4);
+      if (s > best_s) {
+        best_s = s;
+        best = c;
+      }
+    }
+    const int c0 = best;
+    best_s = -3.4e38f;
+    for (int c = std::max(lo, c0 - 3); c <= std::min(hi, c0 + 3); c++) {
+      const float s = score(c, 2);
+      if (s > best_s) {
+        best_s = s;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  int16_t *buf_{nullptr};
+  int16_t fade_[HOP];
+  int len_{0};
+  double pos_{0}; // where the next grain would start at the nominal rate
+  int prev_{0};   // where the last grain started
+} g_stretch;
+
+int16_t *g_stretch_out = nullptr;
+constexpr int STRETCH_OUT_FRAMES = 4096;
+float g_stretch_factor = 1.0f;   // smoothed real time per frame / frame length
+int64_t g_audio_last_us = 0;     // when the last frame's sound arrived
+int64_t g_audio_play_us = 0;     // how long play_audio() held it up
+std::atomic<bool> g_stretch_reset{false};
+
 void audio(const int16_t *stereo, int frames) {
-  if (!BoxEmu::get().is_muted())
-    BoxEmu::get().play_audio(reinterpret_cast<const uint8_t *>(stereo), frames * 4);
+  auto &emu = BoxEmu::get();
+  const int64_t now = esp_timer_get_time();
+  if (g_stretch_reset.exchange(false) || g_audio_last_us == 0) {
+    g_stretch.reset();
+    g_stretch_factor = 1.0f;
+  } else {
+    // the time play_audio() spent waiting for room is the stretch overshooting:
+    // left out, or waiting would stretch more, and so wait more
+    const float frame_us = pd_is_pal() ? 20000.f : 16683.f;
+    const float ratio = (now - g_audio_last_us - g_audio_play_us) / frame_us;
+    if (ratio > 0.5f && ratio < 4.f) // (not a stall: the menu, a load)
+      g_stretch_factor += (ratio - g_stretch_factor) * 0.125f;
+  }
+  g_audio_last_us = now;
+  g_audio_play_us = 0;
+  if (emu.is_muted())
+    return;
+  const int16_t *out = stereo;
+  int n = frames;
+  if (g_stretch_out) {
+    // (a little over: the queue then fills and play_audio() paces instead of
+    // the DAC running dry)
+    const float factor = std::clamp(g_stretch_factor * 1.03f, 1.0f, 2.5f);
+    n = g_stretch.process(stereo, frames, factor, g_stretch_out, STRETCH_OUT_FRAMES);
+    out = g_stretch_out;
+  }
+  emu.play_audio(reinterpret_cast<const uint8_t *>(out), n * 4);
+  g_perf.sound_frames += n;
+  g_audio_play_us = esp_timer_get_time() - now;
 }
 
 uint16_t pad_bits() {
@@ -101,9 +241,11 @@ void perf_report(uint64_t now) {
     return;
   const double secs = (now - g_perf.start_us) / 1e6;
   auto line =
-      fmt::format("[32x perf] fps={:.1f} drawn={:.1f}/s emu={:.1f}ms drawn_frame={:.1f}ms int_free={} psram_free={}\n",
+      fmt::format("[32x perf] fps={:.1f} drawn={:.1f}/s emu={:.1f}ms drawn_frame={:.1f}ms sound={:.0f}% (x{:.2f}) "
+                  "int_free={} psram_free={}\n",
                   g_perf.frames / secs, g_perf.drawn / secs, g_perf.emu_us / 1000.0 / std::max<uint32_t>(g_perf.frames, 1),
                   g_perf.drawn_us / 1000.0 / std::max<uint32_t>(g_perf.drawn, 1),
+                  100.0 * g_perf.sound_frames / secs / SOUND_RATE, g_stretch_factor,
                   heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 #if PD_PROFILE
   // where core 0's time went per frame: each SH-2, the whole SH-2 sync, rest
@@ -525,6 +667,10 @@ bool init_32x(const std::string &rom_path) {
     pd_deinit();
     return false;
   }
+  // (no stretching without its buffers: the sound just has gaps when slow)
+  if (g_stretch.init() && !g_stretch_out)
+    g_stretch_out = static_cast<int16_t *>(heap_caps_malloc(STRETCH_OUT_FRAMES * 4, MALLOC_CAP_SPIRAM));
+  g_audio_last_us = 0;
   emu.palette(nullptr);
   emu.audio_sample_rate(SOUND_RATE);
   emu.audio_max_wait_ms(30);
@@ -552,8 +698,10 @@ bool init_32x(const std::string &rom_path) {
 }
 
 void reset_32x() {
-  if (g_initialized)
+  if (g_initialized) {
     pd_reset();
+    g_stretch_reset = true;
+  }
 }
 
 void run_32x_rom() {
@@ -606,6 +754,7 @@ void run_32x_rom() {
 bool load_32x(std::string_view save_path) {
   if (!g_initialized || save_path.empty())
     return false;
+  g_stretch_reset = true;
   return pd_state(std::string(save_path).c_str(), 0) == 0;
 }
 
@@ -643,5 +792,8 @@ void deinit_32x() {
   g_tcache = nullptr;
   g_tcache_in_arena = false;
   BoxEmu::get().audio_sample_rate(48000);
+  g_stretch.release();
+  heap_caps_free(g_stretch_out);
+  g_stretch_out = nullptr;
   g_last_frame = nullptr;
 }
