@@ -318,7 +318,11 @@ bool Tab5Emu::initialize_battery() {
   if (!bsp.initialize_battery_monitoring()) {
     return false;
   }
-  bsp.set_charging_enabled(true);
+  // Charge only while a pack is in the bay: the first reading decides, then
+  // the battery task follows the bay (see battery_task_callback)
+  battery_charging_ = bsp.read_battery_status().is_present;
+  bsp.set_charging_enabled(battery_charging_);
+  logger_.info("battery: charging {} at boot", battery_charging_ ? "on" : "off (the bay is empty)");
   // The BSP reads the INA226 only in read_battery_status(); battery_status()
   // returns its cache. Keep that fresh and tell the launcher's status bar
   // (battery_topic, see Gui::on_battery) when what it shows changes. A small
@@ -339,6 +343,17 @@ bool Tab5Emu::initialize_battery() {
 
 bool Tab5Emu::battery_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
   const auto status = Bsp::get().read_battery_status();
+  // Charge only with a pack in the bay. Charging an empty bay, the IP2326
+  // keeps retrying: its output pulses up to the 8.4 V charge voltage and back
+  // down (read as a full pack, then an empty one, so the status bar flipped
+  // between 100% and 0%), and each retry pops on the speaker (see the BSP's
+  // BatteryStatus::is_present). With the charger off an empty bay reads its
+  // open-circuit ~2 V, and a pack reads its own voltage.
+  if (status.is_present != battery_charging_) {
+    battery_charging_ = status.is_present;
+    Bsp::get().set_charging_enabled(battery_charging_);
+    logger_.info("battery: charging {}", battery_charging_ ? "on (a pack is in the bay)" : "off (the bay is empty)");
+  }
   const int percent = status.is_present ? static_cast<int>(std::lround(status.charge_percent)) : -1;
   const bool charging = status.is_present && status.is_charging;
   if (percent != battery_shown_percent_ || charging != battery_shown_charging_) {

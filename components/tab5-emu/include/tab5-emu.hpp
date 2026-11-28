@@ -294,8 +294,9 @@ public:
   /////////////////////////////////////////////////////////////////////////////
 
   /// Battery monitoring (INA226) and charging, plus the battery task: every 2 s
-  /// it reads the battery and publishes battery_topic when what the UI shows
-  /// (the percent, charging, whether a battery is in the bay) changes.
+  /// it reads the battery, charges only while a pack is in the bay, and
+  /// publishes battery_topic when what the UI shows (the percent, charging,
+  /// whether a battery is in the bay) changes.
   bool initialize_battery();
   /// The battery's last reading, taken by the battery task (at most ~2 s old)
   Bsp::BatteryStatus battery_status() const { return Bsp::get().get_battery_status(); }
@@ -485,6 +486,7 @@ protected:
   std::unique_ptr<espp::Task> battery_task_;
   int battery_shown_percent_{-2};
   bool battery_shown_charging_{false};
+  bool battery_charging_{false}; ///< charging enabled: only while a pack is in the bay
   QueueHandle_t video_queue_{nullptr};
   SemaphoreHandle_t frame_done_{nullptr};
   ppa_client_handle_t ppa_client_{nullptr};
