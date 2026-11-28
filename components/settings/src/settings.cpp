@@ -5,8 +5,10 @@
 #include "format.hpp"
 
 bool AppSettings::same(const Settings &a, const Settings &b) {
-  return std::tie(a.volume, a.muted, a.brightness, a.video_setting, a.resume_last_save, a.last_rom, a.last_slot) ==
-         std::tie(b.volume, b.muted, b.brightness, b.video_setting, b.resume_last_save, b.last_rom, b.last_slot);
+  return std::tie(a.volume, a.muted, a.brightness, a.video_setting, a.resume_last_save, a.last_rom, a.last_slot,
+                  a.touch_move, a.touch_look) == std::tie(b.volume, b.muted, b.brightness, b.video_setting,
+                                                          b.resume_last_save, b.last_rom, b.last_slot, b.touch_move,
+                                                          b.touch_look);
 }
 
 bool AppSettings::init(const std::string &file_path, const Settings &defaults) {
@@ -63,4 +65,29 @@ std::optional<int> AppSettings::last_slot(const std::string &rom_path) const {
 
 void AppSettings::set_last_slot(const std::string &rom_path, int slot) {
   modify([&](Settings &s) { s.last_slot[rom_path] = static_cast<uint8_t>(slot); });
+}
+
+std::pair<int, int> AppSettings::touch_sensitivity(const std::string &rom_path) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  const Settings s = data_ ? data_->get() : fallback_;
+  auto find = [&](const std::map<std::string, uint16_t> &m) {
+    const auto it = m.find(rom_path);
+    return it != m.end() ? static_cast<int>(it->second) : 100;
+  };
+  return {find(s.touch_move), find(s.touch_look)};
+}
+
+void AppSettings::set_touch_sensitivity(const std::string &rom_path, int move_percent, int look_percent) {
+  modify([&](Settings &s) {
+    // the default is no entry
+    auto put = [&](std::map<std::string, uint16_t> &m, int v) {
+      if (v == 100) {
+        m.erase(rom_path);
+      } else {
+        m[rom_path] = static_cast<uint16_t>(v);
+      }
+    };
+    put(s.touch_move, move_percent);
+    put(s.touch_look, look_percent);
+  });
 }

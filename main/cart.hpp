@@ -19,6 +19,7 @@
 #include "rom_info.hpp"
 #include "settings.hpp"
 #include "tab5-emu.hpp"
+#include "touch_gamepads.hpp"
 
 /// This class is the base class for all carts (games / emulator cores).
 /// It provides the following functionality:
@@ -47,6 +48,14 @@ public:
     // corner while choosing the game) so the cart doesn't open the pause menu
     // before the game has started
     (void)emu.menu_requested();
+    // every game starts with its console's touch virtual gamepad (a cart with
+    // its own touch controls sets them, see Tab5Emu::set_touch_controls), and
+    // the touch stick sensitivities the player chose for it
+    emu.set_touch_gamepad(touch_gamepad_for(info_.platform));
+    {
+      const auto [move, look] = AppSettings::get().touch_sensitivity(get_rom_filename());
+      emu.set_touch_sensitivity(move, look);
+    }
 
     if (config.copy_romdata) {
       logger_.info("Copying romdata...");
@@ -60,6 +69,8 @@ public:
         .slot_image_callback = [this]() -> std::string { return get_screenshot_path(false); },
         .game_title = info_.name,
         .console_key = console_info(console_of(info_.platform)).key,
+        .rom_path = get_rom_filename(),
+        .touch_sticks = has_touch_sticks(info_.platform),
         .log_level = espp::Logger::Verbosity::WARN});
 
     std::error_code ec;
@@ -249,6 +260,9 @@ public:
       // taps on the menu also reach the in-game touch handler (and its
       // "menu" hot corner); drop any request they generated
       (void)emu.menu_requested();
+      // settings changed in the menu (the per-game ones are not in the
+      // launcher's save after the game)
+      AppSettings::get().save();
       emu.clear_screen();
       if (running_)
         post_menu();
@@ -329,6 +343,10 @@ protected:
     settings.set_last_slot(get_rom_filename(), get_selected_save_slot());
     settings.save();
   }
+
+  /// Whether the game's touch controls have sticks (the pause menu offers
+  /// their sensitivities)
+  static bool has_touch_sticks(Emulator platform) { return platform == Emulator::JEDI_KNIGHT; }
 
   virtual std::string get_save_extension() const { return ".sav"; }
   std::string get_screenshot_extension() const { return ".bin"; }

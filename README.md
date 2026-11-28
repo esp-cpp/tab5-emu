@@ -390,12 +390,19 @@ the TPM cart only shows the game's load screens. See
 
 ## Controls
 
-**Touch** (virtual gamepad):
+**Touch**: while no USB gamepad or keyboard is connected, each console's own
+pad is drawn on the screen. It sits in the side bars when they are wide
+enough, and over the picture otherwise (with the Fill video setting too).
 
-- Left third: d-pad (relative to the zone center)
-- Right third: A (lower right), B (lower left), X (upper right), Y (upper left)
-- Bottom strip of the middle third: SELECT (left) / START (right)
-- Top-right corner, or the BOOT button: pause menu
+- Left third: d-pad (relative to the pad's center).
+- Right: the face buttons, named as on the console's pad: B / A on the NES
+  and Game Boy, 1 / 2 on the Master System, A / B / C on the Genesis, the
+  PlayStation shapes in Metal Gear Solid and The Phantom Menace. A finger
+  can slide from one to the next.
+- Above them: the shoulders and triggers, on consoles that have them.
+- Bottom corners: SELECT / START, or the console's own (PAUSE, F1, Doom's
+  MAP / MENU).
+- The pause button in the top-right corner, or the BOOT button: pause menu.
 
 **USB keyboard / mouse / gamepad** on the USB-A port, directly or through a
 hub (the host runs at full speed, so hubs work). Devices are decoded from
@@ -418,7 +425,14 @@ gamepad works:
 
 **Jedi Knight** gets the full keyboard and mouse look. On a gamepad the left
 stick strafes, the right stick looks, R = fire, L = secondary fire,
-A = activate, B = jump, X = crouch, Y = use item.
+A = activate, B = jump, X = crouch, Y = use item. With touch only it has its
+own layout: a move stick and a look stick (each starts where the thumb
+lands), FIRE / ALT / JUMP / DUCK / ACT / ITEM, and weapon and Force power
+buttons along the top. The pause menu's Move / Look sensitivity rows
+(25-300 %) tune the sticks, saved per game.
+
+**Dark Forces** shows the touch gamepad in a mission; in its menus touch is
+the mouse.
 
 **Metal Gear Solid** uses the PlayStation layout by position: face buttons as
 Cross / Circle / Square / Triangle, L1 / R1 on the shoulders, L2 / R2 on the

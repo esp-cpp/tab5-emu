@@ -36,6 +36,8 @@ public:
     slot_image_fn slot_image_callback;
     std::string game_title;  ///< in the menu's title bar
     std::string console_key; ///< rom_info's ConsoleInfo::key: the background
+    std::string rom_path;    ///< the game's (its own settings are kept by it)
+    bool touch_sticks{false}; ///< the game's touch controls have sticks: offer their sensitivities
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::WARN};
   };
 
