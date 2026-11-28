@@ -119,8 +119,10 @@ the game's. `Tab5Emu::display_size()` picks original/fit/fill scaling.
    expects), transfer-error recovery (restart the interface, drop held
    state), and the hid-rp report map. HID usages feed JK's SDL-scancode
    table, mouse motion / right stick is look input, the left stick strafes.
-   Not yet: in-game touch layout, non-HID pads (Xbox's own protocol). IMU
-   aim as a stretch. Touch remains for menus.
+   Touch only (no pad or keyboard): move and look sticks plus action buttons
+   in play, sensitivity per game in the pause menu; touch is the pointer in
+   the menus. Not yet: non-HID pads (Xbox's own protocol). IMU aim as a
+   stretch.
 5. **Save / load** through the engine's native `.jks` saves under
    `/sdcard/jk/player`, wired to the pause menu slots.
 6. **Cutscenes** (`.SMK` via libsmacker) if memory allows; else skip.

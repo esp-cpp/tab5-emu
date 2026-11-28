@@ -311,6 +311,73 @@ void jk_esp_present_rgb565(const uint16_t *pixels, int width, int height, int pi
   emu.push_frame(g_last_rgb565.data());
 }
 
+// ---------------------------------------------------------------------------
+// touch controls, for play without a USB gamepad or keyboard: in play a move
+// and a look stick (floating: each starts where the thumb lands in its half)
+// and the actions; JK's menus and cutscenes take touch as a pointer
+// ---------------------------------------------------------------------------
+#if CONFIG_JK_ENGINE
+extern "C" int jkGuiRend_ESP32_MenuActive(void);
+extern "C" int jkCutscene_isRendering;
+#endif
+namespace {
+enum JkTouchButton : uint8_t {
+  JT_FIRE,
+  JT_ALT_FIRE,
+  JT_JUMP,
+  JT_DUCK,
+  JT_ACTIVATE,
+  JT_ITEM,
+  JT_WEAPON_PREV,
+  JT_WEAPON_NEXT,
+  JT_FORCE_PREV,
+  JT_FORCE_USE,
+  JT_FORCE_NEXT,
+  JT_COUNT
+};
+constexpr int kMoveStick = 0, kLookStick = 1;
+
+// the layout on the 1280 x 720 landscape screen (the top-right corner is the
+// pause menu's)
+const TouchControls &jk_touch_controls() {
+  static const TouchControls controls = [] {
+    TouchControls t{};
+    t.mode = TouchControls::Mode::POINTER; // until a frame in play
+    t.num_sticks = 2;
+    t.sticks[kMoveStick] = {.x0 = 0, .y0 = 140, .x1 = 560, .y1 = 720, .radius = 110, .label = "MOVE",
+                            .rest_x = 200, .rest_y = 545, .role = TouchControls::Stick::Role::MOVE};
+    t.sticks[kLookStick] = {.x0 = 700, .y0 = 140, .x1 = 1110, .y1 = 720, .radius = 110, .label = "LOOK",
+                            .rest_x = 905, .rest_y = 545, .role = TouchControls::Stick::Role::LOOK};
+    t.num_buttons = JT_COUNT + 1;
+    t.buttons[JT_FIRE] = {.x = 1190, .y = 455, .r = 60, .label = "FIRE"};
+    t.buttons[JT_ALT_FIRE] = {.x = 1190, .y = 305, .r = 46, .label = "ALT"};
+    t.buttons[JT_JUMP] = {.x = 1195, .y = 612, .r = 50, .label = "JUMP"};
+    t.buttons[JT_DUCK] = {.x = 1062, .y = 655, .r = 44, .label = "DUCK"};
+    t.buttons[JT_ACTIVATE] = {.x = 640, .y = 650, .r = 48, .label = "ACT"};
+    t.buttons[JT_ITEM] = {.x = 640, .y = 530, .r = 42, .label = "ITEM"};
+    t.buttons[JT_WEAPON_PREV] = {.x = 70, .y = 60, .r = 40, .label = LV_SYMBOL_LEFT " W"};
+    t.buttons[JT_WEAPON_NEXT] = {.x = 180, .y = 60, .r = 40, .label = "W " LV_SYMBOL_RIGHT};
+    t.buttons[JT_FORCE_PREV] = {.x = 860, .y = 60, .r = 40, .label = LV_SYMBOL_LEFT " F"};
+    t.buttons[JT_FORCE_USE] = {.x = 975, .y = 60, .r = 46, .label = "FORCE"};
+    t.buttons[JT_FORCE_NEXT] = {.x = 1090, .y = 60, .r = 40, .label = "F " LV_SYMBOL_RIGHT};
+    t.buttons[JT_COUNT] = {.x = 1236, .y = 44, .r = 26, .label = LV_SYMBOL_PAUSE,
+                           .gamepad_button = TouchControls::MENU, .hit_r = 56};
+    return t;
+  }();
+  return controls;
+}
+
+// a touch stick's deflection (-1 to 1) as mouse-look pixels a read: a small
+// dead zone, finer near the centre, ~40 px at full deflection (as the pad's
+// right stick), times the player's look sensitivity
+int touch_look(float v, float gain) {
+  const float a = std::fabs(v);
+  if (a < 0.06f) return 0;
+  const float t = (a - 0.06f) / 0.94f;
+  return static_cast<int>(std::lround((v < 0 ? -1.0f : 1.0f) * (0.35f * t + 0.65f * t * t) * 40.0f * gain));
+}
+} // namespace
+
 void jk_esp_read_input(jk_esp_input_t *out) {
   auto t0 = esp_timer_get_time();
   struct Acc { int64_t t0; ~Acc() { jk_esp_us_input += esp_timer_get_time() - t0; jk_esp_n_input++; } } acc{t0};
@@ -381,6 +448,34 @@ void jk_esp_read_input(jk_esp_input_t *out) {
   if (gp.b) press(27);      // x: jump
   if (gp.x) press(6);       // c: crouch
   if (gp.y) press(40);      // enter: use inventory item
+#if CONFIG_JK_ENGINE
+  // touch: the sticks and buttons in play, a pointer in JK's menus and cutscenes
+  const bool touch_points = jkGuiRend_ESP32_MenuActive() || jkCutscene_isRendering;
+  emu.set_touch_controls_mode(touch_points ? TouchControls::Mode::POINTER : TouchControls::Mode::CUSTOM);
+  if (!touch_points) {
+    const auto tc = emu.touch_controls_state();
+    const auto &move = tc.sticks[kMoveStick];
+    if (move.active) {
+      out->stick_x = static_cast<int16_t>(std::clamp(move.x, -1.0f, 1.0f) * 32767.0f);
+      out->stick_y = static_cast<int16_t>(std::clamp(move.y, -1.0f, 1.0f) * 32767.0f);
+    }
+    auto held = [&tc](JkTouchButton b) { return (tc.buttons & (1u << b)) != 0; };
+    if (held(JT_FIRE)) press(0xE0);     // left ctrl: fire
+    if (held(JT_ALT_FIRE)) press(29);   // z: secondary fire
+    if (held(JT_JUMP)) press(27);       // x: jump
+    if (held(JT_DUCK)) press(6);        // c: crouch
+    if (held(JT_ACTIVATE)) press(44);   // space: activate
+    if (held(JT_ITEM)) press(40);       // enter: use inventory item
+    if (held(JT_WEAPON_PREV)) out->joy_buttons |= 1u << 10; // B10 / B11: previous / next weapon
+    if (held(JT_WEAPON_NEXT)) out->joy_buttons |= 1u << 11;
+    if (held(JT_FORCE_PREV)) out->dpad |= 4; // the hat: previous / next Force power, use it
+    if (held(JT_FORCE_NEXT)) out->dpad |= 8;
+    if (held(JT_FORCE_USE)) out->dpad |= 1;
+    // the fingers are on controls, not dragging to look
+    out->touch_down = 0;
+    out->touch_x = out->touch_y = -1;
+  }
+#endif
   const auto ms = emu.mouse_state();
   out->mouse_buttons = ms.buttons;
   out->mouse_dx = static_cast<int16_t>(std::clamp(ms.dx, -32767, 32767));
@@ -405,6 +500,16 @@ void jk_esp_mouse_take(int *dx, int *dy, int *wheel) {
     };
     sx = curve(ax.rx);
     sy = curve(ax.ry);
+  }
+  if (emu.touch_controls_mode() == TouchControls::Mode::CUSTOM) {
+    // the touch look stick: held deflection keeps turning
+    const auto tc = emu.touch_controls_state();
+    const auto &look = tc.sticks[kLookStick];
+    if (look.active) {
+      const float gain = emu.touch_look_percent() / 100.0f;
+      sx += touch_look(look.x, gain);
+      sy += touch_look(look.y, gain);
+    }
   }
   if (dx) *dx = ms.dx + sx;
   if (dy) *dy = ms.dy + sy;
@@ -1002,6 +1107,9 @@ bool init(const Config &config) {
   g_last_w = g_last_h = 0;
   g_native_w = CONFIG_JK_INTERNAL_WIDTH;
   g_native_h = CONFIG_JK_INTERNAL_HEIGHT;
+  // the touch sticks and buttons (shown in play while no USB gamepad or
+  // keyboard is connected); the input read switches them on and off
+  Tab5Emu::get().set_touch_controls(jk_touch_controls());
   logger.info("init: game_dir='{}'{} internal {}x{}", config.game_dir, config.mots ? " (Mysteries of the Sith)" : "",
               g_native_w, g_native_h);
 #if CONFIG_JK_ENGINE
@@ -1180,6 +1288,7 @@ bool init(const Config &config) {
 }
 
 void deinit() {
+  Tab5Emu::get().set_touch_gamepad(VirtualGamepad{}); // the generic virtual gamepad again
 #if CONFIG_JK_ENGINE
   g_engine_stop = true;
   jk_esp_quit_requested = 1;

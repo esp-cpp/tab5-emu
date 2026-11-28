@@ -14,6 +14,8 @@ class ScummvmCart : public Cart {
 public:
   explicit ScummvmCart(const Cart::Config &config)
       : Cart(config) {
+    // point and click: the screen is the mouse, no touch gamepad
+    Tab5Emu::get().set_touch_controls(TouchControls{.mode = TouchControls::Mode::POINTER});
     handle_video_setting();
 #if defined(ENABLE_SCUMMVM)
     const auto dir = std::filesystem::path(get_rom_filename()).parent_path().string();

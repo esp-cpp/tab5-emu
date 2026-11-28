@@ -30,6 +30,10 @@ typedef struct {
   int16_t mouse_dx;
   int16_t mouse_dy;
   int16_t mouse_wheel;
+  // the touch screen's move stick in play, as a PC joystick's axes (-32767 to
+  // 32767, +x right, +y down / back): the engine's forward and strafe axes
+  int16_t stick_x;
+  int16_t stick_y;
 } jk_esp_input_t;
 
 /// Present an 8-bit paletted frame (pal is 256 RGB triplets).

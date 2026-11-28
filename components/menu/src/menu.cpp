@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "settings.hpp"
 
 #include <cmath>
 
@@ -40,6 +41,26 @@ Menu::Menu(const Config &config)
                       .get = [&emu] { return (int)emu.video_setting(); },
                       .set = [&emu](int v) { emu.video_setting(static_cast<VideoSetting>(v)); },
                       .symbol = LV_SYMBOL_IMAGE});
+  if (config.touch_sticks) {
+    // this game's, kept with its rom_path (written when the menu closes)
+    auto set = [&emu, rom = config.rom_path](int move, int look) {
+      emu.set_touch_sensitivity(move, look);
+      AppSettings::get().set_touch_sensitivity(rom, emu.touch_move_percent(), emu.touch_look_percent());
+    };
+    auto note = [] { return std::string("Touch stick, percent (100: default)"); };
+    settings.push_back({.label = "Move sensitivity", .kind = K::NUMBER,
+                        .min = Tab5Emu::kTouchSensitivityMin, .max = Tab5Emu::kTouchSensitivityMax, .step = 5,
+                        .get = [&emu] { return emu.touch_move_percent(); },
+                        .set = [&emu, set](int v) { set(v, emu.touch_look_percent()); },
+                        .note = note,
+                        .symbol = LV_SYMBOL_SHUFFLE});
+    settings.push_back({.label = "Look sensitivity", .kind = K::NUMBER,
+                        .min = Tab5Emu::kTouchSensitivityMin, .max = Tab5Emu::kTouchSensitivityMax, .step = 5,
+                        .get = [&emu] { return emu.touch_look_percent(); },
+                        .set = [&emu, set](int v) { set(emu.touch_move_percent(), v); },
+                        .note = note,
+                        .symbol = LV_SYMBOL_REFRESH});
+  }
   {
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     view_ = std::make_unique<emu_ui::PauseMenu>(emu_ui::PauseMenu::Config{

@@ -25,8 +25,35 @@ struct SettingsV1 {
   std::map<std::string, uint8_t> last_slot; ///< rom_path -> the save slot last saved to / loaded from
 };
 
+/// Version 2: per-game touch stick sensitivities.
+struct SettingsV2 {
+  static constexpr uint32_t VERSION = 2;
+  uint8_t volume{60};
+  bool muted{false};
+  uint8_t brightness{80};
+  uint8_t video_setting{1};
+  bool resume_last_save{true};
+  std::string last_rom;
+  std::map<std::string, uint8_t> last_slot;
+  /// rom_path -> the touch move / look stick sensitivity, percent (absent: 100)
+  std::map<std::string, uint16_t> touch_move;
+  std::map<std::string, uint16_t> touch_look;
+
+  static SettingsV2 migrate(const SettingsV1 &v1) {
+    SettingsV2 s;
+    s.volume = v1.volume;
+    s.muted = v1.muted;
+    s.brightness = v1.brightness;
+    s.video_setting = v1.video_setting;
+    s.resume_last_save = v1.resume_last_save;
+    s.last_rom = v1.last_rom;
+    s.last_slot = v1.last_slot;
+    return s;
+  }
+};
+
 /// The current settings version.
-using Settings = SettingsV1;
+using Settings = SettingsV2;
 
 /// The settings file and an in-RAM copy of it. Changes are made in RAM
 /// (modify()) and written when save() is called; the launcher calls save()
@@ -76,11 +103,15 @@ public:
   /// Remember `slot` as the last one used for `rom_path`.
   void set_last_slot(const std::string &rom_path, int slot);
 
+  /// The touch stick sensitivities (move, look; percent) chosen for `rom_path`
+  std::pair<int, int> touch_sensitivity(const std::string &rom_path) const;
+  void set_touch_sensitivity(const std::string &rom_path, int move_percent, int look_percent);
+
 protected:
   AppSettings() = default;
   static bool same(const Settings &a, const Settings &b);
 
-  using Store = espp::PersistentData<Settings>;
+  using Store = espp::PersistentData<SettingsV2, SettingsV1>;
   mutable std::mutex mutex_;
   std::unique_ptr<Store> data_;
   Settings fallback_{}; ///< used when init() was not called (no SD card)
