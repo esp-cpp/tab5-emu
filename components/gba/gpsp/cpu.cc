@@ -587,6 +587,28 @@ static const u8 gba_header_logo[156] = {
   }                                                                           \
 
 
+/* tab5-emu: the fetch reads the guest PC once (reg[] is a global array the
+   compiler must otherwise reload after every store) */
+#define check_pc_region_at(pc_)                                               \
+  new_pc_region = (pc_ >> 15);                                                \
+  if(new_pc_region != pc_region)                                              \
+  {                                                                           \
+    /* upstream checks this before every instruction; leaving VRAM always */  \
+    /* changes the 32 KB page, so it is checked here, off the fast path */    \
+    if (vram_only && (pc_ >> 24) != 0x06)                                     \
+    {                                                                         \
+      collapse_flags();                                                       \
+      return cycles_remaining > 0 ? (u32)cycles_remaining :                   \
+                                    update_gba(cycles_remaining);             \
+    }                                                                         \
+    pc_region = new_pc_region;                                                \
+    pc_address_block = memory_map_read[new_pc_region];                        \
+    touch_gamepak_page(pc_region);                                            \
+                                                                              \
+    if(!pc_address_block)                                                     \
+      pc_address_block = load_gamepak_page(pc_region & 0x3FF);                \
+  }                                                                           \
+
 #define arm_pc_offset(val)                                                    \
   reg[REG_PC] += val                                                          \
 
@@ -1514,6 +1536,10 @@ static u32 execute_arm_internal(u32 cycles, bool vram_only)
   s32 cycles_remaining;
   u32 update_ret;
   cpu_alert_type cpu_alert;
+  /* tab5-emu: both only change between frames (a ROM load, retro_cheat_set),
+     so a copy each call saves a load of the global on every instruction */
+  const u32 cheat_hook_pc = cheat_master_hook;
+  const u32 idle_pc = idle_loop_target_pc;
 
   if(!pc_address_block)
     pc_address_block = load_gamepak_page(pc_region & 0x3FF);
@@ -1541,24 +1567,27 @@ static u32 execute_arm_internal(u32 cycles, bool vram_only)
     {
 arm_loop:
 
-       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is read */
-       if (vram_only && (reg[REG_PC] >> 24) != 0x06)
-       {
-          collapse_flags();
-          return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
-       }
-
-       /* Process cheats if we are about to execute the cheat hook */
-       if (reg[REG_PC] == cheat_master_hook)
-          process_cheats();
+       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is
+          read. Leaving VRAM (vram_only) is caught in the fetch's page change. */
 
        /* Execute ARM instruction */
        using_instruction(arm);
-       check_pc_region();
-       reg[REG_PC] &= ~0x03;
-       opcode = readaddress32(pc_address_block, (reg[REG_PC] & 0x7FFF));
+       {
+         u32 fetch_pc = reg[REG_PC];
+         /* Process cheats if we are about to execute the cheat hook */
+         if (fetch_pc == cheat_hook_pc) {
+           process_cheats();
+           fetch_pc = reg[REG_PC];
+         }
+         check_pc_region_at(fetch_pc);
+         reg[REG_PC] = fetch_pc & ~0x03;
+         opcode = readaddress32(pc_address_block, (fetch_pc & 0x7FFC));
+       }
        condition = opcode >> 28;
 
+       /* tab5-emu: AL (nearly every instruction) skips the condition switch
+          and its indirect jump */
+       if(condition != 0xE)
        switch(condition)
        {
           case 0x0:
@@ -3092,7 +3121,7 @@ skip_instruction:
        /* End of Execute ARM instruction */
        cycles_remaining -= ws_cyc_seq[(reg[REG_PC] >> 24) & 0xF][1];
 
-       if (reg[REG_PC] == idle_loop_target_pc && cycles_remaining > 0) cycles_remaining = 0;
+       if (reg[REG_PC] == idle_pc && cycles_remaining > 0) cycles_remaining = 0;
 
        if (cpu_alert & (CPU_ALERT_HALT | CPU_ALERT_IRQ))
          goto alert;
@@ -3110,23 +3139,23 @@ skip_instruction:
     {
 thumb_loop:
 
-       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is read */
-       if (vram_only && (reg[REG_PC] >> 24) != 0x06)
-       {
-          collapse_flags();
-          return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
-       }
-
-       /* Process cheats if we are about to execute the cheat hook */
-       if (reg[REG_PC] == cheat_master_hook)
-          process_cheats();
+       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is
+          read. Leaving VRAM (vram_only) is caught in the fetch's page change. */
 
        /* Execute THUMB instruction */
 
        using_instruction(thumb);
-       check_pc_region();
-       reg[REG_PC] &= ~0x01;
-       opcode = readaddress16(pc_address_block, (reg[REG_PC] & 0x7FFF));
+       {
+         u32 fetch_pc = reg[REG_PC];
+         /* Process cheats if we are about to execute the cheat hook */
+         if (fetch_pc == cheat_hook_pc) {
+           process_cheats();
+           fetch_pc = reg[REG_PC];
+         }
+         check_pc_region_at(fetch_pc);
+         reg[REG_PC] = fetch_pc & ~0x01;
+         opcode = readaddress16(pc_address_block, (fetch_pc & 0x7FFE));
+       }
 
        #ifdef TRACE_INSTRUCTIONS
        interp_trace_instruction(reg[REG_PC], 0);
@@ -3577,7 +3606,7 @@ thumb_loop:
        /* End of Execute THUMB instruction */
        cycles_remaining -= ws_cyc_seq[(reg[REG_PC] >> 24) & 0xF][0];
 
-       if (reg[REG_PC] == idle_loop_target_pc && cycles_remaining > 0) cycles_remaining = 0;
+       if (reg[REG_PC] == idle_pc && cycles_remaining > 0) cycles_remaining = 0;
 
        if (cpu_alert & (CPU_ALERT_HALT | CPU_ALERT_IRQ))
           goto alert;
