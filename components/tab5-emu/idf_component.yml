@@ -9,26 +9,29 @@ dependencies:
   # draws the games into) and the serialized, asynchronous LVGL flush;
   # >= 1.4.2: audio through espp::Audio (initialize_audio(AudioConfig) with
   # recording off, initialize_lcd(LcdConfig) with DMA2D off) and the logger
-  # without a mutex per tag
-  espp/m5stack-tab5: '>=1.4.2'
+  # without a mutex per tag;
+  # >= 1.4.9: an empty battery bay is no longer read as a pack while charging
+  # (esp-cpp/espp#931; with charging following the bay, a pack pulled mid-
+  # charge is seen as gone) and the ST7123's level-triggered touch interrupt,
+  # one read per report (esp-cpp/espp#933; touch recovers from a failed read)
+  espp/m5stack-tab5: '>=1.4.9'
   espp/touch: '>=1.3.7'
-  espp/st7123touch: '>=1.3.7'
+  espp/st7123touch: '>=1.4.9'
   espp/event_manager: '>=1.3'
   espp/timer: '>=1.3'
   # USB mass storage (the SD card as a USB drive), brings esp_tinyusb; needs
-  # UsbDevice::Config::port (the Tab5's USB-C is the P4's full-speed port)
-  espp/usb_device:
-    # TEMP: take_msc_from_ejected_host() (esp-cpp/espp#898, merged as
-    # 08295c0); back to the registry once it is released
-    git: https://github.com/esp-cpp/espp.git
-    path: components/usb_device
-    version: 08295c0904224f25a42a518093021ee68c755ff2
+  # UsbDevice::Config::port (the Tab5's USB-C is the P4's full-speed port);
+  # >= 1.4.3: take_msc_from_ejected_host() (esp-cpp/espp#898); >= 1.4.7:
+  # initialize() checks the endpoints against the port's USB-OTG core (#925)
+  espp/usb_device: '>=1.4.7'
   espp/sdcard: '>=1.0'
   # crash reports + core dump download at boot
   espp/coredump: '>=1.3.5'
   # USB host (HID keyboard / mouse / gamepad on the USB-A jack): needs
   # UsbHost's full_speed_only / task_stack_alloc_caps and the close-on-driver-
-  # task fix, the hid-rp runtime report map, and Task::stack_alloc_caps
+  # task fix, the hid-rp runtime report map, and Task::stack_alloc_caps;
+  # hid-rp >= 1.4.7: the latest gamepad decoding (esp-cpp/espp#918) and the
+  # rumble report fixes (#921, #927)
   espp/usb_host: '>=1.3.5'
-  espp/hid-rp: '>=1.3.5'
+  espp/hid-rp: '>=1.4.7'
   espp/task: '>=1.3.5'
