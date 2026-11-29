@@ -61,7 +61,9 @@
   hubs, decoded from their HID report descriptors.
 - 📁 **SD card as a USB drive**: copy ROMs and saves without pulling the card.
 - 🔁 **Safe updates over USB**: `emulink ota` or the web console, with an
-  updater app to roll back to.
+  updater app to roll back to. The web console's **Full flash** also writes
+  the bootloader, partition table and updater from the browser, Android
+  included.
 
 ## What it plays
 
@@ -245,6 +247,17 @@ server in between.
   link; restart (or into download mode), and **Update firmware**, which
   restarts into the updater and opens the espp OTA console for
   `build/tab5-emu.bin`.
+- 🧰 **Full flash**: writes a whole build through the ROM download mode
+  (esptool-js): bootloader, partition table, OTA data, the emulator and its
+  updater. The images are the latest main build, which the Pages workflow
+  publishes next to the page, or your own build's files. The page restarts the
+  Tab5 into download mode, then you pick its port.
+  - A Tab5 that no longer starts can be flashed too, without a connection.
+  - On Android the port is opened over WebUSB, since Android's Web Serial
+    does not list it.
+  - The SD card and NVS are left alone.
+  - The published build has no Phantom Menace game code, since that is
+    recompiled from your own disc: flash your own build to keep it.
 - 📜 **Console**: the log over Web Serial (pick the console's port),
   filtered, followed, saved to a file.
 
@@ -279,8 +292,11 @@ runs the firmware as it comes.
 
 ## Get started
 
-1. Build and flash the firmware ([Build](#build)). After the first flash,
-   updates can go over USB from the web console or `emulink ota`.
+1. Build and flash the firmware ([Build](#build)), or flash the latest main
+   build from the browser: the web console's **Full flash** tab (Chrome or
+   Edge, on a desktop or Android). A Tab5 without this firmware yet goes into
+   download mode when you hold its BOOT button while resetting it. After the
+   first flash, updates can go over USB from the web console or `emulink ota`.
 2. Put your games, their boxart and a `metadata.csv` on a microSD card
    ([SD card layout](#sd-card-layout)). The web console's **Library** tab can
    add games one at a time over USB.
@@ -375,8 +391,10 @@ USB with `emulink ota` or the web console.
 
 The flash runs at 120 MHz, which needs this project's bootloader: over-USB
 updates only replace the app, so a board whose bootloader came from an older
-build (80 MHz) is flashed once with `idf.py flash`. Without a BOOT button press,
-`emulink reboot --bootloader` puts the Tab5 in its download mode for that.
+build (80 MHz) is flashed once with `idf.py flash`, or with the web console's
+**Full flash**. Without a BOOT button press, `emulink reboot --bootloader`
+puts the Tab5 in its download mode for `idf.py flash`; the Full flash does
+that itself.
 
 Don't use `--recursive`: the engines' own submodules are desktop-only
 dependencies (this is the list CI checks out).
