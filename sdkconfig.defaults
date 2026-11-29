@@ -55,6 +55,13 @@ CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
 
 # M5Stack Tab5 BSP
 CONFIG_M5STACK_TAB5_INTERRUPT_STACK_SIZE=8192
+# The BSP's interrupt task reads the touch screen (and the BOOT button). At the
+# BSP's default priority, 0 (the idle task's), it ran only while every other
+# task waited: in a busy game (GBA, SNES, Jedi Knight) touches came late or
+# not at all. Above the games' tasks (the main task and video at 20) a touch
+# is read at once; a read is about a millisecond of I2C, and only while a
+# finger is down.
+CONFIG_M5STACK_TAB5_INTERRUPT_PRIORITY=21
 CONFIG_M5STACK_TAB5_AUDIO_TASK_STACK_SIZE=8192
 
 # PSRAM: 32 MB hex PSRAM on the Tab5; the game engine heap lives here.

@@ -367,6 +367,25 @@ const TouchControls &jk_touch_controls() {
   return controls;
 }
 
+// While a cutscene plays (the opening crawl too): a SKIP button (Escape,
+// which jkCutscene_Handler takes as "stop this cutscene") and the pause
+// menu's button, which also pauses the cutscene. Taps do nothing to a
+// cutscene, so without these the only way past one was a keyboard or gamepad.
+enum JkCutsceneButton : uint8_t { JC_SKIP, JC_COUNT };
+bool g_cutscene_layout = false; // which layout is set (init() sets the play one)
+const TouchControls &jk_cutscene_controls() {
+  static const TouchControls controls = [] {
+    TouchControls t{};
+    t.mode = TouchControls::Mode::CUSTOM;
+    t.num_buttons = JC_COUNT + 1;
+    t.buttons[JC_SKIP] = {.x = 1180, .y = 640, .r = 52, .label = "SKIP " LV_SYMBOL_NEXT};
+    t.buttons[JC_COUNT] = {.x = 1236, .y = 44, .r = 26, .label = LV_SYMBOL_PAUSE,
+                           .gamepad_button = TouchControls::MENU, .hit_r = 56};
+    return t;
+  }();
+  return controls;
+}
+
 // a touch stick's deflection (-1 to 1) as mouse-look pixels a read: a small
 // dead zone, finer near the centre, ~40 px at full deflection (as the pad's
 // right stick), times the player's look sensitivity
@@ -449,10 +468,22 @@ void jk_esp_read_input(jk_esp_input_t *out) {
   if (gp.x) press(6);       // c: crouch
   if (gp.y) press(40);      // enter: use inventory item
 #if CONFIG_JK_ENGINE
-  // touch: the sticks and buttons in play, a pointer in JK's menus and cutscenes
-  const bool touch_points = jkGuiRend_ESP32_MenuActive() || jkCutscene_isRendering;
+  // touch: the sticks and buttons in play, SKIP and pause in a cutscene, a
+  // pointer in JK's menus. The layout changes only when a cutscene starts or
+  // ends (a change redraws the overlay's controls).
+  const bool cutscene = jkCutscene_isRendering;
+  const bool touch_points = !cutscene && jkGuiRend_ESP32_MenuActive();
+  if (cutscene != g_cutscene_layout) {
+    emu.set_touch_controls(cutscene ? jk_cutscene_controls() : jk_touch_controls());
+    g_cutscene_layout = cutscene;
+  }
   emu.set_touch_controls_mode(touch_points ? TouchControls::Mode::POINTER : TouchControls::Mode::CUSTOM);
-  if (!touch_points) {
+  if (cutscene) {
+    if (emu.touch_controls_state().buttons & (1u << JC_SKIP)) press(41); // escape: skip it
+    // (the fingers are on the buttons: a cutscene takes no clicks anyway)
+    out->touch_down = 0;
+    out->touch_x = out->touch_y = -1;
+  } else if (!touch_points) {
     const auto tc = emu.touch_controls_state();
     const auto &move = tc.sticks[kMoveStick];
     if (move.active) {
@@ -1110,6 +1141,7 @@ bool init(const Config &config) {
   // the touch sticks and buttons (shown in play while no USB gamepad or
   // keyboard is connected); the input read switches them on and off
   Tab5Emu::get().set_touch_controls(jk_touch_controls());
+  g_cutscene_layout = false;
   logger.info("init: game_dir='{}'{} internal {}x{}", config.game_dir, config.mots ? " (Mysteries of the Sith)" : "",
               g_native_w, g_native_h);
 #if CONFIG_JK_ENGINE
