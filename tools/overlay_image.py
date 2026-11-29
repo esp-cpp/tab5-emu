@@ -320,6 +320,10 @@ for i, s in enumerate(secs):
         # 0x48303620) are not a reference
         if re.search(r"\.str\d*\.\d+$", sec or ""):
             continue
+        # nor do fmt's dragonbox tables (powers of ten as 64 / 128-bit
+        # constants): half of one can equal an overlay function's address
+        if re.search(r"dragonbox", sec or ""):
+            continue
         if core_of(file) and not report:
             allowed.append(None)  # (named only when printed: naming is slow)
             continue

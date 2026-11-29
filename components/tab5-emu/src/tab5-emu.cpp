@@ -1,4 +1,5 @@
 #include "tab5-emu.hpp"
+#include <esp_cache.h>
 
 #include "esp_attr.h"
 
@@ -481,52 +482,8 @@ void Tab5Emu::on_touch(const TouchpadData &raw) {
   update_touch_locked();
 }
 
-bool Tab5Emu::touch_zone(int x, int y, GamepadState &state, bool &menu) const {
-  // Virtual gamepad layout (landscape, 1280x720):
-  //   - top-right hot corner (100x100): menu
-  //   - left third of the screen: d-pad, by direction from the zone center
-  //   - right third: A (lower-right), B (lower-left), X (upper-right),
-  //     Y (upper-left); a touch in the bottom strip of the middle third is
-  //     START (right half) / SELECT (left half)
-  const int w = lcd_width(), h = lcd_height();
-  if (x >= w - 100 && y < 100) {
-    menu = true;
-  } else if (x < w / 3) {
-    const int cx = w / 6, cy = h / 2;
-    const int dx = x - cx, dy = y - cy;
-    constexpr int dead = 40;
-    if (dx > dead && std::abs(dx) > std::abs(dy) / 2)
-      state.right = 1;
-    if (dx < -dead && std::abs(dx) > std::abs(dy) / 2)
-      state.left = 1;
-    if (dy > dead && std::abs(dy) > std::abs(dx) / 2)
-      state.down = 1;
-    if (dy < -dead && std::abs(dy) > std::abs(dx) / 2)
-      state.up = 1;
-  } else if (x >= 2 * w / 3) {
-    const bool right_half = x >= (2 * w / 3 + w / 6);
-    const bool lower_half = y >= h / 2;
-    if (lower_half && right_half)
-      state.a = 1;
-    else if (lower_half)
-      state.b = 1;
-    else if (right_half)
-      state.x = 1;
-    else
-      state.y = 1;
-  } else if (y >= h - 120) {
-    if (x >= w / 2)
-      state.start = 1;
-    else
-      state.select = 1;
-  } else {
-    return false;
-  }
-  return true;
-}
-
 void Tab5Emu::update_touch_locked() {
-  // Each finger presses whatever its zone says; the presses are OR'd, so a
+  // Each finger holds the control it landed on; their presses are OR'd, so a
   // thumb on the d-pad and one on A both count. The link's test control's
   // finger is one more.
   auto &t = touch_gamepad_;
@@ -538,11 +495,28 @@ void Tab5Emu::update_touch_locked() {
   }
   GamepadState state{};
   bool menu = false;
-  for (size_t i = 0; i < t.num_points; i++) {
-    touch_zone(t.points[i].first, t.points[i].second, state, menu);
-  }
-  if (t.remote.fingers > 0) {
-    touch_zone(t.remote.x, t.remote.y, state, menu);
+  if (touch_controls_.mode != TouchControls::Mode::POINTER) {
+    // the controls (a virtual gamepad, or the game's own): each finger keeps
+    // the control it landed on (touch_overlay.cpp)
+    std::array<std::pair<int, int>, TouchGamepad::kMaxPoints + 1> points{};
+    size_t n = 0;
+    for (size_t i = 0; i < t.num_points && n < points.size(); i++) {
+      points[n++] = t.points[i];
+    }
+    if (t.remote.fingers > 0 && n < points.size()) {
+      points[n++] = {t.remote.x, t.remote.y};
+    }
+    track_fingers_locked(points.data(), n);
+    state = controls_pad_;
+  } else {
+    // POINTER: no controls, but the menu's hot corner still works
+    auto corner = [this](int x, int y) { return x >= static_cast<int>(lcd_width()) - 100 && y < 100; };
+    for (size_t i = 0; i < t.num_points; i++) {
+      menu |= corner(t.points[i].first, t.points[i].second);
+    }
+    if (t.remote.fingers > 0) {
+      menu |= corner(t.remote.x, t.remote.y);
+    }
   }
   if (menu) {
     menu_requested_ = true;
@@ -561,9 +535,7 @@ Tab5Emu::TouchPoint Tab5Emu::touch_pointer(bool skip_gamepad) const {
   std::lock_guard<std::mutex> lk(touch_gamepad_.mutex);
   const auto &t = touch_gamepad_;
   auto off_pad = [&](int x, int y) {
-    GamepadState unused{};
-    bool menu = false;
-    return !skip_gamepad || !touch_zone(x, y, unused, menu);
+    return !skip_gamepad || touch_controls_.mode == TouchControls::Mode::POINTER || hit_control_locked(x, y) == kNone;
   };
   if (t.remote.fingers > 0 && off_pad(t.remote.x, t.remote.y)) {
     return t.remote;
@@ -871,6 +843,7 @@ void Tab5Emu::clear_screen() {
   }
   memset(fb, 0, dpi_fb_bytes_);
   esp_cache_msync(fb, dpi_fb_bytes_, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+  bars_dirty_ = true; // the touch controls in the side bars are gone
 }
 
 IRAM_ATTR void Tab5Emu::push_frame(const void *frame, const void *overlay, size_t overlay_row_begin,
@@ -962,26 +935,47 @@ IRAM_ATTR Tab5Emu::Layout Tab5Emu::layout() const {
   // centered; a centered box has the same offsets whichever way it is rotated
   lo.off_x = lo.swap ? (pic_w - lo.out_h) / 2 : (pic_w - lo.out_w) / 2;
   lo.off_y = lo.swap ? (pic_h - lo.out_w) / 2 : (pic_h - lo.out_h) / 2;
+  // the picture's landscape box, from where on the panel it is (with an odd
+  // margin the two sides differ by a pixel, and which is which depends on the
+  // rotation)
+  const int W = static_cast<int>(lcd_width()), H = static_cast<int>(lcd_height());
+  const int ow = static_cast<int>(lo.out_w), oh = static_cast<int>(lo.out_h);
+  const int ox = static_cast<int>(lo.off_x), oy = static_cast<int>(lo.off_y);
+  switch (lo.angle) {
+  case PPA_SRM_ROTATION_ANGLE_90: // panel (y, W - 1 - x)
+    lo.box_x0 = W - oy - ow;
+    lo.box_y0 = ox;
+    break;
+  case PPA_SRM_ROTATION_ANGLE_270: // panel (H - 1 - y, x)
+    lo.box_x0 = oy;
+    lo.box_y0 = H - ox - oh;
+    break;
+  case PPA_SRM_ROTATION_ANGLE_180:
+    lo.box_x0 = W - ox - ow;
+    lo.box_y0 = H - oy - oh;
+    break;
+  default:
+    lo.box_x0 = ox;
+    lo.box_y0 = oy;
+    break;
+  }
   return lo;
 }
 
-IRAM_ATTR bool Tab5Emu::blit_tile(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th) {
-  auto fb = dpi_frame_buffer();
-  if (!fb || !ppa_client_) {
-    return false;
-  }
-  // the tile's scaled rect in landscape (logical) space; tile origins are
+Tab5Emu::PanelRect Tab5Emu::panel_rect(const Layout &lo, size_t x, size_t y, size_t w, size_t h) const {
+  // the rect's scaled place in landscape (logical) space; tile origins are
   // multiples of 16 so these are exact for any 1/16-step scale
-  const uint32_t X0 = static_cast<uint32_t>(std::lround(x0 * lo.scale_x));
-  const uint32_t Y0 = static_cast<uint32_t>(std::lround(y0 * lo.scale_y));
-  const uint32_t X1 = static_cast<uint32_t>(std::lround((x0 + tw) * lo.scale_x));
-  const uint32_t Y1 = static_cast<uint32_t>(std::lround((y0 + th) * lo.scale_y));
+  const uint32_t X0 = static_cast<uint32_t>(std::lround(x * lo.scale_x));
+  const uint32_t Y0 = static_cast<uint32_t>(std::lround(y * lo.scale_y));
+  const uint32_t X1 = static_cast<uint32_t>(std::lround((x + w) * lo.scale_x));
+  const uint32_t Y1 = static_cast<uint32_t>(std::lround((y + h) * lo.scale_y));
   // where that rect lands on the panel (same mapping as lv_display_rotate_area)
-  uint32_t bx = 0, by = 0;
+  uint32_t bx = 0, by = 0, cols = X1 - X0, rows = Y1 - Y0;
   switch (lo.angle) {
   case PPA_SRM_ROTATION_ANGLE_90:
     bx = Y0;
     by = lo.out_w - X1;
+    std::swap(cols, rows);
     break;
   case PPA_SRM_ROTATION_ANGLE_180:
     bx = lo.out_w - X1;
@@ -990,25 +984,46 @@ IRAM_ATTR bool Tab5Emu::blit_tile(const Layout &lo, size_t x0, size_t y0, size_t
   case PPA_SRM_ROTATION_ANGLE_270:
     bx = lo.out_h - Y1;
     by = X0;
+    std::swap(cols, rows);
     break;
   default:
     bx = X0;
     by = Y0;
     break;
   }
+  const int box_x0 = lo.box_x0, box_y0 = lo.box_y0;
+  return {lo.off_x + bx,
+          lo.off_y + by,
+          cols,
+          rows,
+          box_x0 + static_cast<int>(X0),
+          box_y0 + static_cast<int>(Y0),
+          box_x0 + static_cast<int>(X1),
+          box_y0 + static_cast<int>(Y1)};
+}
+
+IRAM_ATTR bool Tab5Emu::blit_rect(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th, size_t c0, size_t cw,
+                                  size_t r0, size_t rh, void *out, size_t out_bytes, uint32_t out_w, uint32_t out_h,
+                                  uint32_t col_base, uint32_t row_base) {
+  if (!ppa_client_) {
+    return false;
+  }
+  const auto r = panel_rect(lo, x0 + c0, y0 + r0, cw, rh);
   ppa_srm_oper_config_t srm = {};
   srm.in.buffer = tile_buf_;
   srm.in.pic_w = tw;
   srm.in.pic_h = th;
-  srm.in.block_w = tw;
-  srm.in.block_h = th;
+  srm.in.block_w = cw;
+  srm.in.block_h = rh;
+  srm.in.block_offset_x = c0;
+  srm.in.block_offset_y = r0;
   srm.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-  srm.out.buffer = fb;
-  srm.out.buffer_size = dpi_fb_bytes_;
-  srm.out.pic_w = Bsp::display_width();
-  srm.out.pic_h = Bsp::display_height();
-  srm.out.block_offset_x = lo.off_x + bx;
-  srm.out.block_offset_y = lo.off_y + by;
+  srm.out.buffer = out;
+  srm.out.buffer_size = out_bytes;
+  srm.out.pic_w = out_w;
+  srm.out.pic_h = out_h;
+  srm.out.block_offset_x = r.col - col_base;
+  srm.out.block_offset_y = r.row - row_base;
   srm.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
   srm.rotation_angle = lo.angle;
   srm.scale_x = lo.scale_x;
@@ -1016,11 +1031,111 @@ IRAM_ATTR bool Tab5Emu::blit_tile(const Layout &lo, size_t x0, size_t y0, size_t
   srm.mode = PPA_TRANS_MODE_BLOCKING;
   auto err = ppa_do_scale_rotate_mirror(ppa_client_, &srm);
   if (err != ESP_OK) {
-    logger_.error_rate_limited("PPA scale/rotate failed: {} (tile {},{} {}x{} -> {},{})", esp_err_to_name(err), x0,
-                               y0, tw, th, lo.off_x + bx, lo.off_y + by);
+    logger_.error_rate_limited("PPA scale/rotate failed: {} (tile {},{} {}x{} block {},{} {}x{} -> {},{})",
+                               esp_err_to_name(err), x0, y0, tw, th, c0, r0, cw, rh, r.col - col_base,
+                               r.row - row_base);
     return false;
   }
   return true;
+}
+
+IRAM_ATTR bool Tab5Emu::blit_tile(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th) {
+  auto fb = dpi_frame_buffer();
+  if (!fb) {
+    return false;
+  }
+  return blit_rect(lo, x0, y0, tw, th, 0, tw, 0, th, fb, dpi_fb_bytes_, Bsp::display_width(), Bsp::display_height(),
+                   0, 0);
+}
+
+bool Tab5Emu::blit_tile_overlay(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th) {
+  auto *fb = static_cast<uint16_t *>(dpi_frame_buffer());
+  if (!fb || !ppa_client_) {
+    return false;
+  }
+  // Blocks of 16 x 16 staging pixels (exact scaled positions) under a
+  // control are scaled into the cell buffer (internal RAM, the end of the tile
+  // buffer), the overlay blended in, and copied to the panel; the rest go
+  // straight to the panel. Each panel pixel is written once.
+  constexpr size_t B = 16;
+  auto *cell = overlay_cell_buf();
+  const uint32_t pw = Bsp::display_width(), ph = Bsp::display_height();
+  bool ok = true;
+  auto direct = [&](size_t c0, size_t cw, size_t r0, size_t rh) {
+    ok &= blit_rect(lo, x0, y0, tw, th, c0, cw, r0, rh, fb, dpi_fb_bytes_, pw, ph, 0, 0);
+  };
+  auto covered = [&](size_t c0, size_t cw, size_t r0, size_t rh) {
+    const auto r = panel_rect(lo, x0 + c0, y0 + r0, cw, rh);
+    return overlay_covers(r.x0, r.y0, r.x1, r.y1);
+  };
+  size_t run0 = 0, run_w = 0; // whole columns not under a control, blitted together
+  auto flush = [&]() {
+    if (run_w) {
+      direct(run0, run_w, 0, th);
+      run_w = 0;
+    }
+  };
+  for (size_t c0 = 0; c0 < tw; c0 += B) {
+    const size_t cw = std::min(B, tw - c0);
+    if (cw < B || !covered(c0, cw, 0, th)) {
+      if (!run_w) run0 = c0;
+      run_w += cw;
+      continue;
+    }
+    flush();
+    for (size_t r0 = 0; r0 < th;) {
+      auto cell_covered = [&](size_t r) { return r + B <= th && covered(c0, cw, r, B); };
+      size_t r1 = r0;
+      if (!cell_covered(r0)) {
+        // the rows down to the next cell under a control, straight
+        do {
+          r1 += std::min(B, th - r1);
+        } while (r1 < th && !cell_covered(r1));
+        direct(c0, cw, r0, r1 - r0);
+        r0 = r1;
+        continue;
+      }
+      // as many cells under a control as the cell buffer holds
+      r1 = r0 + B;
+      while (cell_covered(r1)) {
+        const auto grown = panel_rect(lo, x0 + c0, y0 + r0, cw, r1 + B - r0);
+        if (static_cast<size_t>(grown.cols) * grown.rows * sizeof(uint16_t) > kOverlayCellBytes) break;
+        r1 += B;
+      }
+      const auto pr = panel_rect(lo, x0 + c0, y0 + r0, cw, r1 - r0);
+      ok &= blit_rect(lo, x0, y0, tw, th, c0, cw, r0, r1 - r0, cell, kOverlayCellBytes, pr.cols, pr.rows, pr.col,
+                      pr.row);
+      const size_t bytes = (static_cast<size_t>(pr.cols) * pr.rows * sizeof(uint16_t) + 127) & ~size_t(127);
+      esp_cache_msync(cell, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C); // the PPA wrote it
+      blend_overlay_cell(lo, cell, pr);
+      esp_cache_msync(cell, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+      ppa_srm_oper_config_t copy = {};
+      copy.in.buffer = cell;
+      copy.in.pic_w = pr.cols;
+      copy.in.pic_h = pr.rows;
+      copy.in.block_w = pr.cols;
+      copy.in.block_h = pr.rows;
+      copy.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+      copy.out.buffer = fb;
+      copy.out.buffer_size = dpi_fb_bytes_;
+      copy.out.pic_w = pw;
+      copy.out.pic_h = ph;
+      copy.out.block_offset_x = pr.col;
+      copy.out.block_offset_y = pr.row;
+      copy.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+      copy.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
+      copy.scale_x = 1.0f;
+      copy.scale_y = 1.0f;
+      copy.mode = PPA_TRANS_MODE_BLOCKING;
+      if (const auto err = ppa_do_scale_rotate_mirror(ppa_client_, &copy); err != ESP_OK) {
+        logger_.error_rate_limited("PPA overlay copy failed: {}", esp_err_to_name(err));
+        ok = false;
+      }
+      r0 = r1;
+    }
+  }
+  flush();
+  return ok;
 }
 
 IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
@@ -1042,7 +1157,13 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
   const auto lo = layout();
   const size_t sw = staging_width();
   const size_t sh = staging_height();
-  const size_t tile_pixels = tile_buf_bytes_ / sizeof(uint16_t);
+  // the touch controls' overlay: the panel scans this buffer out, so drawn
+  // over the game afterwards the controls would flicker; each pixel is
+  // written once, the game's with the overlay's (touch_overlay.cpp)
+  begin_overlay_frame(lo);
+  const bool overlay_full_res = !overlay_staging_ && screen_items_count_ > 0;
+  // (the end of the tile buffer is the overlay's cell buffer then)
+  const size_t tile_pixels = (tile_buf_bytes_ - (overlay_full_res ? kOverlayCellBytes : 0)) / sizeof(uint16_t);
   // Tile along the axis that maps to panel rows: the PPA driver cache-syncs
   // every panel row a block touches, so a tile should cover few panel rows.
   // Tile origins are multiples of 16 pixels so they scale to exact positions.
@@ -1062,8 +1183,16 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
       const size_t w = std::min(tw, sw - x0);
       const auto t1 = esp_timer_get_time();
       convert_tile(vf.frame, vf.overlay, vf.overlay_row_begin, vf.overlay_row_end, x0, y0, w, h);
+      if (overlay_items_count_) {
+        blend_overlay_tile(tile_buf_, static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(w),
+                           static_cast<int>(h));
+      }
       const auto t2 = esp_timer_get_time();
-      blit_tile(lo, x0, y0, w, h);
+      if (overlay_full_res) {
+        blit_tile_overlay(lo, x0, y0, w, h);
+      } else {
+        blit_tile(lo, x0, y0, w, h);
+      }
       const auto t3 = esp_timer_get_time();
       convert_us += t2 - t1;
       blit_us += t3 - t2;

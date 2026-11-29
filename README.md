@@ -61,7 +61,9 @@
   hubs, decoded from their HID report descriptors.
 - 📁 **SD card as a USB drive**: copy ROMs and saves without pulling the card.
 - 🔁 **Safe updates over USB**: `emulink ota` or the web console, with an
-  updater app to roll back to.
+  updater app to roll back to. The web console's **Full flash** also writes
+  the bootloader, partition table and updater from the browser, Android
+  included.
 
 ## What it plays
 
@@ -70,6 +72,7 @@
 | Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native | ~28 fps against the game's 30 fps cap |
 | Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled | ~27 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native | playable with sound, music and cutscenes |
+| Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native | every level loads and plays, with sound, music and cutscenes |
 | Super Nintendo | snes9x2005 | full speed |
 | Game Boy Advance | gpSP | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ | full speed |
@@ -167,6 +170,11 @@ sound, music, the full-motion cutscenes (Smacker video and audio at the
 movies' full 15 fps; Start skips), saves, and a USB keyboard and mouse or a
 gamepad. The port plan and its history are in [docs/PLAN.md](docs/PLAN.md).
 
+Its 1998 expansion, Mysteries of the Sith, runs on the same port: a
+metadata entry that points at a `jkmots.cd` marker starts the engine in
+OpenJKDF2's MotS mode (`-motsCompat`), with the expansion's SMUSH (`.SAN`)
+cutscenes. Install it in its own directory (below), not in Jedi Knight's.
+
 ## Gallery
 
 Captured on the Tab5 over the USB link (`emulink screenshot`), at the
@@ -239,6 +247,17 @@ server in between.
   link; restart (or into download mode), and **Update firmware**, which
   restarts into the updater and opens the espp OTA console for
   `build/tab5-emu.bin`.
+- 🧰 **Full flash**: writes a whole build through the ROM download mode
+  (esptool-js): bootloader, partition table, OTA data, the emulator and its
+  updater. The images are the latest main build, which the Pages workflow
+  publishes next to the page, or your own build's files. The page restarts the
+  Tab5 into download mode, then you pick its port.
+  - A Tab5 that no longer starts can be flashed too, without a connection.
+  - On Android the port is opened over WebUSB, since Android's Web Serial
+    does not list it.
+  - The SD card and NVS are left alone.
+  - The published build has no Phantom Menace game code, since that is
+    recompiled from your own disc: flash your own build to keep it.
 - 📜 **Console**: the log over Web Serial (pick the console's port),
   filtered, followed, saved to a file.
 
@@ -273,8 +292,11 @@ runs the firmware as it comes.
 
 ## Get started
 
-1. Build and flash the firmware ([Build](#build)). After the first flash,
-   updates can go over USB from the web console or `emulink ota`.
+1. Build and flash the firmware ([Build](#build)), or flash the latest main
+   build from the browser: the web console's **Full flash** tab (Chrome or
+   Edge, on a desktop or Android). A Tab5 without this firmware yet goes into
+   download mode when you hold its BOOT button while resetting it. After the
+   first flash, updates can go over USB from the web console or `emulink ota`.
 2. Put your games, their boxart and a `metadata.csv` on a microSD card
    ([SD card layout](#sd-card-layout)). The web console's **Library** tab can
    add games one at a time over USB.
@@ -297,6 +319,15 @@ runs the firmware as it comes.
                               # MUSIC folder (IMA ADPCM; the .ogg originals also
                               # play, but Vorbis decoding costs ~75% of a core)
     player/                   # saves / settings (created)
+  jkmots/                     # Mysteries of the Sith, copied from its CD's GAMEDATA/
+    jkmots.cd                 # (marker file: the engine runs in its MotS mode)
+    episode/JKM.goo JKM_KFY.goo JKM_MP.goo JKM_SABER.goo
+    resource/JKMRES.goo JK_.CD
+    resource/JKMSNDLO.goo     # from the CD's GAMEDATA/MININSTALL/
+    resource/video/*.SAN      # optional, cutscenes
+    MUSIC/1/Track2.ogg ...    # optional, the CD's audio tracks 2-14; then
+                              # tools/convert_music.py jkmots makes the .wav
+    player/                   # saves / settings (created)
   mgs/                        # Metal Gear Solid, extracted from your own US disc
     STAGE.DIR RADIO.DAT FACE.DAT ZMOVIE.STR VOX.DAT DEMO.DAT BRF.DAT
                               # (components/mgs/mgs_reversing/port/extract_disc.py)
@@ -318,10 +349,12 @@ comes from the path: `.nes` NES, `.sfc`/`.smc` SNES, `.gb`/`.gbc` Game Boy /
 Color, `.gba` Game Boy Advance, `.sms` Master System, `.gg` Game Gear,
 `.md`/`.gen` Genesis, `.rom` MSX, `.p8`/`.p8.png` PICO-8, `.wad` Doom,
 `DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `jk.cd` Jedi Knight,
-`STAGE.DIR` Metal Gear Solid, `SLUS_008.84` The Phantom Menace.
+`jkmots.cd` Mysteries of the Sith, `STAGE.DIR` Metal Gear Solid,
+`SLUS_008.84` The Phantom Menace.
 
 ```csv
 jk/jk.cd, boxart/jk.jpg, Star Wars: Jedi Knight - Dark Forces II
+jkmots/jkmots.cd, boxart/jkmots.jpg, Star Wars: Jedi Knight - Mysteries of the Sith
 mgs/STAGE.DIR, boxart/mgs.jpg, Metal Gear Solid
 tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
@@ -358,8 +391,10 @@ USB with `emulink ota` or the web console.
 
 The flash runs at 120 MHz, which needs this project's bootloader: over-USB
 updates only replace the app, so a board whose bootloader came from an older
-build (80 MHz) is flashed once with `idf.py flash`. Without a BOOT button press,
-`emulink reboot --bootloader` puts the Tab5 in its download mode for that.
+build (80 MHz) is flashed once with `idf.py flash`, or with the web console's
+**Full flash**. Without a BOOT button press, `emulink reboot --bootloader`
+puts the Tab5 in its download mode for `idf.py flash`; the Full flash does
+that itself.
 
 Don't use `--recursive`: the engines' own submodules are desktop-only
 dependencies (this is the list CI checks out).
@@ -373,12 +408,19 @@ the TPM cart only shows the game's load screens. See
 
 ## Controls
 
-**Touch** (virtual gamepad):
+**Touch**: while no USB gamepad or keyboard is connected, each console's own
+pad is drawn on the screen. It sits in the side bars when they are wide
+enough, and over the picture otherwise (with the Fill video setting too).
 
-- Left third: d-pad (relative to the zone center)
-- Right third: A (lower right), B (lower left), X (upper right), Y (upper left)
-- Bottom strip of the middle third: SELECT (left) / START (right)
-- Top-right corner, or the BOOT button: pause menu
+- Left third: d-pad (relative to the pad's center).
+- Right: the face buttons, named as on the console's pad: B / A on the NES
+  and Game Boy, 1 / 2 on the Master System, A / B / C on the Genesis, the
+  PlayStation shapes in Metal Gear Solid and The Phantom Menace. A finger
+  can slide from one to the next.
+- Above them: the shoulders and triggers, on consoles that have them.
+- Bottom corners: SELECT / START, or the console's own (PAUSE, F1, Doom's
+  MAP / MENU).
+- The pause button in the top-right corner, or the BOOT button: pause menu.
 
 **USB keyboard / mouse / gamepad** on the USB-A port, directly or through a
 hub (the host runs at full speed, so hubs work). Devices are decoded from
@@ -401,7 +443,14 @@ gamepad works:
 
 **Jedi Knight** gets the full keyboard and mouse look. On a gamepad the left
 stick strafes, the right stick looks, R = fire, L = secondary fire,
-A = activate, B = jump, X = crouch, Y = use item.
+A = activate, B = jump, X = crouch, Y = use item. With touch only it has its
+own layout: a move stick and a look stick (each starts where the thumb
+lands), FIRE / ALT / JUMP / DUCK / ACT / ITEM, and weapon and Force power
+buttons along the top. The pause menu's Move / Look sensitivity rows
+(25-300 %) tune the sticks, saved per game.
+
+**Dark Forces** shows the touch gamepad in a mission; in its menus touch is
+the mouse.
 
 **Metal Gear Solid** uses the PlayStation layout by position: face buttons as
 Cross / Circle / Square / Triangle, L1 / R1 on the shoulders, L2 / R2 on the

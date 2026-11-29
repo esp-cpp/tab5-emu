@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <esp_err.h>
+#include <esp_heap_caps.h>
 #include <sdmmc_cmd.h>
 
 #include <freertos/FreeRTOS.h>
@@ -26,6 +27,7 @@
 #include "task.hpp"
 
 #include "gamepad_state.hpp"
+#include "touch_controls.hpp"
 #include "hid-rp-report-map.hpp"
 #include "usb_device.hpp"
 #include "video_setting.hpp"
@@ -38,6 +40,20 @@ static inline const std::string menu_button_topic = "tab5-emu/menu";
 /// Hardware abstraction layer for the tab5-emu project, wrapping the espp
 /// M5Stack Tab5 BSP. The API intentionally mirrors esp-box-emu's BoxEmu so
 /// that game / emulator glue code can be shared between the two projects.
+/// std::allocator in PSRAM (the touch overlay's masks: internal RAM is scarce)
+template <typename T> struct PsramAllocator {
+  using value_type = T;
+  PsramAllocator() = default;
+  template <typename U> PsramAllocator(const PsramAllocator<U> &) {}
+  T *allocate(size_t n) {
+    void *p = heap_caps_malloc(n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) p = heap_caps_malloc(n * sizeof(T), MALLOC_CAP_8BIT);
+    return static_cast<T *>(p);
+  }
+  void deallocate(T *p, size_t) { heap_caps_free(p); }
+  template <typename U> bool operator==(const PsramAllocator<U> &) const { return true; }
+};
+
 class Tab5Emu : public espp::BaseComponent {
 public:
   using Bsp = espp::M5StackTab5;
@@ -189,6 +205,50 @@ public:
   /// And back: a point of the running game's frame (width x height) on the
   /// screen (the middle of its pixel)
   std::pair<int, int> frame_to_screen(int x, int y, int width, int height) const;
+  /// The running game's own touch controls (see TouchControls): sticks and
+  /// buttons (CUSTOM), or none (POINTER: touch only points)
+  void set_touch_controls(const TouchControls &controls);
+  /// The running game's touch controls are a virtual gamepad (the default:
+  /// each cart starts with the generic one), laid out around the picture:
+  /// in the side bars where they are wide enough, else partly over the
+  /// picture (again whenever the picture's size changes). Its buttons are
+  /// touch_gamepad_state()'s, and gamepad_state()'s.
+  void set_touch_gamepad(const VirtualGamepad &pad);
+  /// Switch the mode of the controls set last (e.g. POINTER while a game's
+  /// menu is open, CUSTOM in play): cheap, call it every frame if need be
+  void set_touch_controls_mode(TouchControls::Mode mode);
+  TouchControls::Mode touch_controls_mode() const;
+  /// What the fingers on a CUSTOM layout are doing
+  TouchControlsState touch_controls_state() const;
+  /// Whether the touch controls are drawn: not POINTER, and no USB gamepad
+  /// or keyboard to play with instead
+  bool touch_overlay_visible() const;
+  /// The player's touch stick sensitivities (percent, 100 = as designed):
+  /// `move` scales a MOVE stick's deflection (see TouchControls::Stick),
+  /// `look` is for the game to scale its turning by
+  void set_touch_sensitivity(int move_percent, int look_percent);
+  int touch_move_percent() const { return touch_move_percent_.load(std::memory_order_relaxed); }
+  int touch_look_percent() const { return touch_look_percent_.load(std::memory_order_relaxed); }
+  static constexpr int kTouchSensitivityMin = 25, kTouchSensitivityMax = 300;
+  /// An alpha mask of the touch overlay (touch_overlay.cpp)
+  struct OverlayMask {
+    struct Run {
+      int16_t dy, dx;    ///< from the mask's top-left
+      uint16_t len;      ///< pixels
+      uint32_t alpha_at; ///< their alphas in alpha[]
+    };
+    int16_t w{0}, h{0};
+    std::vector<Run, PsramAllocator<Run>> runs;
+    std::vector<uint8_t, PsramAllocator<uint8_t>> alpha;
+  };
+  /// One mask drawn somewhere in a colour (touch_overlay.cpp)
+  struct OverlayItem {
+    int16_t mask{-1};
+    int16_t x{0}, y{0}; ///< top-left
+    uint16_t color{0};  ///< RGB565
+    uint8_t opacity{0};
+  };
+
   /// True once if the user asked for the in-game menu (BOOT button, or the
   /// touch hot-corner). Reading it clears the request.
   bool menu_requested() { return menu_requested_.exchange(false); }
@@ -387,6 +447,7 @@ protected:
     float scale_x, scale_y;
     uint32_t out_w, out_h; ///< scaled size in landscape (logical) pixels
     uint32_t off_x, off_y; ///< panel (native) offset of the centered picture
+    int box_x0, box_y0;    ///< the picture's top-left in landscape pixels (as the PPA places it)
   };
   Layout layout() const;
   int rotation_{0}; // the LVGL display rotation, read in native_size()
@@ -395,6 +456,25 @@ protected:
                     size_t tw, size_t th);
   /// PPA the tile buffer (tw x th) to its place on the panel
   bool blit_tile(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th);
+  /// Where on the panel the staging rect (x, y, w, h) is drawn
+  struct PanelRect {
+    uint32_t col, row, cols, rows; ///< panel (native) pixels
+    int x0, y0, x1, y1;            ///< landscape screen pixels
+  };
+  PanelRect panel_rect(const Layout &lo, size_t x, size_t y, size_t w, size_t h) const;
+  /// PPA the tile buffer's (tw x th) block [c0, c0 + cw) x [r0, r0 + rh) to
+  /// its place in `out` (out_w x out_h panel pixels from (col_base, row_base))
+  bool blit_rect(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th, size_t c0, size_t cw, size_t r0,
+                 size_t rh, void *out, size_t out_bytes, uint32_t out_w, uint32_t out_h, uint32_t col_base,
+                 uint32_t row_base);
+  /// blit_tile, with the touch overlay over the picture at the screen's
+  /// resolution: the blocks under a control are scaled into the cell buffer,
+  /// the overlay blended in, and copied to the panel (one write: no flicker)
+  bool blit_tile_overlay(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th);
+  /// the touch overlay's cell buffer: the end of the tile buffer (the tiles
+  /// are smaller while the overlay is drawn at the screen's resolution)
+  static constexpr size_t kOverlayCellBytes = 24 * 1024;
+  uint16_t *overlay_cell_buf() const { return tile_buf_ + (tile_buf_bytes_ - kOverlayCellBytes) / sizeof(uint16_t); }
   /// integer factor the native frame is upscaled by in the staging buffer
   size_t staging_scale() const;
   size_t staging_width() const { return native_width_ * staging_scale(); }
@@ -408,9 +488,6 @@ protected:
   };
   void *dpi_frame_buffer();
   void on_touch(const TouchpadData &data);
-  // the touch virtual gamepad's zone at (x, y): presses its button(s) in
-  // `state`; false where there is none
-  bool touch_zone(int x, int y, GamepadState &state, bool &menu) const;
   void update_touch_locked();
   static void remote_pointer_read(lv_indev_t *indev, lv_indev_data_t *data);
 
@@ -426,6 +503,80 @@ protected:
     GamepadState state{};
   } touch_gamepad_;
   lv_indev_t *remote_pointer_indev_{nullptr};
+
+  // touch controls and their overlay (touch_overlay.cpp); the controls, the
+  // gamepad spec, the fingers and what they do under touch_gamepad_.mutex,
+  // the masks and items the video task's own
+  static constexpr int kNone = -1, kMenu = -2, kDpad = -3, kButton = 16; // a button's control: kButton + index
+  static constexpr size_t kMaxFingers = 6;
+  struct Finger {
+    bool down{false};
+    int16_t x{0}, y{0}, origin_x{0}, origin_y{0};
+    int8_t control{kNone};
+  };
+  struct MaskSet {
+    int16_t shadow{-1}, ring{-1}, fill{-1}, knob_ring{-1}, label{-1};
+    std::array<int16_t, 4> arrow{-1, -1, -1, -1}; ///< a d-pad's: up, down, left, right
+  };
+  struct ControlMasks {
+    MaskSet screen;  ///< at the screen's resolution
+    MaskSet staging; ///< at the staging frame's (overlay_staging_)
+  };
+  TouchControls touch_controls_{};
+  VirtualGamepad touch_pad_spec_{};
+  bool touch_pad_layout_{false}; ///< touch_controls_ is touch_pad_spec_ laid out for touch_layout_width_
+  size_t touch_layout_width_{0};
+  uint32_t touch_controls_version_{0};
+  TouchControlsState controls_state_{};
+  GamepadState controls_pad_{}; ///< the virtual gamepad's buttons the fingers hold
+  std::array<Finger, kMaxFingers> fingers_{};
+  std::atomic<int> touch_move_percent_{100}, touch_look_percent_{100};
+  // the video task's: the masks (see build_overlay_masks) and this frame's
+  // items, at the screen's resolution (screen pixels: the side bars, and over
+  // the picture unless overlay_staging_) and the staging frame's (staging
+  // pixels: blended into the tiles before the PPA scales them)
+  std::vector<OverlayMask> overlay_masks_;
+  uint32_t overlay_built_version_{~0u};
+  float overlay_built_sx_{0.0f}, overlay_built_sy_{0.0f};
+  bool overlay_built_staging_{false};
+  bool overlay_staging_{false};
+  std::array<ControlMasks, TouchControls::MAX_BUTTONS> button_masks_{};
+  std::array<ControlMasks, TouchControls::MAX_STICKS> stick_masks_{};
+  ControlMasks dpad_masks_{};
+  static constexpr size_t kMaxOverlayItems = 128;
+  std::array<OverlayItem, kMaxOverlayItems> screen_items_{};
+  size_t screen_items_count_{0};
+  std::array<OverlayItem, kMaxOverlayItems> overlay_items_{};
+  size_t overlay_items_count_{0};
+  int overlay_box_x0_{0}, overlay_box_y0_{0}, overlay_box_x1_{0}, overlay_box_y1_{0}; ///< the picture, this frame
+  std::array<uint32_t, 2> bars_hash_{}; ///< what each side bar shows
+  std::atomic<bool> bars_dirty_{true};  ///< the screen was cleared: draw the bars again
+  void release_fingers_locked();
+  int hit_button_locked(int x, int y) const;
+  int hit_control_locked(int x, int y) const;
+  void track_fingers_locked(const std::pair<int, int> *points, size_t n);
+  bool touch_overlay_visible_locked() const;
+  static TouchControls make_gamepad_layout(const VirtualGamepad &pad, size_t pic_w, TouchControls::Mode mode);
+  void build_overlay_masks(const TouchControls &controls, float sx, float sy, bool staging);
+  void begin_overlay_frame(const Layout &lo);
+  void blend_overlay_tile(uint16_t *tile, int x0, int y0, int tw, int th);
+  void draw_bar(const Layout &lo, int x0, int x1);
+  struct OverlayCost {
+    uint32_t version{~0u};
+    float sx{0}, sy{0};
+    int box_x0{-1};
+    bool full_res{true};
+    uint32_t bad_windows{0};
+    uint32_t since_shown{0}, since_dropped{0};
+  } overlay_cost_;
+  bool overlay_keeps_up(uint32_t version, float sx, float sy, int box_x0);
+  /// Whether the screen items cover any of the screen rect [x0, x1) x [y0, y1)
+  bool overlay_covers(int x0, int y0, int x1, int y1) const;
+  /// Blend the screen items into `cell`, which holds the panel rect `r`
+  void blend_overlay_cell(const Layout &lo, uint16_t *cell, const PanelRect &r);
+  static void make_ring_mask(OverlayMask &m, float r, float thickness, float sx, float sy);
+  static void make_disc_mask(OverlayMask &m, float r, float sx, float sy);
+  static void make_label_mask(OverlayMask &m, const char *text, float px, float sx, float sy, float max_w);
 
   // sdcard
   sdmmc_card_t *sdcard_{nullptr};

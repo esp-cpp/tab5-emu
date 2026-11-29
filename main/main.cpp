@@ -1,3 +1,4 @@
+#include <cmath>
 #include <sdkconfig.h>
 
 #if defined(ENABLE_SCUMMVM)
@@ -151,7 +152,7 @@ extern "C" void app_main(void) {
     Settings defaults;
     defaults.volume = static_cast<uint8_t>(emu.volume());
     defaults.muted = emu.is_muted();
-    defaults.brightness = static_cast<uint8_t>(emu.brightness());
+    defaults.brightness = static_cast<uint8_t>(std::lround(emu.brightness()));
     defaults.video_setting = static_cast<uint8_t>(emu.video_setting());
     auto &settings = AppSettings::get();
     settings.init(std::string(Tab5Emu::mount_point) + "/settings.bin", defaults);
@@ -362,10 +363,12 @@ extern "C" void app_main(void) {
     }
 
     // volume / brightness / video scaling may have changed in the pause menu
+    // (rounded: the brightness is read back from the backlight's PWM duty,
+    // a hair under what was set, and truncating it lost 1% a game)
     AppSettings::get().modify([&](Settings &s) {
-      s.volume = static_cast<uint8_t>(emu.volume());
+      s.volume = static_cast<uint8_t>(std::lround(emu.volume()));
       s.muted = emu.is_muted();
-      s.brightness = static_cast<uint8_t>(emu.brightness());
+      s.brightness = static_cast<uint8_t>(std::lround(emu.brightness()));
       s.video_setting = static_cast<uint8_t>(emu.video_setting());
     });
     AppSettings::get().save();
