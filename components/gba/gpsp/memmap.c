@@ -66,7 +66,28 @@ bool validate_addr_section_mips(void *ptr, unsigned size, unsigned max_offset_mb
 	       (ref_addr & msk) == (end_addr & msk);
 }
 
-#ifdef WIN32
+#if defined(RISCV_ARCH) && !defined(__linux__)
+
+	#include <stdlib.h>
+
+	/* No MMU tricks: the RISC-V backend reaches anything (far calls and
+	 * jumps), so any memory the CPU can execute from will do. The platform
+	 * provides it (tab5-emu: PSRAM, allocated before the ROM cache). */
+	__attribute__((weak)) void *gpsp_jit_block_alloc(unsigned size) {
+		return malloc(size);
+	}
+	__attribute__((weak)) void gpsp_jit_block_free(void *bufptr) {
+		free(bufptr);
+	}
+	void *map_jit_block(unsigned size) {
+		return gpsp_jit_block_alloc(size);
+	}
+	void unmap_jit_block(void *bufptr, unsigned size) {
+		(void)size;
+		gpsp_jit_block_free(bufptr);
+	}
+
+#elif defined(WIN32)
 
 	#include <windows.h>
 	#include <io.h>

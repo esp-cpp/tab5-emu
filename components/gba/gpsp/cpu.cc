@@ -1504,7 +1504,9 @@ cpu_alert_type flag_interrupt(irq_type irq_raised)
   return check_interrupt();
 }
 
-#ifndef HAVE_DYNAREC
+#if !defined(HAVE_DYNAREC) || defined(RISCV_ARCH)
+/* (the RISC-V backend keeps these in C: it bakes their addresses into the
+   code it generates instead of laying them out next to reg[]) */
 
 // When switching modes set spsr[new_mode] to cpsr. Modifying PC as the
 // target of a data proc instruction will set cpsr to spsr[cpu_mode].

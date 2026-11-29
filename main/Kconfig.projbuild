@@ -41,6 +41,15 @@ menu "tab5-emu"
             Development aid: enable USB mass storage (the SD card as a USB
             drive) as soon as the GUI is up, without touching the screen.
 
+    config TAB5_EMU_GBA_DYNAREC
+        bool "GBA: gpSP's RISC-V dynamic recompiler"
+        default y
+        help
+            Translates the game's ARM / Thumb code to RISC-V (gpsp/riscv)
+            instead of interpreting it: the CPU emulation is several times
+            faster. Costs about 2.4 MB of PSRAM while a GBA game runs (the
+            translation caches) and 80 KB static. Off: the interpreter.
+
     config TAB5_EMU_GBA_CPU_IRAM
         bool "GBA: ARM interpreter loop in internal RAM (74 KB)"
         default n

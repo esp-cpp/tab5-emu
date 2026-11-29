@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include <esp_cache.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -52,7 +53,11 @@ struct Option {
 const Option OPTIONS[] = {
     {"gpsp_frameskip", "auto"},     // skip when the host reports an audio underrun
     {"gpsp_sound_rate", "32768"},   // native-ish bandwidth, half the mixing work
-    {"gpsp_drc", "disabled"},       // no dynarec on RISC-V anyway
+#if CONFIG_TAB5_EMU_GBA_DYNAREC
+    {"gpsp_drc", "enabled"},        // the RISC-V recompiler (gpsp/riscv)
+#else
+    {"gpsp_drc", "disabled"},       // the interpreter
+#endif
     {"gpsp_bios", "auto"},          // gba_bios.bin next to the ROM if present
     {"gpsp_boot_mode", "game"},
     {"gpsp_color_correction", "disabled"},
@@ -217,6 +222,29 @@ extern "C" void gpsp_rom_block_free(void *p) {
   }
   free(p);
 }
+
+#if CONFIG_TAB5_EMU_GBA_DYNAREC
+// The recompiler's translation caches: PSRAM (executable: the PMP is off, see
+// sdkconfig.defaults), allocated at retro_init, before the ROM cache takes
+// what is left, and freed at retro_deinit.
+extern "C" void *gpsp_jit_block_alloc(unsigned size) {
+  void *p = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!p) fmt::print("gba: no PSRAM for the recompiler's {} KB cache: interpreter\n", size / 1024);
+  return p;
+}
+extern "C" void gpsp_jit_block_free(void *p) { heap_caps_free(p); }
+// New code was written through the data cache: write it back and drop the
+// range from the caches (the instruction caches included) before it runs,
+// as the overlay loader does (components/tab5-emu/src/overlay.c)
+extern "C" void gpsp_riscv_cache_sync(void *start, void *end) {
+  const size_t n = static_cast<uint8_t *>(end) - static_cast<uint8_t *>(start);
+  if (n) {
+    esp_cache_msync(start, n,
+                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  }
+  __asm__ volatile("fence.i" ::: "memory");
+}
+#endif
 
 // the core's big RAM arrays, from the shared pool the emulators hand around
 // (components/shared_memory); zeroed, as the statics they replace were

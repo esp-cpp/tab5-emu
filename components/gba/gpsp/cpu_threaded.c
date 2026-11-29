@@ -219,6 +219,8 @@ typedef struct
   #include "arm/arm_emit.h"
 #elif defined(ARM64_ARCH)
   #include "arm/arm64_emit.h"
+#elif defined(RISCV_ARCH)
+  #include "riscv/riscv_emit.h"
 #else
   #include "x86/x86_emit.h"
 #endif
@@ -251,6 +253,17 @@ typedef struct
 #elif defined(MIPS_ARCH)
   void platform_cache_sync(void *baseaddr, void *endptr) {
     __builtin___clear_cache(baseaddr, endptr);
+  }
+#elif defined(RISCV_ARCH)
+  /* fence.i makes this hart's instruction fetches see its stores; a platform
+   * with incoherent caches overrides it (the ESP32-P4 writes its data cache
+   * back and invalidates the instruction caches first) */
+  __attribute__((weak)) void gpsp_riscv_cache_sync(void *baseaddr, void *endptr) {
+    (void)baseaddr; (void)endptr;
+    __asm__ volatile("fence.i" ::: "memory");
+  }
+  void platform_cache_sync(void *baseaddr, void *endptr) {
+    gpsp_riscv_cache_sync(baseaddr, endptr);
   }
 #else
   /* x86 CPUs have icache consistency checks */
