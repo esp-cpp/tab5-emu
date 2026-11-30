@@ -95,6 +95,8 @@ static void deinit_display(void) {
     screen_buffers[i] = NULL;
   }
   free(GFX.SubScreen_buffer);
+  heap_caps_free(snes_strip_zbuffer);
+  snes_strip_zbuffer = NULL;
   free(GFX.ZBuffer_buffer);
   free(GFX.SubZBuffer_buffer);
   GFX.Screen = GFX.Screen_buffer = NULL;
@@ -181,6 +183,9 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   if (!S9xInitAPU()) { printf("snes: S9xInitAPU failed\n"); return false; }
   if (!init_display()) { printf("snes: display buffers failed\n"); return false; }
   if (!S9xInitGFX()) { printf("snes: S9xInitGFX failed\n"); return false; }
+  // the depth buffers of the strip being drawn, in internal RAM (see
+  // S9xUpdateScreen); without it they stay in the PSRAM frame buffers
+  snes_strip_zbuffer = (uint8_t *)heap_caps_malloc(2 * UPDATE_STRIP_LINES * GFX.ZPitch, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   S9xInitSound(0, 0);
   S9xSetSamplesAvailableCallback(audio_pull);
   S9xSetSoundMute(false);

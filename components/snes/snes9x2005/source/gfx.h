@@ -213,6 +213,14 @@ static INLINE uint16_t COLOR_SUB(uint16_t C1, uint16_t C2)
 GFX.ZERO [(((C1) | RGB_HI_BITS_MASKx2) - \
            ((C2) & RGB_REMOVE_LOW_BITS_MASK)) >> 1]
 
+/* tab5-emu: S9xUpdateScreen draws in strips of this many lines, their depth
+ * buffers in snes_strip_zbuffer (2 * UPDATE_STRIP_LINES lines of GFX.ZPitch
+ * the host provides, or NULL for the full-frame buffers); see gfx.c */
+#ifndef UPDATE_STRIP_LINES
+#define UPDATE_STRIP_LINES 16
+#endif
+extern uint8_t *snes_strip_zbuffer;
+
 typedef void (*NormalTileRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount);
 typedef void (*ClippedTileRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
 typedef void (*LargePixelRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Pixels, uint32_t StartLine, uint32_t LineCount);
