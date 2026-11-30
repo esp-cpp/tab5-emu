@@ -2387,8 +2387,11 @@ static INLINE void CPUShutdown(void)
       if (CPU.WaitCounter == 0 && !(CPU.Flags & (IRQ_PENDING_FLAG | NMI_FLAG)))
       {
          CPU.WaitAddress = NULL;
-#ifndef USE_BLARGG_APU
+         /* tab5-emu: skip to the next event with the blargg APU too (it was
+          * compiled out with the old APU's catch-up loop below); that APU
+          * runs to CPU.Cycles at its next port access or scanline end */
          CPU.Cycles = CPU.NextEvent;
+#ifndef USE_BLARGG_APU
          if (IAPU.APUExecuting)
          {
             ICPU.CPUExecuting = false;
@@ -2427,8 +2430,8 @@ static INLINE void ForceShutdown(void)
 {
 #ifndef SA1_OPCODES
    CPU.WaitAddress = NULL;
+   CPU.Cycles = CPU.NextEvent; /* tab5-emu: with the blargg APU too (see CPUShutdown) */
 #ifndef USE_BLARGG_APU
-   CPU.Cycles = CPU.NextEvent;
    if (IAPU.APUExecuting)
    {
       ICPU.CPUExecuting = false;
