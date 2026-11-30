@@ -25,7 +25,12 @@ extern "C" void jk_prof_dump(int top) __attribute__((weak));
 
 extern "C" {
 #include "snes9x.h" // SNES_*_MASK
+#include "apu_blargg.h" // S9xAPUAsyncWorker, APU_ASYNC_*
 }
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 namespace {
 bool g_initialized = false;
@@ -74,6 +79,44 @@ extern "C" void snes_host_rom_free(void *p) {
     heap_caps_free(g_rom_heap_buffer);
     g_rom_heap_buffer = nullptr;
   } // else: the arena is permanent
+}
+
+// The APU (SPC700 + DSP, about a third of a frame's work) on core 1, which
+// otherwise only runs the video and audio-out tasks (S9xAPUAsyncStart in
+// apu_blargg.c). Below both of those, so they preempt it.
+namespace {
+TaskHandle_t g_apu_task = nullptr;
+SemaphoreHandle_t g_apu_done = nullptr;
+void apu_task(void *) {
+  S9xAPUAsyncWorker();
+  xSemaphoreGive(g_apu_done);
+  vTaskDelete(nullptr);
+}
+} // namespace
+extern "C" int snes_host_apu_mode(void) {
+#if CONFIG_TAB5_EMU_SNES_APU_CORE1
+  return APU_ASYNC_THREAD;
+#else
+  return APU_ASYNC_OFF;
+#endif
+}
+extern "C" bool snes_host_apu_thread_start(void) {
+  if (!g_apu_done) g_apu_done = xSemaphoreCreateBinary();
+  if (!g_apu_done) return false;
+  if (xTaskCreatePinnedToCore(apu_task, "snes_apu", 12 * 1024, nullptr, 19, &g_apu_task, 1) != pdPASS) {
+    fmt::print("snes: no APU task: the APU runs inline\n");
+    g_apu_task = nullptr;
+    return false;
+  }
+  return true;
+}
+extern "C" void snes_host_apu_block(void) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5)); }
+extern "C" void snes_host_apu_wake(void) {
+  if (g_apu_task) xTaskNotifyGive(g_apu_task);
+}
+extern "C" void snes_host_apu_thread_join(void) {
+  xSemaphoreTake(g_apu_done, portMAX_DELAY);
+  g_apu_task = nullptr;
 }
 
 extern "C" void snes_host_audio(const int16_t *stereo, size_t frames) {

@@ -50,6 +50,16 @@ menu "tab5-emu"
             faster. Costs about 2.4 MB of PSRAM while a GBA game runs (the
             translation caches) and 80 KB static. Off: the interpreter.
 
+    config TAB5_EMU_SNES_APU_CORE1
+        bool "SNES: the APU (SPC700 + DSP) on the second core"
+        default y
+        help
+            Runs the SNES sound unit, about a third of a frame's work, on
+            core 1 alongside the S-CPU and PPU on core 0. Same output (the
+            APU gets the same inputs at the same APU clocks); the S-CPU only
+            waits for it when it reads an APU port and, at the end of a
+            frame, for the frame before. Off: the APU runs inline, as before.
+
     config TAB5_EMU_GBA_CPU_IRAM
         bool "GBA: ARM interpreter loop in internal RAM (74 KB)"
         default n

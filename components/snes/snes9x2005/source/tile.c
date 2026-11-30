@@ -197,17 +197,20 @@ static INLINE void WRITE_4PIXELS16(int32_t Offset, uint8_t* Pixels, uint16_t* Sc
 		: /* input */   [Out16] "r" (Screen), [Z] "r" (Depth), [In8] "r" (Pixels), [Palette] "r" (ScreenColors), [ZCompare] "r" (GFX.Z1), [ZSet] "r" (GFX.Z2)
 		: /* clobber */ "memory"
 	);
-#else
+#else   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          Screen [N] = ScreenColors [Pixel];
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 #endif
@@ -284,17 +287,20 @@ static INLINE void WRITE_4PIXELS16_FLIPPED(int32_t Offset, uint8_t* Pixels, uint
 		: /* input */   [Out16] "r" (Screen), [Z] "r" (Depth), [In8] "r" (Pixels), [Palette] "r" (ScreenColors), [ZCompare] "r" (GFX.Z1), [ZSet] "r" (GFX.Z2)
 		: /* clobber */ "memory"
 	);
-#else
+#else   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          Screen [N] = ScreenColors [Pixel];
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 #endif
@@ -302,96 +308,114 @@ static INLINE void WRITE_4PIXELS16_FLIPPED(int32_t Offset, uint8_t* Pixels, uint
 
 static void WRITE_4PIXELS16_HALFWIDTH(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N += 2)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          Screen [N >> 1] = ScreenColors [Pixel];
-         Depth [N >> 1] = GFX.Z2;
+         Depth [N >> 1] = Z2v;
       }
    }
 }
 
 static void WRITE_4PIXELS16_FLIPPED_HALFWIDTH(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N += 2)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[2 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[2 - N]))
       {
          Screen [N >> 1] = ScreenColors [Pixel];
-         Depth [N >> 1] = GFX.Z2;
+         Depth [N >> 1] = Z2v;
       }
    }
 }
 
 static void WRITE_4PIXELS16x2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N * 2] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N * 2] && (Pixel = Pixels[N]))
       {
          Screen [N * 2] = Screen [N * 2 + 1] = ScreenColors [Pixel];
-         Depth [N * 2] = Depth [N * 2 + 1] = GFX.Z2;
+         Depth [N * 2] = Depth [N * 2 + 1] = Z2v;
       }
    }
 }
 
 static void WRITE_4PIXELS16_FLIPPEDx2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N * 2] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N * 2] && (Pixel = Pixels[3 - N]))
       {
          Screen [N * 2] = Screen [N * 2 + 1] = ScreenColors [Pixel];
-         Depth [N * 2] = Depth [N * 2 + 1] = GFX.Z2;
+         Depth [N * 2] = Depth [N * 2 + 1] = Z2v;
       }
    }
 }
 
 static void WRITE_4PIXELS16x2x2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N * 2] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N * 2] && (Pixel = Pixels[N]))
       {
          Screen [N * 2] = Screen [N * 2 + 1] = Screen [(GFX.RealPitch >> 1) + N * 2] = Screen [(GFX.RealPitch >> 1) + N * 2 + 1] = ScreenColors [Pixel];
-         Depth [N * 2] = Depth [N * 2 + 1] = Depth [(GFX.RealPitch >> 1) + N * 2] = Depth [(GFX.RealPitch >> 1) + N * 2 + 1] = GFX.Z2;
+         Depth [N * 2] = Depth [N * 2 + 1] = Depth [(GFX.RealPitch >> 1) + N * 2] = Depth [(GFX.RealPitch >> 1) + N * 2 + 1] = Z2v;
       }
    }
 }
 
 static void WRITE_4PIXELS16_FLIPPEDx2x2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.DB + Offset;
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N * 2] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N * 2] && (Pixel = Pixels[3 - N]))
       {
          Screen [N * 2] = Screen [N * 2 + 1] = Screen [(GFX.RealPitch >> 1) + N * 2] = Screen [(GFX.RealPitch >> 1) + N * 2 + 1] = ScreenColors [Pixel];
-         Depth [N * 2] = Depth [N * 2 + 1] = Depth [(GFX.RealPitch >> 1) + N * 2] = Depth [(GFX.RealPitch >> 1) + N * 2 + 1] = GFX.Z2;
+         Depth [N * 2] = Depth [N * 2 + 1] = Depth [(GFX.RealPitch >> 1) + N * 2] = Depth [(GFX.RealPitch >> 1) + N * 2 + 1] = Z2v;
       }
    }
 }
@@ -496,8 +520,15 @@ void DrawLargePixel16HalfWidth(uint32_t Tile, int32_t Offset, uint32_t StartPixe
    RENDER_TILE_LARGE_HALFWIDTH(ScreenColors [pixel], PLOT_PIXEL);
 }
 
-static void WRITE_4PIXELS16_ADD(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+/* tab5-emu: the colour-math writers inline into their tile loops (they were
+ * a call per 4 pixels) */
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_ADD(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -505,7 +536,7 @@ static void WRITE_4PIXELS16_ADD(int32_t Offset, uint8_t* Pixels, uint16_t* Scree
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          switch (SubDepth [N])
          {
@@ -513,19 +544,24 @@ static void WRITE_4PIXELS16_ADD(int32_t Offset, uint8_t* Pixels, uint16_t* Scree
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = COLOR_ADD(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = COLOR_ADD(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = COLOR_ADD(ScreenColors [Pixel], Screen [GFX.Delta + N]);
+            Screen [N] = COLOR_ADD(ScreenColors [Pixel], Screen [Deltav + N]);
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_FLIPPED_ADD(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_FLIPPED_ADD(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -533,7 +569,7 @@ static void WRITE_4PIXELS16_FLIPPED_ADD(int32_t Offset, uint8_t* Pixels, uint16_
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          switch (SubDepth [N])
          {
@@ -541,19 +577,24 @@ static void WRITE_4PIXELS16_FLIPPED_ADD(int32_t Offset, uint8_t* Pixels, uint16_
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = COLOR_ADD(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = COLOR_ADD(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = COLOR_ADD(ScreenColors [Pixel], Screen [GFX.Delta + N]);
+            Screen [N] = COLOR_ADD(ScreenColors [Pixel], Screen [Deltav + N]);
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_ADD1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_ADD1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -561,7 +602,7 @@ static void WRITE_4PIXELS16_ADD1_2(int32_t Offset, uint8_t* Pixels, uint16_t* Sc
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          switch (SubDepth [N])
          {
@@ -569,19 +610,24 @@ static void WRITE_4PIXELS16_ADD1_2(int32_t Offset, uint8_t* Pixels, uint16_t* Sc
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = COLOR_ADD(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = COLOR_ADD(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], Screen [GFX.Delta + N]));
+            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], Screen [Deltav + N]));
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_FLIPPED_ADD1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_FLIPPED_ADD1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -589,7 +635,7 @@ static void WRITE_4PIXELS16_FLIPPED_ADD1_2(int32_t Offset, uint8_t* Pixels, uint
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          switch (SubDepth [N])
          {
@@ -597,19 +643,24 @@ static void WRITE_4PIXELS16_FLIPPED_ADD1_2(int32_t Offset, uint8_t* Pixels, uint
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = COLOR_ADD(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = COLOR_ADD(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], Screen [GFX.Delta + N]));
+            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], Screen [Deltav + N]));
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_SUB(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_SUB(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -617,7 +668,7 @@ static void WRITE_4PIXELS16_SUB(int32_t Offset, uint8_t* Pixels, uint16_t* Scree
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          switch (SubDepth [N])
          {
@@ -625,19 +676,24 @@ static void WRITE_4PIXELS16_SUB(int32_t Offset, uint8_t* Pixels, uint16_t* Scree
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], Screen [GFX.Delta + N]);
+            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], Screen [Deltav + N]);
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_FLIPPED_SUB(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_FLIPPED_SUB(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -645,7 +701,7 @@ static void WRITE_4PIXELS16_FLIPPED_SUB(int32_t Offset, uint8_t* Pixels, uint16_
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          switch (SubDepth [N])
          {
@@ -653,19 +709,24 @@ static void WRITE_4PIXELS16_FLIPPED_SUB(int32_t Offset, uint8_t* Pixels, uint16_
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], Screen [GFX.Delta + N]);
+            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], Screen [Deltav + N]);
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_SUB1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_SUB1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -673,7 +734,7 @@ static void WRITE_4PIXELS16_SUB1_2(int32_t Offset, uint8_t* Pixels, uint16_t* Sc
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          switch (SubDepth [N])
          {
@@ -681,19 +742,24 @@ static void WRITE_4PIXELS16_SUB1_2(int32_t Offset, uint8_t* Pixels, uint16_t* Sc
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], Screen [GFX.Delta + N]);
+            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], Screen [Deltav + N]);
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_FLIPPED_SUB1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_FLIPPED_SUB1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
+   const int32_t  Deltav = GFX.Delta;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -701,7 +767,7 @@ static void WRITE_4PIXELS16_FLIPPED_SUB1_2(int32_t Offset, uint8_t* Pixels, uint
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          switch (SubDepth [N])
          {
@@ -709,13 +775,13 @@ static void WRITE_4PIXELS16_FLIPPED_SUB1_2(int32_t Offset, uint8_t* Pixels, uint
             Screen [N] = ScreenColors [Pixel];
             break;
          case 1:
-            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = (uint16_t) COLOR_SUB(ScreenColors [Pixel], FixedColourv);
             break;
          default:
-            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], Screen [GFX.Delta + N]);
+            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], Screen [Deltav + N]);
             break;
          }
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
@@ -910,8 +976,12 @@ void DrawClippedTile16Sub1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel,
    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_SUB1_2, WRITE_4PIXELS16_FLIPPED_SUB1_2, 4);
 }
 
-static void WRITE_4PIXELS16_ADDF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_ADDF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -919,19 +989,23 @@ static void WRITE_4PIXELS16_ADDF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* S
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          if (SubDepth [N] == 1)
-            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], GFX.FixedColour));
+            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], FixedColourv));
          else
             Screen [N] = ScreenColors [Pixel];
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_FLIPPED_ADDF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_FLIPPED_ADDF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -939,19 +1013,23 @@ static void WRITE_4PIXELS16_FLIPPED_ADDF1_2(int32_t Offset, uint8_t* Pixels, uin
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          if (SubDepth [N] == 1)
-            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], GFX.FixedColour));
+            Screen [N] = (uint16_t)(COLOR_ADD1_2(ScreenColors [Pixel], FixedColourv));
          else
             Screen [N] = ScreenColors [Pixel];
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_SUBF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_SUBF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -959,19 +1037,23 @@ static void WRITE_4PIXELS16_SUBF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* S
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[N]))
       {
          if (SubDepth [N] == 1)
-            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], FixedColourv);
          else
             Screen [N] = ScreenColors [Pixel];
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }
 
-static void WRITE_4PIXELS16_FLIPPED_SUBF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+static INLINE __attribute__((always_inline)) void WRITE_4PIXELS16_FLIPPED_SUBF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
 {
+   /* tab5-emu: copies, so the byte stores to Depth do not force a reload of GFX per pixel */
+   const uint8_t  Z1v = GFX.Z1;
+   const uint8_t  Z2v = GFX.Z2;
+   const uint32_t FixedColourv = GFX.FixedColour;
    uint8_t  Pixel, N;
    uint16_t* Screen = (uint16_t*) GFX.S + Offset;
    uint8_t*  Depth = GFX.ZBuffer + Offset;
@@ -979,13 +1061,13 @@ static void WRITE_4PIXELS16_FLIPPED_SUBF1_2(int32_t Offset, uint8_t* Pixels, uin
 
    for (N = 0; N < 4; N++)
    {
-      if (GFX.Z1 > Depth [N] && (Pixel = Pixels[3 - N]))
+      if (Z1v > Depth [N] && (Pixel = Pixels[3 - N]))
       {
          if (SubDepth [N] == 1)
-            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], GFX.FixedColour);
+            Screen [N] = (uint16_t) COLOR_SUB1_2(ScreenColors [Pixel], FixedColourv);
          else
             Screen [N] = ScreenColors [Pixel];
-         Depth [N] = GFX.Z2;
+         Depth [N] = Z2v;
       }
    }
 }

@@ -2725,7 +2725,66 @@ static void RenderScreen(uint8_t* Screen, bool sub, bool force_no_add, uint8_t D
    }
 }
 
+static void S9xUpdateScreenLines(void);
+
+/* tab5-emu: draws the lines since the last update in strips of
+ * UPDATE_STRIP_LINES, every layer of one strip before the next, so the
+ * screen, sub-screen and depth lines being drawn stay in the data cache
+ * (a whole frame of them is ~340 KB, beyond the ESP32-P4's 64 KB L1 and 256 KB
+ * L2; each layer used to stream all of it). The pixels are the same: an update
+ * draws any range of lines (mid-frame register writes split the frame
+ * anyway), and the range's sprite-overflow flags come from its last line only
+ * (PPU.RangeTimeOver, put back after the inner strips).
+ * With snes_strip_zbuffer (the host's 2 * UPDATE_STRIP_LINES lines of ZPitch,
+ * in internal RAM) the two depth buffers of a strip live there too: an update
+ * clears the depth lines of its range before it draws them and only uses
+ * those, so they need not persist from one update to the next.
+ * Hi-res and interlaced frames keep one pass in the PSRAM buffers (their line
+ * doubling / rescaling works on the whole range). */
+uint8_t *snes_strip_zbuffer = NULL;
+
+static void S9xUpdateStrip(uint8_t *strip_z)
+{
+   if (strip_z)
+   {
+      GFX.ZBuffer = strip_z - IPPU.PreviousLine * GFX.ZPitch;
+      GFX.SubZBuffer = GFX.ZBuffer + UPDATE_STRIP_LINES * GFX.ZPitch;
+      GFX.DepthDelta = UPDATE_STRIP_LINES * GFX.ZPitch;
+   }
+   S9xUpdateScreenLines();
+}
+
 void S9xUpdateScreen(void)
+{
+   const uint32_t end = IPPU.CurrentLine;
+   uint8_t *z, *subz, *strip_z;
+   int32_t depth_delta;
+   uint8_t rto;
+   if (UPDATE_STRIP_LINES == 0 || IPPU.Interlace || IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
+       PPU.BGMode == 5 || PPU.BGMode == 6)
+   {
+      S9xUpdateScreenLines();
+      return;
+   }
+   z = GFX.ZBuffer;
+   subz = GFX.SubZBuffer;
+   depth_delta = GFX.DepthDelta;
+   strip_z = snes_strip_zbuffer;
+   rto = PPU.RangeTimeOver;
+   while (IPPU.PreviousLine + UPDATE_STRIP_LINES < end)
+   {
+      IPPU.CurrentLine = IPPU.PreviousLine + UPDATE_STRIP_LINES;
+      S9xUpdateStrip(strip_z);
+      PPU.RangeTimeOver = rto;
+   }
+   IPPU.CurrentLine = end;
+   S9xUpdateStrip(strip_z);
+   GFX.ZBuffer = z;
+   GFX.SubZBuffer = subz;
+   GFX.DepthDelta = depth_delta;
+}
+
+static void S9xUpdateScreenLines(void)
 {
    int32_t x2 = 1;
    uint32_t starty, endy, black;

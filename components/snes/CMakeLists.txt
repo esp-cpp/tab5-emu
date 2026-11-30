@@ -15,6 +15,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_BLARGG_APU LOAD_FROM_MEM
 # PSRAM section after the archive is built); no gp-relative small data then
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -fno-strict-aliasing -fjump-tables -ftree-switch-conversion -msmall-data-limit=0
   -Wno-error -w -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=discarded-qualifiers)
+# the renderer (tile and background loops) at -O3: ~5% faster frames; the
+# whole core at -O3 is slower (the larger code misses in the instruction cache)
+set_source_files_properties(${SNES_CORE}/tile.c ${SNES_CORE}/gfx.c PROPERTIES COMPILE_OPTIONS "-O3")
 # executing from flash, the core's code is part of the PSRAM code overlay
 # (components/tab5-emu/overlay.ld)
 include(${CMAKE_CURRENT_LIST_DIR}/../../tools/overlay.cmake)

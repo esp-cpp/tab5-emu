@@ -14,6 +14,9 @@ void snes_host_audio(const int16_t *stereo, size_t frames);
 // the core's ROM buffer (MAX_ROM_SIZE + slack, one contiguous block)
 void *snes_host_rom_alloc(size_t size);
 void snes_host_rom_free(void *p);
+// how the APU runs (APU_ASYNC_* in apu_blargg.h: 0 inline, 1 deferred (a
+// test mode), 2 on a worker the host provides: snes_host_apu_thread_start etc.)
+int snes_host_apu_mode(void);
 
 bool snes_glue_init(uint8_t *rom, size_t rom_size);
 /// Like snes_glue_init, but the ROM file is read straight into the core's

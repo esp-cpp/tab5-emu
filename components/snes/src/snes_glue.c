@@ -95,6 +95,8 @@ static void deinit_display(void) {
     screen_buffers[i] = NULL;
   }
   free(GFX.SubScreen_buffer);
+  heap_caps_free(snes_strip_zbuffer);
+  snes_strip_zbuffer = NULL;
   free(GFX.ZBuffer_buffer);
   free(GFX.SubZBuffer_buffer);
   GFX.Screen = GFX.Screen_buffer = NULL;
@@ -124,6 +126,7 @@ static void audio_pull(void) {
 }
 
 static size_t loaded_rom_size = 0;
+static uint32_t apu_frame_mark = 0; // the APU queue's position at the last frame end
 size_t snes_glue_rom_size(void) { return loaded_rom_size; }
 
 static bool snes_glue_init_common(uint8_t *rom, size_t rom_size);
@@ -180,6 +183,9 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   if (!S9xInitAPU()) { printf("snes: S9xInitAPU failed\n"); return false; }
   if (!init_display()) { printf("snes: display buffers failed\n"); return false; }
   if (!S9xInitGFX()) { printf("snes: S9xInitGFX failed\n"); return false; }
+  // the depth buffers of the strip being drawn, in internal RAM (see
+  // S9xUpdateScreen); without it they stay in the PSRAM frame buffers
+  snes_strip_zbuffer = (uint8_t *)heap_caps_malloc(2 * UPDATE_STRIP_LINES * GFX.ZPitch, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   S9xInitSound(0, 0);
   S9xSetSamplesAvailableCallback(audio_pull);
   S9xSetSoundMute(false);
@@ -191,6 +197,10 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   loaded_rom_size = rom_size;
   Settings.FrameTime = Settings.PAL ? Settings.FrameTimePAL : Settings.FrameTimeNTSC;
   screen_index = 0;
+  // the APU on the other core (S9xAPUAsyncStart in apu_blargg.c): the host
+  // says how; it falls back to running inline
+  S9xAPUAsyncStart(snes_host_apu_mode());
+  apu_frame_mark = S9xAPUAsyncMark();
   return true;
 }
 
@@ -225,6 +235,7 @@ static void snes_shared_free(void) {
 }
 
 void snes_glue_deinit(void) {
+  S9xAPUAsyncStop(); // before anything the worker might touch goes away
   // the core was only initialised if its shared memory was allocated
   if (Memory_p) {
     if (Settings.SPC7110) Del7110Gfx();
@@ -247,7 +258,11 @@ void snes_glue_reset(void) {
 void snes_glue_run_frame(bool render) {
   IPPU.RenderThisFrame = render;
   S9xMainLoop();
-  audio_pull();
+  // in order with the APU's queue (inline when it is off); the APU may
+  // finish this frame while the next one runs, but no later
+  S9xAPUAsyncCall(audio_pull);
+  S9xAPUAsyncDrainTo(apu_frame_mark);
+  apu_frame_mark = S9xAPUAsyncMark();
 }
 
 uint8_t *snes_glue_screen_swap(void) {
