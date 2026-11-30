@@ -587,6 +587,28 @@ static const u8 gba_header_logo[156] = {
   }                                                                           \
 
 
+/* tab5-emu: the fetch reads the guest PC once (reg[] is a global array the
+   compiler must otherwise reload after every store) */
+#define check_pc_region_at(pc_)                                               \
+  new_pc_region = (pc_ >> 15);                                                \
+  if(new_pc_region != pc_region)                                              \
+  {                                                                           \
+    /* upstream checks this before every instruction; leaving VRAM always */  \
+    /* changes the 32 KB page, so it is checked here, off the fast path */    \
+    if (vram_only && (pc_ >> 24) != 0x06)                                     \
+    {                                                                         \
+      collapse_flags();                                                       \
+      return cycles_remaining > 0 ? (u32)cycles_remaining :                   \
+                                    update_gba(cycles_remaining);             \
+    }                                                                         \
+    pc_region = new_pc_region;                                                \
+    pc_address_block = memory_map_read[new_pc_region];                        \
+    touch_gamepak_page(pc_region);                                            \
+                                                                              \
+    if(!pc_address_block)                                                     \
+      pc_address_block = load_gamepak_page(pc_region & 0x3FF);                \
+  }                                                                           \
+
 #define arm_pc_offset(val)                                                    \
   reg[REG_PC] += val                                                          \
 
@@ -855,6 +877,8 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
 {                                                                             \
   u8 *map;                                                                    \
   u32 _address = addr;                                                        \
+  bool _io_handler = ((_address >> 24) == 0x04) &&                            \
+                     io_read_requires_handler(_address);                       \
                                                                               \
   if(_address < 0x10000000)                                                   \
   {                                                                           \
@@ -867,10 +891,21 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
   if (                                                                        \
      (((_address >> 24) == 0) && (reg[REG_PC] >= 0x4000)) ||  /* BIOS read */ \
      (_address & aligned_address_mask##size) ||      /* Unaligned access */   \
+     _io_handler ||                                  /* Special I/O read */   \
      !(map = memory_map_read[_address >> 15])        /* Unmapped memory */    \
   )                                                                           \
   {                                                                           \
-    dest = (type)(readfn)(_address);                                          \
+    if (_io_handler)                                                          \
+    {                                                                         \
+      /* The interpreter has already advanced PC for this instruction.        \
+       * read_open* expects the current instruction PC, like dynarec stubs. */ \
+      u32 _saved_pc = reg[REG_PC];                                            \
+      reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;                         \
+      dest = (type)(readfn)(_address);                                        \
+      reg[REG_PC] = _saved_pc;                                                \
+    }                                                                         \
+    else                                                                      \
+      dest = (type)(readfn)(_address);                                        \
   }                                                                           \
   else                                                                        \
   {                                                                           \
@@ -896,6 +931,8 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
 {                                                                             \
   u32 _address = address;                                                     \
   u8 *map = memory_map_read[_address >> 15];                                  \
+  bool _io_handler = ((_address >> 24) == 0x04) &&                            \
+                     io_read_requires_handler(_address);                       \
   if(_address < 0x10000000)                                                   \
   {                                                                           \
     /* Account for cycles and other stats */                                  \
@@ -903,13 +940,21 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
     cycles_remaining -= ws_cyc_seq[region][1];                                \
     STATS_MEMORY_ACCESS(read, u32, region);                                   \
   }                                                                           \
-  if(_address < 0x10000000 && map)                                            \
+  if(_address < 0x10000000 && map && !_io_handler)                            \
   {                                                                           \
     dest = readaddress32(map, _address & 0x7FFF);                             \
   }                                                                           \
   else                                                                        \
   {                                                                           \
-    dest = read_memory32(_address);                                           \
+    if (_io_handler)                                                          \
+    {                                                                         \
+      u32 _saved_pc = reg[REG_PC];                                            \
+      reg[REG_PC] -= (reg[REG_CPSR] & 0x20) ? 2 : 4;                         \
+      dest = read_memory32(_address);                                         \
+      reg[REG_PC] = _saved_pc;                                                \
+    }                                                                         \
+    else                                                                      \
+      dest = read_memory32(_address);                                         \
   }                                                                           \
 }                                                                             \
 
@@ -1459,7 +1504,9 @@ cpu_alert_type flag_interrupt(irq_type irq_raised)
   return check_interrupt();
 }
 
-#ifndef HAVE_DYNAREC
+#if !defined(HAVE_DYNAREC) || defined(RISCV_ARCH)
+/* (the RISC-V backend keeps these in C: it bakes their addresses into the
+   code it generates instead of laying them out next to reg[]) */
 
 // When switching modes set spsr[new_mode] to cpsr. Modifying PC as the
 // target of a data proc instruction will set cpsr to spsr[cpu_mode].
@@ -1480,7 +1527,7 @@ u16 io_registers[512];
 #ifdef GBA_CPU_IN_IRAM
 __attribute__((section(".gba_cpu_text")))
 #endif
-void execute_arm(u32 cycles)
+static u32 execute_arm_internal(u32 cycles, bool vram_only)
 {
   u32 opcode;
   u32 condition;
@@ -1491,6 +1538,10 @@ void execute_arm(u32 cycles)
   s32 cycles_remaining;
   u32 update_ret;
   cpu_alert_type cpu_alert;
+  /* tab5-emu: both only change between frames (a ROM load, retro_cheat_set),
+     so a copy each call saves a load of the global on every instruction */
+  const u32 cheat_hook_pc = cheat_master_hook;
+  const u32 idle_pc = idle_loop_target_pc;
 
   if(!pc_address_block)
     pc_address_block = load_gamepak_page(pc_region & 0x3FF);
@@ -1503,7 +1554,7 @@ void execute_arm(u32 cycles)
     if (reg[CPU_HALT_STATE] != CPU_ACTIVE) {
        u32 ret = update_gba(cycles_remaining);
        if (completed_frame(ret))
-          return;
+          return ret;
 
        cycles_remaining = cycles_to_run(ret);
     }
@@ -1518,19 +1569,27 @@ void execute_arm(u32 cycles)
     {
 arm_loop:
 
-       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is read */
-
-       /* Process cheats if we are about to execute the cheat hook */
-       if (reg[REG_PC] == cheat_master_hook)
-          process_cheats();
+       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is
+          read. Leaving VRAM (vram_only) is caught in the fetch's page change. */
 
        /* Execute ARM instruction */
        using_instruction(arm);
-       check_pc_region();
-       reg[REG_PC] &= ~0x03;
-       opcode = readaddress32(pc_address_block, (reg[REG_PC] & 0x7FFF));
+       {
+         u32 fetch_pc = reg[REG_PC];
+         /* Process cheats if we are about to execute the cheat hook */
+         if (fetch_pc == cheat_hook_pc) {
+           process_cheats();
+           fetch_pc = reg[REG_PC];
+         }
+         check_pc_region_at(fetch_pc);
+         reg[REG_PC] = fetch_pc & ~0x03;
+         opcode = readaddress32(pc_address_block, (fetch_pc & 0x7FFC));
+       }
        condition = opcode >> 28;
 
+       /* tab5-emu: AL (nearly every instruction) skips the condition switch
+          and its indirect jump */
+       if(condition != 0xE)
        switch(condition)
        {
           case 0x0:
@@ -3064,7 +3123,7 @@ skip_instruction:
        /* End of Execute ARM instruction */
        cycles_remaining -= ws_cyc_seq[(reg[REG_PC] >> 24) & 0xF][1];
 
-       if (reg[REG_PC] == idle_loop_target_pc && cycles_remaining > 0) cycles_remaining = 0;
+       if (reg[REG_PC] == idle_pc && cycles_remaining > 0) cycles_remaining = 0;
 
        if (cpu_alert & (CPU_ALERT_HALT | CPU_ALERT_IRQ))
          goto alert;
@@ -3074,7 +3133,7 @@ skip_instruction:
     collapse_flags();
     update_ret = update_gba(cycles_remaining);
     if (completed_frame(update_ret))
-       return;
+       return update_ret;
     cycles_remaining = cycles_to_run(update_ret);
     continue;
 
@@ -3082,18 +3141,23 @@ skip_instruction:
     {
 thumb_loop:
 
-       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is read */
-
-       /* Process cheats if we are about to execute the cheat hook */
-       if (reg[REG_PC] == cheat_master_hook)
-          process_cheats();
+       /* tab5-emu: flags stay in n/z/c/v; collapsed only where the CPSR is
+          read. Leaving VRAM (vram_only) is caught in the fetch's page change. */
 
        /* Execute THUMB instruction */
 
        using_instruction(thumb);
-       check_pc_region();
-       reg[REG_PC] &= ~0x01;
-       opcode = readaddress16(pc_address_block, (reg[REG_PC] & 0x7FFF));
+       {
+         u32 fetch_pc = reg[REG_PC];
+         /* Process cheats if we are about to execute the cheat hook */
+         if (fetch_pc == cheat_hook_pc) {
+           process_cheats();
+           fetch_pc = reg[REG_PC];
+         }
+         check_pc_region_at(fetch_pc);
+         reg[REG_PC] = fetch_pc & ~0x01;
+         opcode = readaddress16(pc_address_block, (fetch_pc & 0x7FFE));
+       }
 
        #ifdef TRACE_INSTRUCTIONS
        interp_trace_instruction(reg[REG_PC], 0);
@@ -3544,7 +3608,7 @@ thumb_loop:
        /* End of Execute THUMB instruction */
        cycles_remaining -= ws_cyc_seq[(reg[REG_PC] >> 24) & 0xF][0];
 
-       if (reg[REG_PC] == idle_loop_target_pc && cycles_remaining > 0) cycles_remaining = 0;
+       if (reg[REG_PC] == idle_pc && cycles_remaining > 0) cycles_remaining = 0;
 
        if (cpu_alert & (CPU_ALERT_HALT | CPU_ALERT_IRQ))
           goto alert;
@@ -3554,7 +3618,7 @@ thumb_loop:
     collapse_flags();
     update_ret = update_gba(cycles_remaining);
     if (completed_frame(update_ret))
-       return;
+       return update_ret;
     cycles_remaining = cycles_to_run(update_ret);
     continue;
 
@@ -3562,6 +3626,31 @@ thumb_loop:
       /* CPU stopped or switch to IRQ handler */
       collapse_flags();
   }
+}
+
+void execute_arm(u32 cycles)
+{
+  execute_arm_internal(cycles, false);
+}
+
+u32 function_cc execute_arm_vram(u32 cycles)
+{
+  /* VRAM instructions are never cached. This also covers code rewritten by
+   * scalar stores, store-multiple instructions, DMA and mirrored addresses. */
+  u32 result;
+  if ((s32)cycles <= 0) {
+    result = update_gba(cycles);
+    if (!completed_frame(result) && (reg[REG_PC] >> 24) == 0x06)
+      result = execute_arm_internal(cycles_to_run(result), true);
+  } else {
+    result = execute_arm_internal(cycles, true);
+  }
+#ifdef HAVE_DYNAREC
+  /* Interpreted routines may write I/EWRAM without the JIT's SMC handlers.
+   * Discard those translations before returning to compiled execution. */
+  flush_translation_cache_ram();
+#endif
+  return result;
 }
 
 void init_cpu(void)

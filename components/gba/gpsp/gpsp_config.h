@@ -11,8 +11,9 @@
 #define ROM_BUFFER_SIZE 32
 #endif
 
-/* Cache sizes and their config knobs */
-#if defined(SMALL_TRANSLATION_CACHE)
+/* Cache sizes and their config knobs (a platform may set its own) */
+#if defined(ROM_TRANSLATION_CACHE_SIZE) && defined(RAM_TRANSLATION_CACHE_SIZE)
+#elif defined(SMALL_TRANSLATION_CACHE)
   #define ROM_TRANSLATION_CACHE_SIZE (1024 * 1024 * 2)
   #define RAM_TRANSLATION_CACHE_SIZE (1024 * 384)
 #else
@@ -25,7 +26,9 @@
 #define TRANSLATION_CACHE_LIMIT_THRESHOLD (1024 * 2)
 
 /* Hash table size for ROM trans cache lookups */
+#ifndef ROM_BRANCH_HASH_BITS
 #define ROM_BRANCH_HASH_BITS                           16
+#endif
 #define ROM_BRANCH_HASH_SIZE   (1 << ROM_BRANCH_HASH_BITS)
 
 /* RFU Multiplayer config, do not mess around too much with it */
