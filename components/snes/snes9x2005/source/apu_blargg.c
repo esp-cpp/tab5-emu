@@ -2655,6 +2655,7 @@ static void spc_end_frame( int32_t end_time )
 
 uint8_t * spc_apuram()
 {
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    return m.ram.ram;
 }
 
@@ -3321,6 +3322,7 @@ bool S9xInitAPU()
 
 void S9xDeinitAPU()
 {
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    if (resampler)
    {
       free(rb_buffer);
@@ -3337,14 +3339,230 @@ void S9xDeinitAPU()
 #define S9X_APU_GET_CLOCK(cpucycles)		((ratio_numerator * (cpucycles - reference_time) + spc_remainder) / ratio_denominator)
 #define S9X_APU_GET_CLOCK_REMAINDER(cpucycles)	((ratio_numerator * (cpucycles - reference_time) + spc_remainder) % ratio_denominator)
 
+/* tab5-emu: the APU (SPC700 + DSP) can run on another core. The S-CPU side
+ * turns its APU accesses into timed commands in a ring; a worker runs them in
+ * order. The APU sees the same inputs at the same APU clocks either way, so
+ * its output does not change:
+ *  - a port write is queued with its clock (the S-CPU does not wait);
+ *  - a port read queues "run to this clock" and waits for the worker to get
+ *    there, then reads the port;
+ *  - each scanline's S9xAPUExecute queues spc_end_frame and the samples
+ *    callback; the S-CPU side keeps the clock bookkeeping (reference_time,
+ *    spc_remainder), which only it uses;
+ *  - anything else that touches APU state from the S-CPU side (reset, save
+ *    states, timing) drains the ring first.
+ * Modes: APU_ASYNC_OFF runs everything inline, as before; APU_ASYNC_DEFERRED
+ * queues without a worker and runs the queue only when something waits on it
+ * (the most lag a worker could have: a deterministic test of the queue);
+ * APU_ASYNC_THREAD hands the queue to a worker the host runs
+ * (S9xAPUAsyncWorker). */
+#include <stdatomic.h>
+
+enum { APU_CMD_RUN, APU_CMD_WRITE_PORT, APU_CMD_END_FRAME, APU_CMD_CALL };
+typedef struct
+{
+   uint8_t type, port, byte;
+   int32_t clock;
+   void (*fn)(void);
+} apu_cmd_t;
+
+#define APU_CMDS 1024 /* power of two; a frame queues ~270 */
+#define APU_SPIN_LIMIT 4000 /* worker polls this long before it blocks */
+static apu_cmd_t apu_cmds[APU_CMDS];
+static atomic_uint apu_head; /* next command to queue (S-CPU side) */
+static atomic_uint apu_tail; /* next command to run (worker) */
+static atomic_int apu_sleeping;
+static atomic_int apu_stop;
+static int apu_mode = APU_ASYNC_OFF;
+
+static void apu_exec(const apu_cmd_t *c)
+{
+   switch (c->type)
+   {
+      case APU_CMD_RUN:
+         spc_run_until_(c->clock);
+         break;
+      case APU_CMD_WRITE_PORT:
+         spc_run_until_(c->clock) [0x10 + c->port] = c->byte;
+         m.ram.ram [0xF4 + c->port] = c->byte;
+         break;
+      case APU_CMD_END_FRAME:
+         spc_end_frame(c->clock);
+         if (SPC_SAMPLE_COUNT() >= APU_MINIMUM_SAMPLE_BLOCK || !sound_in_sync)
+            sa_callback();
+         break;
+      case APU_CMD_CALL:
+         c->fn();
+         break;
+   }
+}
+
+/* deferred mode: the S-CPU side runs the queue itself */
+static void apu_run_pending(void)
+{
+   uint32_t t = atomic_load_explicit(&apu_tail, memory_order_relaxed);
+   uint32_t h = atomic_load_explicit(&apu_head, memory_order_relaxed);
+   for (; t != h; t++)
+      apu_exec(&apu_cmds[t & (APU_CMDS - 1)]);
+   atomic_store_explicit(&apu_tail, t, memory_order_relaxed);
+}
+
+static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, void (*fn)(void))
+{
+   apu_cmd_t *c;
+   uint32_t h = atomic_load_explicit(&apu_head, memory_order_relaxed);
+   while (h - atomic_load_explicit(&apu_tail, memory_order_acquire) >= APU_CMDS)
+   {
+      if (apu_mode == APU_ASYNC_DEFERRED)
+         apu_run_pending();
+   }
+   c = &apu_cmds[h & (APU_CMDS - 1)];
+   c->type = type;
+   c->clock = clock;
+   c->port = port;
+   c->byte = byte;
+   c->fn = fn;
+   atomic_store_explicit(&apu_head, h + 1, memory_order_release);
+   if (apu_mode == APU_ASYNC_THREAD)
+   {
+      /* pairs with the worker's sleeping store / head load */
+      atomic_thread_fence(memory_order_seq_cst);
+      if (atomic_load_explicit(&apu_sleeping, memory_order_relaxed))
+         snes_host_apu_wake();
+   }
+}
+
+/* Waits until the APU has run everything queued so far. Only the S-CPU side
+ * calls it (never the worker: the samples callback runs there). */
+void S9xAPUAsyncDrain(void)
+{
+   uint32_t h;
+   if (apu_mode == APU_ASYNC_OFF)
+      return;
+   if (apu_mode == APU_ASYNC_DEFERRED)
+   {
+      apu_run_pending();
+      return;
+   }
+   h = atomic_load_explicit(&apu_head, memory_order_relaxed);
+   while (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
+      ;
+}
+
+/* The queue position now, and waiting until the APU has run everything
+ * queued before such a position (the glue waits for the previous frame's
+ * commands, so the APU's tail of one frame overlaps the S-CPU's next) */
+uint32_t S9xAPUAsyncMark(void)
+{
+   return atomic_load_explicit(&apu_head, memory_order_relaxed);
+}
+
+void S9xAPUAsyncDrainTo(uint32_t mark)
+{
+   uint32_t t;
+   if (apu_mode == APU_ASYNC_OFF)
+      return;
+   if (apu_mode == APU_ASYNC_DEFERRED)
+   {
+      t = atomic_load_explicit(&apu_tail, memory_order_relaxed);
+      for (; (int32_t) (mark - t) > 0; t++)
+         apu_exec(&apu_cmds[t & (APU_CMDS - 1)]);
+      atomic_store_explicit(&apu_tail, t, memory_order_relaxed);
+      return;
+   }
+   while ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
+      ;
+}
+
+/* Queues fn to run in order with the APU (the frame-end samples pull) */
+void S9xAPUAsyncCall(void (*fn)(void))
+{
+   if (apu_mode == APU_ASYNC_OFF)
+      fn();
+   else
+      apu_push(APU_CMD_CALL, 0, 0, 0, fn);
+}
+
+int S9xAPUAsyncMode(void)
+{
+   return apu_mode;
+}
+
+/* The worker's loop (the host runs it on another core). Returns after
+ * S9xAPUAsyncStop. */
+void S9xAPUAsyncWorker(void)
+{
+   uint32_t spins = 0;
+   for (;;)
+   {
+      uint32_t t = atomic_load_explicit(&apu_tail, memory_order_relaxed);
+      if (t != atomic_load_explicit(&apu_head, memory_order_acquire))
+      {
+         apu_exec(&apu_cmds[t & (APU_CMDS - 1)]);
+         atomic_store_explicit(&apu_tail, t + 1, memory_order_release);
+         spins = 0;
+         continue;
+      }
+      if (atomic_load_explicit(&apu_stop, memory_order_acquire))
+         break;
+      if (++spins < APU_SPIN_LIMIT)
+         continue;
+      atomic_store(&apu_sleeping, 1);
+      if (t == atomic_load(&apu_head) && !atomic_load(&apu_stop))
+         snes_host_apu_block();
+      atomic_store(&apu_sleeping, 0);
+      spins = 0;
+   }
+}
+
+/* Picks the mode after the APU is initialised; APU_ASYNC_THREAD falls back to
+ * APU_ASYNC_OFF if the host has no worker for it */
+void S9xAPUAsyncStart(int mode)
+{
+   atomic_store(&apu_head, 0);
+   atomic_store(&apu_tail, 0);
+   atomic_store(&apu_sleeping, 0);
+   atomic_store(&apu_stop, 0);
+   apu_mode = mode;
+   if (mode == APU_ASYNC_THREAD && !snes_host_apu_thread_start())
+      apu_mode = APU_ASYNC_OFF;
+}
+
+void S9xAPUAsyncStop(void)
+{
+   int mode = apu_mode;
+   S9xAPUAsyncDrain();
+   apu_mode = APU_ASYNC_OFF;
+   if (mode == APU_ASYNC_THREAD)
+   {
+      atomic_store(&apu_stop, 1);
+      snes_host_apu_wake();
+      snes_host_apu_thread_join();
+   }
+}
+
 /* Emulated port read at specified time */
 
-uint8_t S9xAPUReadPort (int32_t port)	{ return ((uint8_t) spc_run_until_(S9X_APU_GET_CLOCK(CPU.Cycles))[port]); }
+uint8_t S9xAPUReadPort (int32_t port)
+{
+   if (apu_mode != APU_ASYNC_OFF)
+   {
+      apu_push(APU_CMD_RUN, S9X_APU_GET_CLOCK(CPU.Cycles), 0, 0, NULL);
+      S9xAPUAsyncDrain();
+      return m.smp_regs[0][R_CPUIO0 + port];
+   }
+   return ((uint8_t) spc_run_until_(S9X_APU_GET_CLOCK(CPU.Cycles))[port]);
+}
 
 /* Emulated port write at specified time */
 
 void S9xAPUWritePort (int32_t port, uint8_t byte)
 {
+   if (apu_mode != APU_ASYNC_OFF)
+   {
+      apu_push(APU_CMD_WRITE_PORT, S9X_APU_GET_CLOCK(CPU.Cycles), (uint8_t) port, byte, NULL);
+      return;
+   }
    spc_run_until_( S9X_APU_GET_CLOCK(CPU.Cycles) ) [0x10 + port] = byte;
    m.ram.ram [0xF4 + port] = byte;
 }
@@ -3356,6 +3574,13 @@ void S9xAPUSetReferenceTime (int32_t cpucycles)
 
 void S9xAPUExecute()
 {
+   if (apu_mode != APU_ASYNC_OFF)
+   {
+      apu_push(APU_CMD_END_FRAME, S9X_APU_GET_CLOCK(CPU.Cycles), 0, 0, NULL);
+      spc_remainder = S9X_APU_GET_CLOCK_REMAINDER(CPU.Cycles);
+      reference_time = CPU.Cycles;
+      return;
+   }
    /* Accumulate partial APU cycles */
    spc_end_frame(S9X_APU_GET_CLOCK(CPU.Cycles));
 
@@ -3368,6 +3593,7 @@ void S9xAPUExecute()
 
 void S9xAPUTimingSetSpeedup (int32_t ticks)
 {
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    timing_hack_denominator = TEMPO_UNIT - ticks;
    spc_set_tempo(timing_hack_denominator);
 
@@ -3380,11 +3606,13 @@ void S9xAPUTimingSetSpeedup (int32_t ticks)
 
 void S9xAPUAllowTimeOverflow (bool allow)
 {
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    allow_time_overflow = allow;
 }
 
 void S9xResetAPU()
 {
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    reference_time = 0;
    spc_remainder = 0;
    spc_reset();
@@ -3398,6 +3626,7 @@ void S9xResetAPU()
 
 void S9xSoftResetAPU()
 {
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    reference_time = 0;
    spc_remainder = 0;
    spc_soft_reset();
@@ -3430,6 +3659,7 @@ void S9xAPUSaveState (uint8_t *block)
 {
    uint8_t *ptr;
 
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    ptr = block;
 
    spc_copy_state(&ptr, from_apu_to_state);
@@ -3448,6 +3678,7 @@ void S9xAPULoadState (const uint8_t *block)
 {
    uint8_t *ptr = (uint8_t*) block;
 
+   S9xAPUAsyncDrain(); /* tab5-emu: see S9xAPUAsyncDrain */
    S9xResetAPU();
 
    spc_copy_state(&ptr, to_apu_from_state);

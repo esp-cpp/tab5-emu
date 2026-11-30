@@ -294,5 +294,23 @@ void    S9xSetSamplesAvailableCallback(apu_callback);
 
 void S9xSetSoundMute(bool mute);
 
+/* tab5-emu: the APU on another core (apu_blargg.c) */
+enum { APU_ASYNC_OFF, APU_ASYNC_DEFERRED, APU_ASYNC_THREAD };
+void S9xAPUAsyncStart(int mode);
+void S9xAPUAsyncStop(void);
+void S9xAPUAsyncDrain(void);
+uint32_t S9xAPUAsyncMark(void);
+void S9xAPUAsyncDrainTo(uint32_t mark);
+void S9xAPUAsyncCall(void (*fn)(void));
+int  S9xAPUAsyncMode(void);
+void S9xAPUAsyncWorker(void);
+/* the host's side of APU_ASYNC_THREAD: start a task / thread that runs
+ * S9xAPUAsyncWorker (false: none), block it until woken (a timeout is fine),
+ * wake it, wait for it to return */
+bool snes_host_apu_thread_start(void);
+void snes_host_apu_block(void);
+void snes_host_apu_wake(void);
+void snes_host_apu_thread_join(void);
+
 #endif /* APU_BLARGG_H */
 #endif
