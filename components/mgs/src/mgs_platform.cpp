@@ -118,7 +118,10 @@ bool mgs_platform_audio_start() {
   g_audio_done = false;
   // Core 0: the game core has slack while it waits for the rasterizer on
   // core 1, and the mixer (13-30% of a core) was eating into drawing time.
-  if (xTaskCreatePinnedToCore(audio_task, "mgs_audio", 4096, nullptr, 7, &g_audio_task, 0) != pdPASS) {
+  // Its stack in PSRAM: created per session, it would otherwise take the LP
+  // SRAM once the internal heap is fragmented (see snes.cpp).
+  if (xTaskCreatePinnedToCoreWithCaps(audio_task, "mgs_audio", 4096, nullptr, 7, &g_audio_task, 0,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     g_audio_task = nullptr;
     return false;
   }
@@ -131,10 +134,11 @@ void mgs_platform_audio_stop() {
   }
   g_audio_stop = true;
   vTaskResume(g_audio_task); // in case it was paused
-  while (!g_audio_done.load()) {
+  // it parks itself once done: then free its TCB and PSRAM stack
+  while (!g_audio_done.load() || eTaskGetState(g_audio_task) != eSuspended) {
     vTaskDelay(pdMS_TO_TICKS(2));
   }
-  vTaskDelete(g_audio_task);
+  vTaskDeleteWithCaps(g_audio_task);
   g_audio_task = nullptr;
 }
 

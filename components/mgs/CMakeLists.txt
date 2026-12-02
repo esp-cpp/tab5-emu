@@ -98,7 +98,7 @@ if(CONFIG_MGS_ENGINE)
     COMPILE_OPTIONS
       "-std=gnu17;-w;-fno-strict-aliasing;-msmall-data-limit=0;-fjump-tables;-ftree-switch-conversion;-Wno-error;-Wno-incompatible-pointer-types;-Wno-int-conversion;-Wno-implicit-function-declaration;-Wno-builtin-declaration-mismatch;-Wno-return-mismatch;-include;string.h;-include;gtemac.h;-include;${MGS_ROOT}/port/mgs_printf.h"
     COMPILE_DEFINITIONS
-      "INTEGRAL;__psyz;VERSION_PC;NON_MATCHING;PERMUTER;HARD_LINK;_internal_version_us;MGS_START_STAGE=\"${CONFIG_MGS_START_STAGE}\";MGS_THREAD_STACK_CAPS=MALLOC_CAP_SPIRAM;MGS_CODEC_SCREEN=1")
+      "INTEGRAL;__psyz;VERSION_PC;NON_MATCHING;PERMUTER;HARD_LINK;_internal_version_us;MGS_START_STAGE=\"${CONFIG_MGS_START_STAGE}\";MGS_THREAD_STACK_CAPS=MALLOC_CAP_SPIRAM;MGS_PORT_TASK_STACK_CAPS=MALLOC_CAP_SPIRAM;MGS_CODEC_SCREEN=1")
   #   -std=gnu17            gnu23 (GCC 14+'s default) rejects this code
   #   -fno-strict-aliasing  type punning everywhere: GCC at -O2 would delete
   #                         stores it "proves" dead (that is how CompMatrix
@@ -107,6 +107,10 @@ if(CONFIG_MGS_ENGINE)
   #                         width on MIPS
   #   MGS_THREAD_STACK_CAPS mts task stacks in PSRAM, not internal RAM (the
   #                         Tab5's scarce memory; see src/mgs.cpp)
+  #   MGS_PORT_TASK_STACK_CAPS the vblank tick and scanout tasks' stacks in
+  #                         PSRAM too: started at the first launch, they would
+  #                         otherwise take the LP SRAM the internal heap hands
+  #                         out once it is fragmented (see components/snes/src/snes.cpp)
   #   MGS_CODEC_SCREEN=1    the real codec module draws the calls (the S3
   #                         port answered them headless)
 

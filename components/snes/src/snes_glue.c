@@ -184,8 +184,13 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   if (!init_display()) { printf("snes: display buffers failed\n"); return false; }
   if (!S9xInitGFX()) { printf("snes: S9xInitGFX failed\n"); return false; }
   // the depth buffers of the strip being drawn, in internal RAM (see
-  // S9xUpdateScreen); without it they stay in the PSRAM frame buffers
-  snes_strip_zbuffer = (uint8_t *)heap_caps_malloc(2 * UPDATE_STRIP_LINES * GFX.ZPitch, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  // S9xUpdateScreen); without it they stay in the PSRAM frame buffers. In
+  // the HP SRAM only (MALLOC_CAP_DMA: all of it is, the LP SRAM is not): the
+  // internal heap also hands out the LP SRAM once the HP SRAM is fragmented,
+  // and that is slower than the PSRAM frame buffers (see snes.cpp, the APU
+  // task's stack).
+  snes_strip_zbuffer = (uint8_t *)heap_caps_malloc(2 * UPDATE_STRIP_LINES * GFX.ZPitch,
+                                                   MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
   S9xInitSound(0, 0);
   S9xSetSamplesAvailableCallback(audio_pull);
   S9xSetSoundMute(false);

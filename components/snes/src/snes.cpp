@@ -84,13 +84,21 @@ extern "C" void snes_host_rom_free(void *p) {
 // The APU (SPC700 + DSP, about a third of a frame's work) on core 1, which
 // otherwise only runs the video and audio-out tasks (S9xAPUAsyncStart in
 // apu_blargg.c). Below both of those, so they preempt it.
+//
+// Its stack is in PSRAM, not the internal heap: that heap includes the LP
+// SRAM (CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP), which the allocator
+// uses once the HP SRAM has no block left that fits -- after Dark Forces or
+// Jedi Knight it had none of 12 KB. A stack there made the SPC700 / DSP code
+// about 8x slower (it spills to its stack constantly), the S-CPU then waited
+// on it all frame, and every game ran at a few fps. In PSRAM (cached) it is
+// as fast as in HP SRAM.
 namespace {
 TaskHandle_t g_apu_task = nullptr;
 SemaphoreHandle_t g_apu_done = nullptr;
 void apu_task(void *) {
   S9xAPUAsyncWorker();
   xSemaphoreGive(g_apu_done);
-  vTaskDelete(nullptr);
+  vTaskSuspend(nullptr); // parked: the joiner frees its TCB and stack
 }
 } // namespace
 extern "C" int snes_host_apu_mode(void) {
@@ -103,7 +111,8 @@ extern "C" int snes_host_apu_mode(void) {
 extern "C" bool snes_host_apu_thread_start(void) {
   if (!g_apu_done) g_apu_done = xSemaphoreCreateBinary();
   if (!g_apu_done) return false;
-  if (xTaskCreatePinnedToCore(apu_task, "snes_apu", 12 * 1024, nullptr, 19, &g_apu_task, 1) != pdPASS) {
+  if (xTaskCreatePinnedToCoreWithCaps(apu_task, "snes_apu", 12 * 1024, nullptr, 19, &g_apu_task, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     fmt::print("snes: no APU task: the APU runs inline\n");
     g_apu_task = nullptr;
     return false;
@@ -116,6 +125,12 @@ extern "C" void snes_host_apu_wake(void) {
 }
 extern "C" void snes_host_apu_thread_join(void) {
   xSemaphoreTake(g_apu_done, portMAX_DELAY);
+  // a task with a caps-allocated stack cannot delete itself: wait for it to
+  // park, then free it from here
+  while (eTaskGetState(g_apu_task) != eSuspended) {
+    vTaskDelay(1);
+  }
+  vTaskDeleteWithCaps(g_apu_task);
   g_apu_task = nullptr;
 }
 
