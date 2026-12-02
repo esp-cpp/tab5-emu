@@ -1309,7 +1309,13 @@ bool init(const Config &config) {
             cv.wait_for(lk, 10ms, [&] { return task_notified; });
             return false;
           },
-      .task_config = {.name = "jk_audio", .stack_size_bytes = 6 * 1024, .priority = 15, .core_id = 1},
+      // stack in PSRAM: created per session, it would otherwise take the LP
+      // SRAM once the internal heap is fragmented (see snes.cpp)
+      .task_config = {.name = "jk_audio",
+                      .stack_size_bytes = 6 * 1024,
+                      .priority = 15,
+                      .core_id = 1,
+                      .stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT},
   });
   g_audio_task->start();
   return true;

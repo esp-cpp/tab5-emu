@@ -655,7 +655,7 @@ void video_task(void *) {
     (void)last_shot_us;
     g_video_busy = false;
   }
-  vTaskDelete(nullptr);
+  vTaskSuspend(nullptr); // parked: deinit frees its TCB and PSRAM stack
 }
 
 void audio_task(void *) {
@@ -677,7 +677,7 @@ void audio_task(void *) {
     g_ring_r.store(r + CHUNK, std::memory_order_release);
     emu.play_audio(reinterpret_cast<const uint8_t *>(buf), sizeof buf);
   }
-  vTaskDelete(nullptr);
+  vTaskSuspend(nullptr); // parked: deinit frees its TCB and PSRAM stack
 }
 
 // the PSX GPU's command stream, behind the game's back (rt_gpu_set_async):
@@ -877,7 +877,10 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
               heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
   parse_presses(CONFIG_TPM_AUTOPRESS);
 
-  xTaskCreatePinnedToCore(video_task, "tpm_video", 8192, nullptr, 6, &g_video_task, 1);
+  // the helpers' stacks in PSRAM (as the GPU workers' below): created per
+  // session, they would otherwise take the LP SRAM the internal heap hands
+  // out once it is fragmented, which is far slower (see snes.cpp)
+  xTaskCreatePinnedToCoreWithCaps(video_task, "tpm_video", 8192, nullptr, 6, &g_video_task, 1, MALLOC_CAP_SPIRAM);
 #if CONFIG_TPM_SERIAL_SCREENSHOT_SECONDS > 0
   if (!g_shot) {
     g_shot = static_cast<uint16_t *>(heap_caps_malloc(512 * 256 * 2, MALLOC_CAP_SPIRAM));
@@ -910,7 +913,7 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   xTaskCreatePinnedToCore(prof_task, "tpm_prof", 4096, nullptr, 10, nullptr, 0);
   xTaskCreatePinnedToCore(prof_task, "tpm_profg", 4096, reinterpret_cast<void *>(1), 10, nullptr, 1);
 #endif
-  xTaskCreatePinnedToCore(audio_task, "tpm_audio", 4096, nullptr, 7, &g_audio_task, 1);
+  xTaskCreatePinnedToCoreWithCaps(audio_task, "tpm_audio", 4096, nullptr, 7, &g_audio_task, 1, MALLOC_CAP_SPIRAM);
 #if CONFIG_TPM_TEST_PAUSE_VBLANK > 0
   xTaskCreatePinnedToCore(pause_test_task, "tpm_ptest", 4096, nullptr, 5, nullptr, 0);
 #endif
@@ -960,8 +963,24 @@ void deinit() {
   if (g_video_task) {
     xTaskNotifyGive(g_video_task);
   }
-  vTaskDelay(pdMS_TO_TICKS(150)); // the helpers notice g_stop and delete themselves
-  g_video_task = g_audio_task = nullptr;
+  // the helpers notice g_stop and park; then free them (bounded: a helper that
+  // never parks is left rather than deleted mid-call)
+  for (TaskHandle_t *t : {&g_video_task, &g_audio_task}) {
+    if (!*t) {
+      continue;
+    }
+    int waited = 0;
+    while (eTaskGetState(*t) != eSuspended && waited < 500) {
+      vTaskDelay(pdMS_TO_TICKS(2));
+      waited += 2;
+    }
+    if (eTaskGetState(*t) == eSuspended) {
+      vTaskDeleteWithCaps(*t);
+    } else {
+      logger.warn("a helper task did not stop; leaving it");
+    }
+    *t = nullptr;
+  }
   if (g_disc) {
     fclose(g_disc);
     g_disc = nullptr;
