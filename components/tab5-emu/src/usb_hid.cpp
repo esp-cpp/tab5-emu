@@ -6,13 +6,23 @@
 // The host runs the root port in full-speed-only mode so devices behind a
 // hub work (IDF has no transaction translator), and its tasks' stacks live
 // in PSRAM (internal RAM is what the emulators and DMA compete for).
+//
+// Two controller families need more than a HID report descriptor: a Switch
+// Pro controller (HID, but silent until a host runs its handshake, and its
+// full report is vendor-defined) goes to espp::SwitchProHost, and Xbox
+// controllers (X-Input / GIP: not HID at all) to espp::XboxHost, a second USB
+// Host Library client beside the HID driver. Both decode into gamepad_map's
+// GamepadState, which publish_pad() hands to the HAL like a HID gamepad.
 #include "tab5-emu.hpp"
 
 #include <map>
 #include <variant>
 
 #include "hid-rp-report-map.hpp"
+#include "switch_pro_host.hpp"
+#include "timer.hpp"
 #include "usb_host.hpp"
+#include "xbox_host.hpp"
 
 struct Tab5Emu::UsbHid {
   Tab5Emu *emu{nullptr};
@@ -21,7 +31,10 @@ struct Tab5Emu::UsbHid {
 
   // one decoder per opened device (keyed by the HidDevice pointer)
   using Decoder = std::variant<std::monostate, espp::hid_rp::GamepadDecoder, espp::hid_rp::KeyboardDecoder,
-                               espp::hid_rp::MouseDecoder>;
+                               espp::hid_rp::MouseDecoder, std::shared_ptr<espp::SwitchProHost>>;
+  std::unique_ptr<espp::XboxHost> xbox;
+  // SwitchProHost resends a handshake step whose reply is late
+  std::unique_ptr<espp::Timer> switch_pro_ticker;
   std::mutex mutex;
   std::map<const espp::UsbHost::HidDevice *, Decoder> decoders;
   // a keyboard can be several HID interfaces (boot + NKRO / media); each keeps
@@ -56,8 +69,96 @@ struct Tab5Emu::UsbHid {
     emu->on_hid_keyboard(merged);
   }
 
+  // A Switch Pro / Xbox controller's GamepadState to the HAL, folded the way
+  // the HID gamepad decoder folds a HID gamepad's (Nintendo positions for the
+  // cores; the left stick past 40% also drives the d-pad; Capture is Home)
+  void publish_pad(const espp::GamepadState &s) {
+    using B = espp::GamepadState::Button;
+    using A = espp::GamepadState::Axis;
+    constexpr int16_t DEAD = 32767 * 2 / 5;
+    const int16_t lx = s.axis(A::LeftX), ly = s.axis(A::LeftY);
+    GamepadState state{};
+    state.a = s.pressed(B::East);
+    state.b = s.pressed(B::South);
+    state.x = s.pressed(B::North);
+    state.y = s.pressed(B::West);
+    state.l = s.pressed(B::L1) || s.pressed(B::L2);
+    state.r = s.pressed(B::R1) || s.pressed(B::R2);
+    state.l2 = s.pressed(B::L2);
+    state.r2 = s.pressed(B::R2);
+    state.select = s.pressed(B::Select);
+    state.start = s.pressed(B::Start);
+    state.up = s.pressed(B::Up) || ly < -DEAD;
+    state.down = s.pressed(B::Down) || ly > DEAD;
+    state.left = s.pressed(B::Left) || lx < -DEAD;
+    state.right = s.pressed(B::Right) || lx > DEAD;
+    const bool menu = s.pressed(B::Home) || s.pressed(B::Capture) || (state.select && state.start);
+    GamepadDetail detail{};
+    detail.l1 = s.pressed(B::L1);
+    detail.r1 = s.pressed(B::R1);
+    detail.has_triggers = true;
+    detail.dpad_known = true; // the d-pad alone
+    detail.dpad_up = s.pressed(B::Up);
+    detail.dpad_down = s.pressed(B::Down);
+    detail.dpad_left = s.pressed(B::Left);
+    detail.dpad_right = s.pressed(B::Right);
+    emu->on_hid_gamepad_state(state, menu, GamepadAxes{lx, ly, s.axis(A::RightX), s.axis(A::RightY)}, detail);
+  }
+
+  // A Switch Pro controller: SwitchProHost runs its handshake over the HID
+  // interface (Output reports via Set_Report) and decodes its reports
+  void open_switch_pro(const std::shared_ptr<espp::UsbHost::HidDevice> &device) {
+    std::weak_ptr<espp::UsbHost::HidDevice> weak = device;
+    auto pro = std::make_shared<espp::SwitchProHost>(espp::SwitchProHost::Config{
+        .send_report =
+            [this, weak](uint8_t report_id, std::span<const uint8_t> payload) {
+              auto d = weak.lock();
+              if (!d) return false;
+              std::error_code ec;
+              const bool ok = d->send_output_report(report_id, payload, ec);
+              if (!ok) logger.warn("Switch Pro: output report {:#04x} failed: {}", report_id, ec.message());
+              return ok;
+            },
+        .on_state = [this](const espp::GamepadState &state) { publish_pad(state); },
+        .on_ready = [this] { logger.info("Switch Pro controller ready"); },
+        .player = 1,
+        .log_level = espp::Logger::Verbosity::INFO,
+    });
+    {
+      std::lock_guard<std::mutex> lk(mutex);
+      decoders[device.get()] = pro;
+    }
+    emu->usb_gamepads_++;
+    auto *dev = device.get();
+    device->set_input_callback([this, dev](std::span<const uint8_t> data) { on_input(dev, data); });
+    logger.info("HID Switch Pro controller connected ('{}'): starting its handshake", device->info().product);
+    pro->start();
+    if (switch_pro_ticker && !switch_pro_ticker->is_running()) switch_pro_ticker->start();
+  }
+
+  // the ticker's callback: true (stop) once no controller is mid-handshake
+  bool tick_switch_pros() {
+    std::vector<std::shared_ptr<espp::SwitchProHost>> pros;
+    {
+      std::lock_guard<std::mutex> lk(mutex);
+      for (auto &[dev, d] : decoders) {
+        if (auto *p = std::get_if<std::shared_ptr<espp::SwitchProHost>>(&d)) pros.push_back(*p);
+      }
+    }
+    bool handshaking = false;
+    for (auto &p : pros) {
+      p->update();
+      handshaking |= !p->running();
+    }
+    return !handshaking;
+  }
+
   void on_connected(const std::shared_ptr<espp::UsbHost::HidDevice> &device) {
     const auto &info = device->info();
+    if (info.vid == espp::SwitchProHost::vid && info.pid == espp::SwitchProHost::pid) {
+      open_switch_pro(device);
+      return;
+    }
     const auto &params = device->params();
     auto map = espp::hid_rp::ReportMap::parse(device->report_descriptor());
     if (!map) {
@@ -152,6 +253,9 @@ struct Tab5Emu::UsbHid {
     } else if (std::holds_alternative<espp::hid_rp::GamepadDecoder>(decoder)) {
       kind = "gamepad";
       emu->usb_gamepads_--;
+    } else if (std::holds_alternative<std::shared_ptr<espp::SwitchProHost>>(decoder)) {
+      kind = "Switch Pro controller";
+      emu->usb_gamepads_--;
     }
     logger.info("HID {} disconnected", kind);
     clear_state_of(decoder);
@@ -163,13 +267,26 @@ struct Tab5Emu::UsbHid {
     } else if (std::holds_alternative<espp::hid_rp::MouseDecoder>(decoder)) {
       std::lock_guard<std::mutex> lk(emu->hid_mutex_);
       emu->mouse_.buttons = 0;
-    } else if (std::holds_alternative<espp::hid_rp::GamepadDecoder>(decoder)) {
+    } else if (std::holds_alternative<espp::hid_rp::GamepadDecoder>(decoder) ||
+               std::holds_alternative<std::shared_ptr<espp::SwitchProHost>>(decoder)) {
       emu->on_hid_gamepad_state(GamepadState{}, false, GamepadAxes{});
     }
   }
 
   // dispatch task: decode and hand the state to the HAL
   void on_input(const espp::UsbHost::HidDevice *dev, std::span<const uint8_t> data) {
+    std::shared_ptr<espp::SwitchProHost> pro;
+    {
+      std::lock_guard<std::mutex> lk(mutex);
+      auto it = decoders.find(dev);
+      if (it != decoders.end()) {
+        if (auto *p = std::get_if<std::shared_ptr<espp::SwitchProHost>>(&it->second)) pro = *p;
+      }
+    }
+    if (pro) {
+      pro->on_input_report(data); // its on_state -> publish_pad()
+      return;
+    }
     std::lock_guard<std::mutex> lk(mutex);
     auto it = decoders.find(dev);
     if (it == decoders.end()) {
@@ -278,7 +395,12 @@ bool Tab5Emu::initialize_usb_host() {
       // controller 0: the high-speed OTG 2.0, wired to the USB-A jack (the
       // full-speed one is the composite device on the USB-C port)
       .port = 0,
-      .task_priority = 5,
+      // above the games' main and video tasks (20), like the BSP's touch task
+      // (CONFIG_M5STACK_TAB5_INTERRUPT_PRIORITY=21): at 5 a busy core (Jedi
+      // Knight) starved the dispatch task, so a controller that reports at a
+      // fixed rate (a Switch Pro) overflowed its queue and its input stopped.
+      // The tasks only wake for USB events and each one takes microseconds.
+      .task_priority = 21,
       .dispatch_task_stack_size = 8 * 1024,
       .full_speed_only = true, // devices behind a hub: IDF has no transaction translator
       .task_stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
@@ -290,8 +412,44 @@ bool Tab5Emu::initialize_usb_host() {
     delete hid;
     return false;
   }
+  // Xbox controllers: a second USB Host Library client beside the HID driver
+  hid->xbox = std::make_unique<espp::XboxHost>(espp::XboxHost::Config{
+      .on_connected =
+          [hid](const std::shared_ptr<espp::XboxHost::Controller> &c) {
+            hid->emu->usb_gamepads_++;
+            hid->logger.info("{} controller connected ({:04x}:{:04x} '{}')", espp::XboxHost::name(c->info().protocol),
+                             c->info().vid, c->info().pid, c->info().product);
+          },
+      .on_disconnected =
+          [hid](const std::shared_ptr<espp::XboxHost::Controller> &c) {
+            hid->emu->usb_gamepads_--;
+            hid->emu->on_hid_gamepad_state(GamepadState{}, false, GamepadAxes{});
+            hid->logger.info("{} controller disconnected", espp::XboxHost::name(c->info().protocol));
+          },
+      .on_state = [hid](const std::shared_ptr<espp::XboxHost::Controller> &,
+                        const espp::GamepadState &state) { hid->publish_pad(state); },
+      .task_priority = 21, // (as the USB host's tasks above)
+      .task_stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+      .log_level = espp::Logger::Verbosity::INFO,
+  });
+  if (!hid->xbox->initialize(ec)) {
+    logger_.warn("Xbox controllers unavailable: {}", ec.message());
+    hid->xbox.reset();
+  }
+  // runs only while a Switch Pro controller is mid-handshake (started when one
+  // connects, stops itself once every one is running)
+  hid->switch_pro_ticker = std::make_unique<espp::Timer>(espp::Timer::AdvancedConfig{
+      .period = std::chrono::milliseconds(20),
+      .callback = [hid]() { return hid->tick_switch_pros(); },
+      .auto_start = false,
+      .task_config = {.name = "switch_pro",
+                      .stack_size_bytes = 4096,
+                      .priority = 21,
+                      .stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT},
+      .log_level = espp::Logger::Verbosity::ERROR,
+  });
   usb_hid_ = hid;
-  logger_.info("USB host ready (HID keyboard / mouse / gamepad, hubs at full speed)");
+  logger_.info("USB host ready (HID keyboard / mouse / gamepad, Switch Pro and Xbox controllers, hubs at full speed)");
   return true;
 }
 
@@ -302,6 +460,11 @@ void Tab5Emu::deinitialize_usb_host() {
   }
   logger_.info("stopping the USB host");
   std::error_code ec;
+  hid->switch_pro_ticker.reset();
+  if (hid->xbox && !hid->xbox->deinitialize(ec)) {
+    logger_.error("Xbox host teardown failed: {}", ec.message());
+  }
+  hid->xbox.reset();
   if (!hid->host->deinitialize(ec)) {
     logger_.error("USB host teardown failed: {}; keeping it", ec.message());
     return;
