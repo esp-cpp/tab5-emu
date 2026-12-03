@@ -26,7 +26,7 @@
 #include "event_manager.hpp"
 #include "task.hpp"
 
-#include "gamepad_state.hpp"
+#include "emu_gamepad_state.hpp"
 #include "touch_controls.hpp"
 #include "hid-rp-report-map.hpp"
 #include "usb_device.hpp"

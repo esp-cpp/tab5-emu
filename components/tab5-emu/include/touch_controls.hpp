@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "gamepad_state.hpp"
+#include "emu_gamepad_state.hpp"
 
 /// A game's touch controls: sticks, buttons and a d-pad. A game sets its own
 /// (Tab5Emu::set_touch_controls()) or has Tab5Emu lay out a virtual gamepad
