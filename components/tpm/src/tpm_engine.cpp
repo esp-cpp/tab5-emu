@@ -913,7 +913,10 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   xTaskCreatePinnedToCore(prof_task, "tpm_prof", 4096, nullptr, 10, nullptr, 0);
   xTaskCreatePinnedToCore(prof_task, "tpm_profg", 4096, reinterpret_cast<void *>(1), 10, nullptr, 1);
 #endif
-  xTaskCreatePinnedToCoreWithCaps(audio_task, "tpm_audio", 4096, nullptr, 7, &g_audio_task, 1, MALLOC_CAP_SPIRAM);
+  // the audio pump on core 0, like MGS's mixer: the game thread there waits on
+  // the rasterizer (core 1, the bottleneck) for ~40% of the time, and the pump
+  // (~4% of a core, with the 44.1 -> 48 kHz resampling) took that from it
+  xTaskCreatePinnedToCoreWithCaps(audio_task, "tpm_audio", 4096, nullptr, 7, &g_audio_task, 0, MALLOC_CAP_SPIRAM);
 #if CONFIG_TPM_TEST_PAUSE_VBLANK > 0
   xTaskCreatePinnedToCore(pause_test_task, "tpm_ptest", 4096, nullptr, 5, nullptr, 0);
 #endif
