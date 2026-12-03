@@ -48,14 +48,16 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
         default 4
 
     config TPM_GPU_WORKERS
-        int "GPU workers (1: core 1 draws; 2: both cores, a band of rows each)"
-        default 1
+        int "GPU workers (1: core 1 draws; 2: a helper on core 0 draws too)"
+        default 2
         range 1 2
         depends on TPM_ENGINE
         help
-            With 2 the second worker runs on the game's core above it. On
-            this board it measured slower: both cores then contend for PSRAM
-            and the cache with the game's recompiled code.
+            With 2 a helper on the game's core, below the game, draws bands
+            of rows of what the worker on core 1 collected, in the time the
+            game spends waiting for the drawing (the frames are the same).
+            Measured on the board: 17% less time for the same 1200 vblanks
+            of play (26% without frameskip).
 
     config TPM_FRAMESKIP
         int "Frameskip: most frames in a row the GPU may leave undrawn (0 = off)"
