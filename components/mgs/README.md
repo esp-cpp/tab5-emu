@@ -64,9 +64,14 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
   frame-buffer feedback effects (zoom blur, underwater refraction); codec
   calls with portraits and text; sound effects, music and streamed speech.
 - About 28 fps at the dock against the game's own 30 fps cap. Two
-  rasterizer workers, one per core, draw bands of rows of the same command
-  stream; the split adapts to the two cores' load. Workers rendezvous before
-  a primitive that samples the frame buffer and around VRAM block moves.
+  rasterizer workers, one per core: the lead (core 1) parses the command
+  stream into segments, and both draw them a band of 32 rows at a time,
+  whichever is free taking the next band (the helper on core 0 runs below
+  the game, in the time it leaves). A segment ends before anything the
+  bands could disagree on -- VRAM uploads and moves, a primitive reading
+  VRAM the segment drew (the frame-buffer effects) -- so the frames are
+  those of one worker. The intro's heavy effects run 1.5x faster than with
+  the fixed split row this replaced.
 - Save and load states from the pause menu (the game's static regions,
   every thread's stack and context), keyed on the memory layout so a
   rebuild that leaves the game code in place keeps old states loadable.
@@ -87,9 +92,16 @@ to a VRAM dump (`/sdcard/mgs_gpu_frame.bin`, `/sdcard/mgs_vram.bin`). At
 the next cart start the rasterizer replays them before the game runs: each
 frame rendered by the exact single-worker path to `mgs_cmp_f*.bin`, the
 newest compared pixel for pixel under every optimisation (`[cmp]` lines),
-then timed with two workers and with one (`[bench] frame replay`). The
-serial telemetry every 120 frames covers both workers' raster time, the
-split row, the display-list walk and the audio and CD counters.
+then timed with two workers and with one (`[bench] frame replay`). (Such a
+build rewrites the two files at every pause or quit: keep a copy to replay
+the same frame from build to build.) The serial telemetry every 120 frames
+covers the lead's and the helper's raster time, the helper's share of the
+bands, the display-list walk and the audio and CD counters.
+
+Development switches in psyz: `SOFT_RASTER_PROF_SPANS` profiles the drawing
+loops (`Draw_ProfReport`: cycles per pixel by triangle case, setup, sprites,
+fills...); `PSYZ_BAND_CHECK` draws every batch with one worker and again in
+bands and compares all of VRAM.
 
 ## Where things are decided
 

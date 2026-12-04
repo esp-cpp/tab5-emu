@@ -113,7 +113,7 @@ esp-cpp forks. It boots the retail chain from the extracted US disc on the
 card: the title, the opening, the dock, the elevator, topside; cutscenes
 with the frame-buffer effects, codec calls, sound effects, music and
 speech. Gameplay runs at about 28 fps against the game's own 30 fps cap,
-drawn by two rasterizer workers, one per core, each taking a band of rows.
+drawn by two rasterizer workers, one per core, taking bands of rows as they come free.
 Save and load states from the pause menu. See
 [components/mgs/README.md](components/mgs/README.md).
 
