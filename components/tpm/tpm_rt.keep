@@ -18,6 +18,8 @@ rt_gpu_worker_n
 g_rt_gpu_split
 g_rt_gpu_barriers
 g_rt_gpu_wait_us
+g_rt_gpu_bands
+g_rt_gpu_hazards
 rt_gpu_bench
 rt_gpu_bench_mode
 rt_gpu_set_frameskip

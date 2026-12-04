@@ -70,8 +70,10 @@ std::vector<uint8_t> g_exe;
 
 TaskHandle_t g_game_task{nullptr};
 TaskHandle_t g_video_task{nullptr};
-TaskHandle_t g_gpu_task{nullptr};  // core 1: the GPU's command stream, top band
-TaskHandle_t g_gpu0_task{nullptr}; // core 0: the bottom band, in the game's idle time
+TaskHandle_t g_gpu_task{nullptr};  // core 1: the GPU's command stream
+TaskHandle_t g_gpu0_task{nullptr}; // core 0: the helper, bands in the game's idle time
+constexpr UBaseType_t GPU_HELPER_PRIO = 4;       // below the game (5)
+constexpr UBaseType_t GPU_HELPER_BOOST_PRIO = 6; // above it, below the audio pump (7)
 volatile int g_gpu_stop{0};
 volatile bool g_gpu_done[2]{};
 TaskHandle_t g_audio_task{nullptr};
@@ -607,16 +609,16 @@ void video_task(void *) {
       static RtProf last_prof{};
       const RtProf p = g_rt_prof;
       const float win = static_cast<float>(now - last_status_us) / 100.0f; // -> percent
-      logger.info("  gpu worker (core 1) {:.0f}% busy, band split row {}; game thread: spu {:.0f}% cd {:.0f}% "
-                  "sleep {:.0f}%",
+      logger.info("  gpu worker (core 1) {:.0f}% busy, helper drew {}% of the bands; game thread: spu {:.0f}% "
+                  "cd {:.0f}% sleep {:.0f}%",
                   (p.gpu - last_prof.gpu) / win, g_rt_gpu_split, (p.spu - last_prof.spu) / win,
                   (p.cd - last_prof.cd) / win, (p.sleep - last_prof.sleep) / win);
       last_prof = p;
-      static uint64_t last_wait[2];
-      logger.info("  rendezvous waits: worker 1 {:.0f}%, worker 0 {:.0f}%",
-                  (g_rt_gpu_wait_us[1] - last_wait[1]) / win, (g_rt_gpu_wait_us[0] - last_wait[0]) / win);
-      last_wait[0] = g_rt_gpu_wait_us[0];
-      last_wait[1] = g_rt_gpu_wait_us[1];
+      static uint64_t last_wait;
+      if (g_gpu0_task) {
+        logger.info("  the worker waited {:.1f}% for the helper", (g_rt_gpu_wait_us[1] - last_wait) / win);
+      }
+      last_wait = g_rt_gpu_wait_us[1];
       log_task_load();
       last_status_us = now;
     }
@@ -681,7 +683,8 @@ void audio_task(void *) {
 }
 
 // the PSX GPU's command stream, behind the game's back (rt_gpu_set_async):
-// worker 1 on core 1, worker 0 on core 0; each draws a band of rows
+// the worker (idx 1) on core 1; the helper (idx 0) on core 0 draws bands of
+// the worker's segments in the time the game leaves
 void gpu_task(void *arg) {
   const int idx = static_cast<int>(reinterpret_cast<intptr_t>(arg));
   for (;;) {
@@ -901,13 +904,13 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
     g_gpu_task = nullptr;
     logger.warn("no GPU worker: drawing on the game's thread");
   } else if (CONFIG_TPM_GPU_WORKERS > 1 &&
-             xTaskCreatePinnedToCoreWithCaps(gpu_task, "tpm_gpu0", 8192, reinterpret_cast<void *>(0), 4, &g_gpu0_task,
-                                             0, MALLOC_CAP_SPIRAM) != pdPASS) {
-    // the second worker sits above the game (5) on its core: the drawing is
-    // the bottleneck, and at the rendezvous (VRAM moves, the vblank) worker 1
-    // waits for it; it sleeps whenever it has nothing to draw
+             xTaskCreatePinnedToCoreWithCaps(gpu_task, "tpm_gpu0", 8192, reinterpret_cast<void *>(0),
+                                             GPU_HELPER_PRIO, &g_gpu0_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+    // the helper sits below the game (5) on its core, so it only takes the
+    // time the game spends waiting for the drawing; the worker lifts it above
+    // the game only to finish a band it is in the middle of
     g_gpu0_task = nullptr;
-    logger.warn("no second GPU worker: core 1 draws everything");
+    logger.warn("no GPU helper: core 1 draws everything");
   }
 #if CONFIG_TPM_PROFILE_VBLANK > 0
   xTaskCreatePinnedToCore(prof_task, "tpm_prof", 4096, nullptr, 10, nullptr, 0);
@@ -1400,6 +1403,10 @@ void plat_vblank(void) {
       const int64_t wait = static_cast<int64_t>(g_rt_gpu_prod_wait_us - w0);
       logger.info("bench: vblanks {}..{} in {} ms, {} ms of it waiting for the GPU: game {} ms",
                   CONFIG_TPM_BENCH_FROM, CONFIG_TPM_BENCH_TO, all / 1000, wait / 1000, (all - wait) / 1000);
+      logger.info("bench: GPU segments {}, VRAM-dependency splits {}, bands drawn: helper {} worker {}, the "
+                  "worker waited {} ms for the helper",
+                  g_rt_gpu_barriers, g_rt_gpu_hazards, g_rt_gpu_bands[0], g_rt_gpu_bands[1],
+                  g_rt_gpu_wait_us[1] / 1000);
     }
   }
 #endif
@@ -1470,6 +1477,14 @@ void plat_gpu_kick(void) {
 // queue, sleeps until a worker made some (it must not spin: the second
 // worker shares its core)
 void plat_gpu_idle(void) { ulTaskNotifyTake(pdTRUE, 1); }
+
+// the worker waiting for the band the helper is drawing: above the game (5)
+// and below the audio pump (7) until it is done
+void plat_gpu_boost_helper(int on) {
+  if (tpm::engine::g_gpu0_task) {
+    vTaskPrioritySet(tpm::engine::g_gpu0_task, on ? tpm::engine::GPU_HELPER_BOOST_PRIO : tpm::engine::GPU_HELPER_PRIO);
+  }
+}
 
 void plat_gpu_wake_producer(void) {
   if (tpm::engine::g_game_task) {
