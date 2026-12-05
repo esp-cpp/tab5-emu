@@ -17,6 +17,7 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
 
 #include "driver/ppa.h"
 
@@ -659,10 +660,16 @@ protected:
   QueueHandle_t video_queue_{nullptr};
   SemaphoreHandle_t frame_done_{nullptr};
   ppa_client_handle_t ppa_client_{nullptr};
-  ppa_client_handle_t ppa_fill_client_{nullptr}; ///< fill16(); null until it passed its self-test
-  size_t ppa_fill_align_{128};                   ///< PSRAM cache-line alignment the PPA's output needs
+  /// fill16()'s PPA clients, one per core (the driver's clients are not to be
+  /// shared between tasks), each used by one task at a time under its mutex;
+  /// null until the first passed its self-test
+  ppa_client_handle_t ppa_fill_client_[2]{};
+  SemaphoreHandle_t ppa_fill_mutex_[2]{};
+  size_t ppa_fill_align_{128}; ///< PSRAM cache-line alignment the PPA's output needs
   std::once_flag ppa_fill_once_;
   bool init_ppa_fill();
+  bool fill16_on(int idx, void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h,
+                 uint16_t c);
   void *dpi_fb_{nullptr};
   size_t dpi_fb_bytes_{0};
   // conversion tile: the staging frame is converted and blitted in tiles

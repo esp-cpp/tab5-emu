@@ -1007,14 +1007,27 @@ Tab5Emu::PanelRect Tab5Emu::panel_rect(const Layout &lo, size_t x, size_t y, siz
 // at an unaligned start inside a strided picture must come back with exactly
 // the raw value inside and the pixels around it untouched, or fill16() stays
 // off and the cores fill on the CPU.
+//
+// A client per core: the driver's clients are not to be shared between tasks
+// (MGS's two raster workers filling through one client left a transaction
+// that never completed, and both workers waiting on it), and each one's
+// mutex keeps it to one task at a time on its core.
 bool Tab5Emu::init_ppa_fill() {
   ppa_client_config_t cfg = {};
   cfg.oper_type = PPA_OPERATION_FILL;
-  cfg.max_pending_trans_num = 2; // one per raster worker
-  if (auto err = ppa_register_client(&cfg, &ppa_fill_client_); err != ESP_OK) {
-    logger_.warn("no PPA fill client ({}): fills stay on the CPU", esp_err_to_name(err));
-    ppa_fill_client_ = nullptr;
-    return false;
+  cfg.max_pending_trans_num = 1;
+  for (int i = 0; i < 2; i++) {
+    ppa_fill_mutex_[i] = xSemaphoreCreateMutex();
+    if (auto err = ppa_register_client(&cfg, &ppa_fill_client_[i]); err != ESP_OK || !ppa_fill_mutex_[i]) {
+      logger_.warn("no PPA fill client ({}): fills stay on the CPU", esp_err_to_name(err));
+      for (int j = 0; j <= i; j++) {
+        if (ppa_fill_client_[j]) {
+          ppa_unregister_client(ppa_fill_client_[j]);
+          ppa_fill_client_[j] = nullptr;
+        }
+      }
+      return false;
+    }
   }
   size_t align = 0;
   if (esp_cache_get_alignment(MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA, &align) == ESP_OK && align > 0) {
@@ -1029,7 +1042,7 @@ bool Tab5Emu::init_ppa_fill() {
       buf[i] = BG;
     }
     esp_cache_msync(buf, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
-    ok = fill16(buf, W, H, BX, BY, BW, BH, C);
+    ok = fill16_on(0, buf, W, H, BX, BY, BW, BH, C) && fill16_on(1, buf, W, H, BX, BY, BW, BH, C);
     for (size_t y = 0; ok && y < H; y++) {
       for (size_t x = 0; x < W; x++) {
         const bool in = y >= BY && y < BY + BH && x >= BX && x < BX + BW;
@@ -1044,8 +1057,10 @@ bool Tab5Emu::init_ppa_fill() {
     heap_caps_free(buf);
   }
   if (!ok) {
-    ppa_unregister_client(ppa_fill_client_);
-    ppa_fill_client_ = nullptr;
+    for (auto &cl : ppa_fill_client_) {
+      ppa_unregister_client(cl);
+      cl = nullptr;
+    }
     logger_.warn("PPA fill self-test failed: fills stay on the CPU");
     return false;
   }
@@ -1130,16 +1145,21 @@ void Tab5Emu::bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n) {
 
 bool Tab5Emu::fill16_ready() {
   std::call_once(ppa_fill_once_, [this] { init_ppa_fill(); });
-  return ppa_fill_client_ != nullptr;
+  return ppa_fill_client_[1] != nullptr;
 }
 
 bool Tab5Emu::fill16(void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h, uint16_t c) {
+  return fill16_on(esp_cpu_get_core_id() & 1, base, stride, rows, x, y, w, h, c);
+}
+
+bool Tab5Emu::fill16_on(int idx, void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h,
+                        uint16_t c) {
   const auto b = reinterpret_cast<uintptr_t>(base);
   const size_t align = ppa_fill_align_;
-  if (!ppa_fill_client_ || !w || !h || x + w > stride || y + h > rows || !esp_ptr_external_ram(base) ||
+  if (!ppa_fill_client_[idx] || !w || !h || x + w > stride || y + h > rows || !esp_ptr_external_ram(base) ||
       (b & (align - 1)) || ((stride * 2) & (align - 1))) {
     static bool told;
-    if (ppa_fill_client_ && !told) {
+    if (ppa_fill_client_[idx] && !told) {
       told = true;
       logger_.warn("fill16 declined: base {} (alignment {}), stride {}, rows {}, block {},{} {}x{}", base, align,
                    stride, rows, x, y, w, h);
@@ -1167,7 +1187,10 @@ bool Tab5Emu::fill16(void *base, size_t stride, size_t rows, size_t x, size_t y,
   // the driver writes back and invalidates the block's rows before the
   // transfer; dropping them again after it leaves nothing the cache fetched
   // meanwhile (a prefetch, another core reading beside the block)
-  if (ppa_do_fill(ppa_fill_client_, &f) != ESP_OK) {
+  xSemaphoreTake(ppa_fill_mutex_[idx], portMAX_DELAY);
+  const esp_err_t err = ppa_do_fill(ppa_fill_client_[idx], &f);
+  xSemaphoreGive(ppa_fill_mutex_[idx]);
+  if (err != ESP_OK) {
     return false;
   }
   esp_cache_msync(reinterpret_cast<uint8_t *>(base) + y * stride * 2, h * stride * 2, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
