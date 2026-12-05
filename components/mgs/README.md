@@ -71,7 +71,10 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
   bands could disagree on -- VRAM uploads and moves, a primitive reading
   VRAM the segment drew (the frame-buffer effects) -- so the frames are
   those of one worker. The intro's heavy effects run 1.5x faster than with
-  the fixed split row this replaced.
+  the fixed split row this replaced. Triangles are set up in the console's
+  own arithmetic (the model Mednafen and DuckStation document): a replayed
+  intro frame draws in 48 ms with two workers, 78 ms with one (52 and 84
+  with psyz's earlier setup).
 - Save and load states from the pause menu (the game's static regions,
   every thread's stack and context), keyed on the memory layout so a
   rebuild that leaves the game code in place keeps old states loadable.
