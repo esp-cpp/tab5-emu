@@ -30,3 +30,4 @@ g_ram
 rt_snap_dead
 rt_gpu_queue_empty
 rt_set_movies
+tpm_psyz_fill_hook

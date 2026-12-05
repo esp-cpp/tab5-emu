@@ -142,7 +142,9 @@ a register and scratchpad accesses resolved at recompile time), the GTE
 console's own arithmetic (psyz, the model Mednafen and DuckStation
 document): over the conference cutscene and the fight after it (vblanks
 1000..4600, one worker) it draws about 1300 of the game's 1800 frames,
-against 909 with psyz's earlier setup. Next: a native renderer for the
+against 909 with psyz's earlier setup. The frame's clear runs on the
+P4's PPA and its conversion for the panel on the vector unit (PIE), a few
+percent of the drawing between them. Next: a native renderer for the
 game's drawing code and the rasterizer's spans.
 
 ### Bring-up aids (menuconfig, "Test:" options)
