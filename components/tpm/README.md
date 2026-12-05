@@ -138,8 +138,12 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
 Where the time goes (in the level): both the game thread and the GPU worker
 are ~95% busy. The game thread is the recompiled code (with g_ram pinned in
 a register and scratchpad accesses resolved at recompile time), the GTE
-(~24%) and the SPU mix (~10%). Next: a native renderer for the game's
-drawing code and the rasterizer's spans.
+(~24%) and the SPU mix (~10%). The rasterizer sets triangles up in the
+console's own arithmetic (psyz, the model Mednafen and DuckStation
+document): over the conference cutscene and the fight after it (vblanks
+1000..4600, one worker) it draws about 1300 of the game's 1800 frames,
+against 909 with psyz's earlier setup. Next: a native renderer for the
+game's drawing code and the rasterizer's spans.
 
 ### Bring-up aids (menuconfig, "Test:" options)
 
