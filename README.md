@@ -58,7 +58,8 @@
   panel to watch and play the screen, manage games and boxart, browse the
   SD card, change settings and update the firmware. Nothing to install.
 - 🔌 **USB host**: keyboards, mice and gamepads on the USB-A port, through
-  hubs, decoded from their HID report descriptors.
+  hubs, decoded from their HID report descriptors; Switch Pro and wired Xbox
+  controllers too.
 - 📁 **SD card as a USB drive**: copy ROMs and saves without pulling the card.
 - 🔁 **Safe updates over USB**: `emulink ota` or the web console, with an
   updater app to roll back to. The web console's **Full flash** also writes
@@ -287,7 +288,7 @@ runs the firmware as it comes.
 | Touch | GT911 capacitive |
 | Audio | ES8388 codec + NS4150B amp, dual mics |
 | Storage | microSD (SDMMC 4-bit) |
-| Input | touch (virtual gamepad), BOOT button (pause menu), USB keyboard / mouse / gamepad on the USB-A port (hubs supported) |
+| Input | touch (virtual gamepad), BOOT button (pause menu), USB keyboard / mouse / gamepad on the USB-A port (hubs supported), Switch Pro and wired Xbox controllers |
 | USB-C | serial console, the USB link (web console, `emulink`), and the SD card as a USB drive |
 
 ## Get started
@@ -437,6 +438,19 @@ gamepad works:
   Pro quirks.
 - Keyboards: arrows, Z / X / A / S, Enter, Shift / Backspace, Q / W (L / R)
   and E / R (L2 / R2).
+
+Two kinds of controller that a HID decoder cannot read work too, through
+espp's `switch_pro` (`SwitchProHost`) and `xbox_host` (`XboxHost`):
+
+- **Switch Pro controller** (and controllers that present themselves as one):
+  its USB handshake runs when it is plugged in, the sticks use its own
+  calibration, and its player lights show.
+- **Wired Xbox controllers**: Xbox 360 and controllers in their X-input mode
+  (8BitDo's, for example), and Xbox One / Series. Xbox 360-style pads show the
+  player on their LED ring.
+
+They use the same button positions as the HID gamepads; capture or home opens
+the pause menu.
 
 <details>
 <summary><strong>Per-game controls</strong></summary>

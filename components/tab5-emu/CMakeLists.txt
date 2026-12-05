@@ -25,6 +25,8 @@ idf_component_register(
   "statistics"
   "usb_host"
   "hid-rp"
+  "switch_pro"
+  "xbox_host"
   "usb_device"
   "esp_hal_usb"
   "coredump"
