@@ -207,16 +207,11 @@ void lcd_present(const unsigned short *src, int rows) {
     memset(dst + static_cast<size_t>(dst_skip + copy) * MGS_FRAME_W, 0,
            static_cast<size_t>(MGS_FRAME_H - dst_skip - copy) * MGS_FRAME_W * 2);
   }
+  // (eight pixels a step on the vector unit where src and dst line up; this
+  // runs on core 1 beside the lead rasterizer, at ~15% of the core in scalar)
   for (int y = 0; y < copy; y++) {
-    const uint16_t *row = src + static_cast<size_t>(src_skip + y) * 1024;
-    uint16_t *out = dst + static_cast<size_t>(dst_skip + y) * MGS_FRAME_W;
-    for (size_t x = 0; x < MGS_FRAME_W; x++) {
-      const uint16_t v = row[x];
-      const uint16_t r = v & 0x1F;
-      const uint16_t g = (v >> 5) & 0x1F;
-      const uint16_t b = (v >> 10) & 0x1F;
-      out[x] = static_cast<uint16_t>((r << 11) | (((g << 1) | (g >> 4)) << 5) | b);
-    }
+    Tab5Emu::bgr555_to_rgb565(src + static_cast<size_t>(src_skip + y) * 1024,
+                              dst + static_cast<size_t>(dst_skip + y) * MGS_FRAME_W, MGS_FRAME_W);
   }
   g_last_frame = g_frames[g_frame_index];
   Tab5Emu::get().push_frame(dst);

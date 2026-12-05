@@ -62,6 +62,9 @@ void Mgs_ResumeVblank(void);
 void Mgs_StopVblank(void);
 void Psyz_GpuSync(void);              // psyz libgpu.c: wait for the raster worker
 void Draw_ClutCacheInit(void);        // psyz soft_raster: the palette caches
+// psyz soft_raster: the platform's block fill
+typedef int (*SoftFillFn)(uint16_t *vram, int stride, int rows, int x, int y, int w, int h, uint16_t c);
+extern SoftFillFn psyz_fill_hook;
 // The game's arena (port/esp32_arena.c): one PSRAM block for the PSX's RAM
 // image, the codec faces, VRAM, the SPU, the GPU queues and the thread
 // stacks. Defined here, outside the statics reset between launches, so the
@@ -74,9 +77,11 @@ int g_mgs_arena_borrowed{0};
 // block at a fixed address that other carts cannot fragment (SNES loads its
 // ROM there, Jedi Knight borrows it while it runs; both only while MGS is
 // not running, as make_cart releases MGS's hold first).
+// Aligned to a PSRAM cache line (L2, 128 B): VRAM inside it then is too, as
+// the PPA's fills need.
 unsigned char *Mgs_ArenaBorrow(size_t bytes) {
-  auto *p = Tab5Emu::get().rom_arena(bytes + 64);
-  return p ? reinterpret_cast<unsigned char *>((reinterpret_cast<uintptr_t>(p) + 63) & ~uintptr_t{63}) : nullptr;
+  auto *p = Tab5Emu::get().rom_arena(bytes + 128);
+  return p ? reinterpret_cast<unsigned char *>((reinterpret_cast<uintptr_t>(p) + 127) & ~uintptr_t{127}) : nullptr;
 }
 unsigned char *mgs_main_ram{nullptr};
 unsigned char *mgs_face_group{nullptr};
@@ -315,6 +320,14 @@ bool init(const Config &config) {
   // the rasterizer's palette caches, while the main SRAM still has room (after
   // the reset, which would drop the pointers; the GPU shutdown frees them)
   Draw_ClutCacheInit();
+#if CONFIG_MGS_PPA_FILL
+  // the frame's clear (one 320x224 tile) and other big fills on the PPA (after
+  // the statics reset, which puts the hook back to null)
+  psyz_fill_hook = [](uint16_t *vram, int stride, int rows, int x, int y, int w, int h, uint16_t c) -> int {
+    return Tab5Emu::get().fill16(vram, stride, rows, x, y, w, h, c) ? 1 : 0;
+  };
+  logger.info("VRAM fills: {}", Tab5Emu::get().fill16_ready() ? "PPA" : "CPU (no PPA fill)");
+#endif
   g_preserve.clear();
   Mgs_ThreadsSnapshotSetup();
   Mgs_CdSnapshotSetup();

@@ -18,6 +18,15 @@ menu "Metal Gear Solid (mgs_reversing + psyz)"
             in port/stage_union.c's Mgs_PlayableStages works (a demo stage,
             dXXX, plays its cutscene).
 
+    config MGS_PPA_FILL
+        bool "VRAM fills on the PPA"
+        default y
+        help
+            The frame's clear (one 320x224 tile) and other large opaque fills
+            go to the P4's PPA fill engine instead of the CPU, whose fill
+            misses the cache on every line it writes. Checked against the CPU
+            once per boot; off, or a failed check, fills on the CPU.
+
     config MGS_REPLAY_BENCH
         bool "Frame recorder and replay benchmark (development)"
         default n

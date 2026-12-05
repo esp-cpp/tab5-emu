@@ -74,7 +74,12 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
   the fixed split row this replaced. Triangles are set up in the console's
   own arithmetic (the model Mednafen and DuckStation document): a replayed
   intro frame draws in 48 ms with two workers, 78 ms with one (52 and 84
-  with psyz's earlier setup).
+  with psyz's earlier setup). The game draws with the GPU's "set mask bit"
+  mode on, which used to keep it off all of psyz's fast paths; they take it
+  now (the frame's clear on the P4's PPA, the 4bpp sprites, the row loops,
+  long gouraud rows on the P4's vector unit): 40 ms and 59 ms, and the
+  intro plays about 10% faster. The frame's conversion for the panel runs
+  on the vector unit too (half the scanout's time on core 1).
 - Save and load states from the pause menu (the game's static regions,
   every thread's stack and context), keyed on the memory layout so a
   rebuild that leaves the game code in place keeps old states loadable.

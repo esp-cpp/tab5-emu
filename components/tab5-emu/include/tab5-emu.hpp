@@ -17,6 +17,7 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
 
 #include "driver/ppa.h"
 
@@ -433,6 +434,24 @@ public:
   static constexpr size_t FRAME_BUFFER_PIXELS = 320 * 240;
   uint8_t *frame_buffer0();
   uint8_t *frame_buffer1();
+  /// Set the w x h block at (x, y) of a 16-bit picture in PSRAM (rows
+  /// stride pixels apart, `rows` of them, starting at base) to the raw value
+  /// c, on the PPA. Blocking; safe from both cores. The block's rows must not
+  /// be written by anyone else while it runs: they are invalidated in the
+  /// cache afterwards, so nothing fetched during the transfer stays stale.
+  /// Returns false (and fills nothing) when the PPA cannot: not set up,
+  /// failed its self-test, or base / the row length not on a cache line; the
+  /// caller fills on the CPU then. (The CPU's fill misses the cache on every
+  /// line it writes; the PPA writes PSRAM directly.)
+  bool fill16(void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h, uint16_t c);
+  /// Set fill16() up on first use (a PPA fill client and its self-test) and
+  /// say whether it works; call before handing fill16() to a core.
+  bool fill16_ready();
+  /// PSX BGR555 (bit 15 ignored) to RGB565, n pixels: on the P4's vector
+  /// extension (PIE) where src and dst share their 16-byte alignment, checked
+  /// against the scalar form over every value on first use (scalar if it
+  /// differs). The scalar form is TPM's and MGS's frame conversion.
+  static void bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n);
 
 protected:
   Tab5Emu();
@@ -641,6 +660,16 @@ protected:
   QueueHandle_t video_queue_{nullptr};
   SemaphoreHandle_t frame_done_{nullptr};
   ppa_client_handle_t ppa_client_{nullptr};
+  /// fill16()'s PPA clients, one per core (the driver's clients are not to be
+  /// shared between tasks), each used by one task at a time under its mutex;
+  /// null until the first passed its self-test
+  ppa_client_handle_t ppa_fill_client_[2]{};
+  SemaphoreHandle_t ppa_fill_mutex_[2]{};
+  size_t ppa_fill_align_{128}; ///< PSRAM cache-line alignment the PPA's output needs
+  std::once_flag ppa_fill_once_;
+  bool init_ppa_fill();
+  bool fill16_on(int idx, void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h,
+                 uint16_t c);
   void *dpi_fb_{nullptr};
   size_t dpi_fb_bytes_{0};
   // conversion tile: the staging frame is converted and blitted in tiles

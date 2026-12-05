@@ -11,6 +11,7 @@
 #include <esp_cache.h>
 #include <esp_cpu.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #include <esp_private/esp_cache_private.h>
 
 #include "statistics.hpp"
@@ -1000,6 +1001,200 @@ Tab5Emu::PanelRect Tab5Emu::panel_rect(const Layout &lo, size_t x, size_t y, siz
           box_y0 + static_cast<int>(Y0),
           box_x0 + static_cast<int>(X1),
           box_y0 + static_cast<int>(Y1)};
+}
+
+// The PPA's fill engine for fill16(), checked once against the CPU: a block
+// at an unaligned start inside a strided picture must come back with exactly
+// the raw value inside and the pixels around it untouched, or fill16() stays
+// off and the cores fill on the CPU.
+//
+// A client per core: the driver's clients are not to be shared between tasks
+// (MGS's two raster workers filling through one client left a transaction
+// that never completed, and both workers waiting on it), and each one's
+// mutex keeps it to one task at a time on its core.
+bool Tab5Emu::init_ppa_fill() {
+  ppa_client_config_t cfg = {};
+  cfg.oper_type = PPA_OPERATION_FILL;
+  cfg.max_pending_trans_num = 1;
+  for (int i = 0; i < 2; i++) {
+    ppa_fill_mutex_[i] = xSemaphoreCreateMutex();
+    if (auto err = ppa_register_client(&cfg, &ppa_fill_client_[i]); err != ESP_OK || !ppa_fill_mutex_[i]) {
+      logger_.warn("no PPA fill client ({}): fills stay on the CPU", esp_err_to_name(err));
+      for (int j = 0; j <= i; j++) {
+        if (ppa_fill_client_[j]) {
+          ppa_unregister_client(ppa_fill_client_[j]);
+          ppa_fill_client_[j] = nullptr;
+        }
+      }
+      return false;
+    }
+  }
+  size_t align = 0;
+  if (esp_cache_get_alignment(MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA, &align) == ESP_OK && align > 0) {
+    ppa_fill_align_ = align;
+  }
+  constexpr size_t W = 128, H = 6, BX = 5, BY = 2, BW = 77, BH = 3;
+  constexpr uint16_t BG = 0x1234, C = 0xA5C3;
+  auto *buf = static_cast<uint16_t *>(heap_caps_aligned_alloc(ppa_fill_align_, W * H * 2, MALLOC_CAP_SPIRAM));
+  bool ok = buf != nullptr;
+  if (ok) {
+    for (size_t i = 0; i < W * H; i++) {
+      buf[i] = BG;
+    }
+    esp_cache_msync(buf, W * H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    ok = fill16_on(0, buf, W, H, BX, BY, BW, BH, C) && fill16_on(1, buf, W, H, BX, BY, BW, BH, C);
+    for (size_t y = 0; ok && y < H; y++) {
+      for (size_t x = 0; x < W; x++) {
+        const bool in = y >= BY && y < BY + BH && x >= BX && x < BX + BW;
+        if (buf[y * W + x] != (in ? C : BG)) {
+          logger_.warn("PPA fill self-test: pixel {},{} is {:#06x}, expected {:#06x}", x, y, buf[y * W + x],
+                       in ? C : BG);
+          ok = false;
+          break;
+        }
+      }
+    }
+    heap_caps_free(buf);
+  }
+  if (!ok) {
+    for (auto &cl : ppa_fill_client_) {
+      ppa_unregister_client(cl);
+      cl = nullptr;
+    }
+    logger_.warn("PPA fill self-test failed: fills stay on the CPU");
+    return false;
+  }
+  logger_.info("PPA fill ready (PSRAM alignment {} B)", ppa_fill_align_);
+  return true;
+}
+
+extern "C" void tab5_bgr555_to_rgb565_pie(const uint16_t *src, uint16_t *dst, size_t groups);
+
+static inline uint16_t bgr555_to_rgb565_px(uint16_t v) {
+  const unsigned r = v & 0x1F, g = (v >> 5) & 0x1F, b = (v >> 10) & 0x1F;
+  return static_cast<uint16_t>((r << 11) | (((g << 1) | (g >> 4)) << 5) | b);
+}
+static void bgr555_to_rgb565_scalar(const uint16_t *src, uint16_t *dst, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    dst[i] = bgr555_to_rgb565_px(src[i]);
+  }
+}
+
+// The vector form is used only after it matched the scalar one over all 65536
+// values once (the PIE's semantics are undocumented; a mismatch would show as
+// wrong colours on every frame), and the check times both on a frame's worth.
+static int s_pie_convert = -1; // -1 unchecked, 0 off, 1 on
+static void pie_convert_check() {
+  constexpr size_t N = 65536;     // every 16-bit value, for the check
+  constexpr size_t PX = 320 * 240; // a frame, for the timing
+  constexpr size_t CAP = PX > N ? PX : N;
+  auto *src = static_cast<uint16_t *>(heap_caps_aligned_alloc(16, CAP * 2, MALLOC_CAP_SPIRAM));
+  auto *a = static_cast<uint16_t *>(heap_caps_aligned_alloc(16, CAP * 2, MALLOC_CAP_SPIRAM));
+  auto *b = static_cast<uint16_t *>(heap_caps_aligned_alloc(16, CAP * 2, MALLOC_CAP_SPIRAM));
+  int ok = src && a && b;
+  if (ok) {
+    for (size_t i = 0; i < CAP; i++) {
+      src[i] = static_cast<uint16_t>(i);
+    }
+    bgr555_to_rgb565_scalar(src, a, N);
+    tab5_bgr555_to_rgb565_pie(src, b, N / 8);
+    for (size_t i = 0; i < N; i++) {
+      if (a[i] != b[i]) {
+        ESP_LOGW("tab5-emu", "PIE conversion differs at %04x: %04x, scalar %04x; scalar it is", (unsigned)i,
+                 (unsigned)b[i], (unsigned)a[i]);
+        ok = 0;
+        break;
+      }
+    }
+  }
+  if (ok) {
+    uint32_t t0 = esp_cpu_get_cycle_count();
+    bgr555_to_rgb565_scalar(src, a, PX);
+    const uint32_t ts = esp_cpu_get_cycle_count() - t0;
+    t0 = esp_cpu_get_cycle_count();
+    tab5_bgr555_to_rgb565_pie(src, b, PX / 8);
+    const uint32_t tp = esp_cpu_get_cycle_count() - t0;
+    ESP_LOGI("tab5-emu", "PIE BGR555 -> RGB565 conversion: a 320x240 frame in %u cycles (scalar %u)",
+             (unsigned)tp, (unsigned)ts);
+  }
+  heap_caps_free(src);
+  heap_caps_free(a);
+  heap_caps_free(b);
+  s_pie_convert = ok;
+}
+
+void Tab5Emu::bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n) {
+  if (s_pie_convert < 0) {
+    pie_convert_check(); // (a race here only runs the check twice)
+  }
+  if (s_pie_convert && n >= 16 &&
+      ((reinterpret_cast<uintptr_t>(src) ^ reinterpret_cast<uintptr_t>(dst)) & 15) == 0) {
+    // scalar up to the 16-byte boundary, vector in the middle, scalar tail
+    const size_t head = ((16 - (reinterpret_cast<uintptr_t>(dst) & 15)) & 15) / 2;
+    bgr555_to_rgb565_scalar(src, dst, head);
+    const size_t groups = (n - head) / 8;
+    if (groups) {
+      tab5_bgr555_to_rgb565_pie(src + head, dst + head, groups);
+    }
+    const size_t done = head + groups * 8;
+    bgr555_to_rgb565_scalar(src + done, dst + done, n - done);
+    return;
+  }
+  bgr555_to_rgb565_scalar(src, dst, n);
+}
+
+bool Tab5Emu::fill16_ready() {
+  std::call_once(ppa_fill_once_, [this] { init_ppa_fill(); });
+  return ppa_fill_client_[1] != nullptr;
+}
+
+bool Tab5Emu::fill16(void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h, uint16_t c) {
+  return fill16_on(esp_cpu_get_core_id() & 1, base, stride, rows, x, y, w, h, c);
+}
+
+bool Tab5Emu::fill16_on(int idx, void *base, size_t stride, size_t rows, size_t x, size_t y, size_t w, size_t h,
+                        uint16_t c) {
+  const auto b = reinterpret_cast<uintptr_t>(base);
+  const size_t align = ppa_fill_align_;
+  if (!ppa_fill_client_[idx] || !w || !h || x + w > stride || y + h > rows || !esp_ptr_external_ram(base) ||
+      (b & (align - 1)) || ((stride * 2) & (align - 1))) {
+    static bool told;
+    if (ppa_fill_client_[idx] && !told) {
+      told = true;
+      logger_.warn("fill16 declined: base {} (alignment {}), stride {}, rows {}, block {},{} {}x{}", base, align,
+                   stride, rows, x, y, w, h);
+    }
+    return false;
+  }
+  ppa_fill_oper_config_t f = {};
+  f.out.buffer = base;
+  f.out.buffer_size = stride * 2 * rows;
+  f.out.pic_w = stride;
+  f.out.pic_h = rows;
+  f.out.block_offset_x = x;
+  f.out.block_offset_y = y;
+  f.out.fill_cm = PPA_FILL_COLOR_MODE_RGB565;
+  f.fill_block_w = w;
+  f.fill_block_h = h;
+  // the fill takes ARGB8888 and keeps each channel's top bits for RGB565, so
+  // a raw 16-bit value goes in as its three fields shifted up: exact for any
+  // value (the PSX's BGR555 + mask bit included)
+  f.fill_argb_color.r = (c >> 11) << 3;
+  f.fill_argb_color.g = ((c >> 5) & 0x3F) << 2;
+  f.fill_argb_color.b = (c & 0x1F) << 3;
+  f.fill_argb_color.a = 0xFF;
+  f.mode = PPA_TRANS_MODE_BLOCKING;
+  // the driver writes back and invalidates the block's rows before the
+  // transfer; dropping them again after it leaves nothing the cache fetched
+  // meanwhile (a prefetch, another core reading beside the block)
+  xSemaphoreTake(ppa_fill_mutex_[idx], portMAX_DELAY);
+  const esp_err_t err = ppa_do_fill(ppa_fill_client_[idx], &f);
+  xSemaphoreGive(ppa_fill_mutex_[idx]);
+  if (err != ESP_OK) {
+    return false;
+  }
+  esp_cache_msync(reinterpret_cast<uint8_t *>(base) + y * stride * 2, h * stride * 2, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  return true;
 }
 
 IRAM_ATTR bool Tab5Emu::blit_rect(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th, size_t c0, size_t cw,

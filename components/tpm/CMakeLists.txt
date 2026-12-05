@@ -142,6 +142,12 @@ if(TPM_ENGINE_READY)
   target_compile_options(tpm_rt PRIVATE -O2 -w -fno-strict-aliasing -msmall-data-limit=0
                                         -Wno-error -ffixed-s11)
   target_compile_definitions(tpm_rt PRIVATE RT_RAM_REG=s11)
+  # psyz's rasterizer is in the MGS port too: the one global the engine sets
+  # (the PPA fill hook) is renamed here so the two copies don't collide
+  target_compile_definitions(tpm_rt PRIVATE psyz_fill_hook=tpm_psyz_fill_hook)
+  # ...and its gouraud rows on the P4's vector unit left out: TPM's are too
+  # short (8 pixels on average) for the kernel to pay for itself
+  target_compile_definitions(tpm_rt PRIVATE SOFT_RASTER_NO_PIE)
   # the generated functions are huge and short of registers: scheduling
   # that minds the pressure (-1%; without the scheduling pass, +2%), and s0
   # for the code instead of a frame pointer (-0.5%)

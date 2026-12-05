@@ -57,6 +57,17 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
             this board it measured slower: both cores then contend for PSRAM
             and the cache with the game's recompiled code.
 
+    config TPM_PPA_FILL
+        bool "VRAM fills on the PPA"
+        default y
+        depends on TPM_ENGINE
+        help
+            The GPU's fills (the full-screen clear of each frame) and large
+            opaque tiles go to the P4's PPA fill engine instead of the CPU,
+            whose fill misses the cache on every line it writes (~2.8 ms for
+            a 320x240 clear). Checked against the CPU once at boot; off, or a
+            failed check, fills on the CPU.
+
     config TPM_FRAMESKIP
         int "Frameskip: most frames in a row the GPU may leave undrawn (0 = off)"
         default 2
