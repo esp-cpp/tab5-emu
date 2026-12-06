@@ -401,6 +401,9 @@ bool Tab5Emu::initialize_usb_host() {
       // fixed rate (a Switch Pro) overflowed its queue and its input stopped.
       // The tasks only wake for USB events and each one takes microseconds.
       .task_priority = 21,
+      // on core 1: the games' main threads are on core 0 (TPM, MGS), and core
+      // 1's work (rasterizers, mixers) gives way to them more gracefully
+      .task_core_id = 1,
       .dispatch_task_stack_size = 8 * 1024,
       .full_speed_only = true, // devices behind a hub: IDF has no transaction translator
       .task_stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
@@ -429,6 +432,7 @@ bool Tab5Emu::initialize_usb_host() {
       .on_state = [hid](const std::shared_ptr<espp::XboxHost::Controller> &,
                         const espp::GamepadState &state) { hid->publish_pad(state); },
       .task_priority = 21, // (as the USB host's tasks above)
+      .task_core_id = 1,
       .task_stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
       .log_level = espp::Logger::Verbosity::INFO,
   });
