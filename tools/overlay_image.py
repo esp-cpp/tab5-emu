@@ -37,7 +37,7 @@ from array import array
 
 SHT_PROGBITS, SHT_NOBITS = 1, 8
 SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
-CORES = ("gba", "snes", "genesis", "doom", "nes", "gbc", "sms", "msx", "pico8", "jk", "darkforces", "mgs", "scummvm")
+CORES = ("gba", "snes", "genesis", "doom", "nes", "gbc", "sms", "msx", "pico8", "jk", "darkforces", "mgs", "scummvm", "tpm")
 CART_FILES = ("libmain.a(main.cpp.obj)",)
 
 elf_path, map_path = sys.argv[1], sys.argv[2]
@@ -85,7 +85,15 @@ def holder(addr):
 
 
 ovl_start, ovl_end = sym("_tab5_ovl_start"), sym("_tab5_ovl_end")
-ovl_objects = [v for v in objects if ovl_start <= v < ovl_end]
+# TPM's code: its own range, mapped while it runs (overlay.ld)
+dyn_start, dyn_end = sym("_tab5_dyn_start"), sym("_tab5_dyn_end")
+
+
+def in_ovl(a):
+    return ovl_start <= a < ovl_end or dyn_start <= a < dyn_end
+
+
+ovl_objects = [v for v in objects if in_ovl(v)]
 
 # 1. store (the overlay members, and .tab5_res: PSRAM code filled at boot)
 def slot_of(name):
@@ -125,7 +133,8 @@ def section_bytes(i):
 if stored:
     open(elf_path, "wb").write(elf)
     print(f"overlay_image: {stored // 1024} KB of core code stored in flash; overlay {ovl_start:#x}-{ovl_end:#x} "
-          f"({(ovl_end - ovl_start) // 1024} KB of PSRAM)")
+          f"({(ovl_end - ovl_start) // 1024} KB of PSRAM); TPM {dyn_start:#x}-{dyn_end:#x} "
+          f"({(dyn_end - dyn_start) // 1024} KB, mapped while it runs)")
 
 # input sections from the map: (start, size, file, section name), and its
 # cross-reference table: demangled symbol -> the files that reference it
@@ -174,7 +183,7 @@ def attribute(addr):
     return "?", "?"
 
 
-resident_funcs = [f for f in funcs if not ovl_start <= f[0] < ovl_end]
+resident_funcs = [f for f in funcs if not in_ovl(f[0])]
 resident_starts = [f[0] for f in resident_funcs]
 
 
@@ -186,7 +195,7 @@ def func_at(addr):
     return None
 
 
-ovl_funcs = [f for f in funcs if ovl_start <= f[0] < ovl_end]
+ovl_funcs = [f for f in funcs if in_ovl(f[0])]
 # where an overlay function or table (with --overlay-rodata) starts
 ovl_func_starts = {f[0] for f in ovl_funcs} | {v for v in ovl_objects}
 
@@ -197,6 +206,8 @@ def overlay_names(addr):
 
 
 def core_of(file):
+    if "tpm_rt_bundle.o" in file:  # TPM's runtime + recompiled game: one ld -r object
+        return "tpm"
     for c in CORES:
         if f"/lib{c}.a(" in file or file.startswith(f"lib{c}.a("):
             return c
@@ -217,7 +228,6 @@ def demangle(names_):
 
 
 problems, allowed = [], []
-in_ovl = lambda a: ovl_start <= a < ovl_end
 
 # 2a. boot-time constructors
 ia = names.index(".flash.init_array") if ".flash.init_array" in names else None
@@ -257,7 +267,7 @@ for i, s in enumerate(secs):
                 addr = base + 2 * k
                 imm = ins >> 20
                 target = (r[0] + (imm - 4096 if imm & 2048 else imm)) & 0xFFFFFFFF
-                if addr - r[1] <= 256 and ovl_start <= target < ovl_end:
+                if addr - r[1] <= 256 and in_ovl(target):
                     hits.append((r[1], target))
         elif op == 0x23 or op == 0x27:  # stores: imm split
             r = recent.get((ins >> 15) & 31)
@@ -265,7 +275,7 @@ for i, s in enumerate(secs):
                 addr = base + 2 * k
                 imm = ((ins >> 25) << 5) | ((ins >> 7) & 31)
                 target = (r[0] + (imm - 4096 if imm & 2048 else imm)) & 0xFFFFFFFF
-                if addr - r[1] <= 256 and ovl_start <= target < ovl_end:
+                if addr - r[1] <= 256 and in_ovl(target):
                     hits.append((r[1], target))
         k += 2
 
