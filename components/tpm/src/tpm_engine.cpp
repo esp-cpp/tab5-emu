@@ -48,6 +48,9 @@ extern "C" {
 // tpm_rt.ld: the runtime's statics, for the reset between launches
 extern uint8_t _tpm_bss_start[], _tpm_bss_end[], _tpm_data_start[], _tpm_data_end[];
 extern uint8_t *g_ram; // guest RAM (the save state test hashes it)
+// psyz's platform block fill (soft_raster.inc.c, in the runtime)
+typedef int (*SoftFillFn)(uint16_t *vram, int stride, int rows, int x, int y, int w, int h, uint16_t c);
+extern SoftFillFn tpm_psyz_fill_hook; // psyz_fill_hook, renamed in CMakeLists.txt
 #if TPM_GPU_BENCH
 extern const uint8_t _binary_gpubench_bin_start[], _binary_gpubench_bin_end[];
 #endif
@@ -111,7 +114,7 @@ std::atomic<uint32_t> g_ring_w{0}, g_ring_r{0};
 // stack, so the spare stack is inside it); a save point is far above them.
 constexpr uint32_t STACK = 32 * 1024;
 constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024;
-constexpr size_t ARENA_ALIGN = 64;
+constexpr size_t ARENA_ALIGN = 128; // a PSRAM cache line (L2): VRAM on one for the PPA's fills
 uint8_t *g_arena{nullptr};
 bool g_arena_lent{false}; // the HAL's ROM arena: never freed here
 size_t g_arena_size{0}, g_arena_used{0};
@@ -545,16 +548,11 @@ void convert_frame(const RtDisplay &d, uint16_t *dst) {
           const uint8_t *p = row + ((d.x * 2 + sx * 3) & 2047);
           out[x_pad + x] = static_cast<uint16_t>(((p[0] & 0xF8) << 8) | ((p[1] & 0xFC) << 3) | (p[2] >> 3));
         }
-      } else if (w == static_cast<int>(FRAME_W) && (d.x & 1) == 0 && d.x + w <= 1024) {
-        // the usual case: two pixels per word, BGR555 -> RGB565 with the
-        // top green bit repeated into the low one
-        const auto *src = reinterpret_cast<const uint32_t *>(vrow + d.x);
-        auto *o = reinterpret_cast<uint32_t *>(out);
-        for (size_t x = 0; x < FRAME_W / 2; x++) {
-          const uint32_t v = src[x];
-          o[x] = ((v & 0x001F001Fu) << 11) | ((v & 0x03E003E0u) << 1) | ((v & 0x02000200u) >> 4) |
-                 ((v >> 10) & 0x001F001Fu);
-        }
+      } else if (w == static_cast<int>(FRAME_W) && d.x + w <= 1024) {
+        // the usual case: a whole row, BGR555 -> RGB565 with the top green
+        // bit repeated into the low one (eight pixels a step on the P4's
+        // vector unit where the rows line up)
+        Tab5Emu::bgr555_to_rgb565(vrow + d.x, out, FRAME_W);
       } else {
         const uint16_t *row = vrow;
         for (size_t x = 0; x < n; x++) {
@@ -872,6 +870,13 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   g_game_done = false;
   g_ring_w = g_ring_r = 0;
   reset_statics();
+#if CONFIG_TPM_PPA_FILL
+  // after the statics reset, which puts the hook back to null
+  tpm_psyz_fill_hook = [](uint16_t *vram, int stride, int rows, int x, int y, int w, int h, uint16_t c) -> int {
+    return Tab5Emu::get().fill16(vram, stride, rows, x, y, w, h, c) ? 1 : 0;
+  };
+  logger.info("VRAM fills: {}", Tab5Emu::get().fill16_ready() ? "PPA" : "CPU (no PPA fill)");
+#endif
   logger.info("internal free {} B (DMA-capable {} B), PSRAM free {} B (largest {})",
               heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
               heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
