@@ -9,6 +9,7 @@
 #include <sdkconfig.h>
 
 #include "logger.hpp"
+#include "overlay.h"
 #include "tab5-emu.hpp"
 #include "tpm_files.hpp"
 #if defined(TPM_HAVE_ENGINE)
@@ -229,6 +230,7 @@ void release_arena() {
 #if defined(TPM_HAVE_ENGINE)
   engine::release_arena();
 #endif
+  tab5_overlay_release("tpm"); // its 3 MB of code, mapped while it ran
 }
 
 } // namespace tpm

@@ -107,8 +107,15 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
 - Threads: the game on core 0 (32 KB internal stack); the GPU's command
   stream on core 1 (`tpm_gpu`: the rasterizer, behind the game's back like
   the real GPU's FIFO; a vblank marker in the queue copies the displayed
-  rows once the drawing before it is done); RGB565 conversion and the SPU's
-  audio on core 1 too.
+  rows once the drawing before it is done); the SPU's mixing on core 1
+  (`tpm_spu`: the game's thread still picks every chunk, and waits for one
+  only before it touches the SPU again), RGB565 conversion and the audio
+  output there too.
+- Code: the recompiled game and the runtime (3 MB) run from PSRAM, not
+  flash: linked at their own PSRAM address above the heap
+  (`components/tab5-emu/overlay.ld`), mapped onto heap pages when TPM
+  launches (~0.1 s) and given back when another game launches. From flash
+  the game's thread was ~27% slower.
 - Time: emulated time advances with the work done and never runs ahead of
   the wall clock; when the board is slower the game runs slower (jumping the
   clock made libetc's VSync time out).
@@ -135,10 +142,14 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
   enough free PSRAM for the game's arena (after another big cart) the game
   still runs, without save states.
 
-Where the time goes (in the level): both the game thread and the GPU worker
-are ~95% busy. The game thread is the recompiled code (with g_ram pinned in
-a register and scratchpad accesses resolved at recompile time), the GTE
-(~24%) and the SPU mix (~10%). The rasterizer sets triangles up in the
+Where the time goes (in game): the game's thread is the limit (the GPU's
+frameskip keeps the drawing from holding it). Over the conference cutscene
+and the fight after it (vblanks 1000..4600, 60 s of game, unpaced) it takes
+about 60 s: 79.6 s with the code in flash, 62.5 s from PSRAM, 59.8 s with the
+SPU mixed on core 1. The game thread is the recompiled code (with g_ram
+pinned in a register and scratchpad accesses resolved at recompile time;
+the game's renderer ~21%), the GTE (~21%) and the GPU command lists it
+copies (~6%). The rasterizer sets triangles up in the
 console's own arithmetic (psyz, the model Mednafen and DuckStation
 document): over the conference cutscene and the fight after it (vblanks
 1000..4600, one worker) it draws about 1300 of the game's 1800 frames,

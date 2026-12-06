@@ -30,6 +30,7 @@
 #include <esp_app_desc.h>
 #include <esp_heap_caps.h>
 #include <esp_rom_sys.h>
+#include <esp_cpu.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -78,6 +79,12 @@ TaskHandle_t g_gpu0_task{nullptr}; // core 0: the bottom band, in the game's idl
 volatile int g_gpu_stop{0};
 volatile bool g_gpu_done[2]{};
 TaskHandle_t g_audio_task{nullptr};
+// core 1: the SPU's mixing. The game's thread (rt_hw.c) hands it one chunk at
+// a time and waits for it only before it touches the SPU again: ~10% of the
+// game's thread, which is what holds the game below full speed
+TaskHandle_t g_spu_task{nullptr};
+SemaphoreHandle_t g_spu_done{nullptr}; // given after every chunk
+void (*volatile g_spu_job)(void){nullptr};
 std::atomic<bool> g_game_done{false};
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_paused{false};
@@ -656,6 +663,19 @@ void video_task(void *) {
   vTaskSuspend(nullptr); // parked: deinit frees its TCB and PSRAM stack
 }
 
+void spu_task(void *) {
+  while (!g_stop.load()) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) == 0) {
+      continue;
+    }
+    if (auto *job = g_spu_job) {
+      job(); // (it clears the runtime's busy flag)
+    }
+    xSemaphoreGive(g_spu_done);
+  }
+  vTaskSuspend(nullptr); // parked; deinit frees it
+}
+
 void audio_task(void *) {
   constexpr size_t CHUNK = 512;
   static int16_t buf[CHUNK * 2];
@@ -919,6 +939,16 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   xTaskCreatePinnedToCore(prof_task, "tpm_profg", 4096, reinterpret_cast<void *>(1), 10, nullptr, 1);
 #endif
   xTaskCreatePinnedToCoreWithCaps(audio_task, "tpm_audio", 4096, nullptr, 7, &g_audio_task, 1, MALLOC_CAP_SPIRAM);
+  // the SPU's mixer: above the rasterizer (4) and the audio and video helpers
+  // (7, 6) on core 1, so the game's thread seldom waits for a chunk
+  if (!g_spu_done) {
+    g_spu_done = xSemaphoreCreateBinary();
+  }
+  if (!g_spu_done || xTaskCreatePinnedToCoreWithCaps(spu_task, "tpm_spu", 4096, nullptr, 8, &g_spu_task, 1,
+                                                     MALLOC_CAP_SPIRAM) != pdPASS) {
+    g_spu_task = nullptr;
+    logger.warn("no SPU worker: the game's thread mixes the sound");
+  }
 #if CONFIG_TPM_TEST_PAUSE_VBLANK > 0
   xTaskCreatePinnedToCore(pause_test_task, "tpm_ptest", 4096, nullptr, 5, nullptr, 0);
 #endif
@@ -970,7 +1000,7 @@ void deinit() {
   }
   // the helpers notice g_stop and park; then free them (bounded: a helper that
   // never parks is left rather than deleted mid-call)
-  for (TaskHandle_t *t : {&g_video_task, &g_audio_task}) {
+  for (TaskHandle_t *t : {&g_video_task, &g_audio_task, &g_spu_task}) {
     if (!*t) {
       continue;
     }
@@ -1460,6 +1490,28 @@ void plat_display_ready(const RtDisplay *dp) {
   convert_frame(g_display, reinterpret_cast<uint16_t *>(g_frames[g_frame_index]));
   g_video_busy = true;
   xTaskNotifyGive(g_video_task);
+}
+
+int plat_spu_async(void (*job)(void)) {
+  using namespace tpm::engine;
+  if (!g_spu_task) {
+    return 0;
+  }
+  g_spu_job = job;
+  xTaskNotifyGive(g_spu_task);
+  return 1;
+}
+
+// A chunk is a fraction of a millisecond: spin for up to ~100 us, then sleep
+// on the worker's semaphore (it can be behind the HAL's video task)
+void plat_spu_wait(volatile int *busy) {
+  using namespace tpm::engine;
+  const uint32_t t0 = esp_cpu_get_cycle_count();
+  while (__atomic_load_n(busy, __ATOMIC_ACQUIRE)) {
+    if (esp_cpu_get_cycle_count() - t0 > 36000) {
+      xSemaphoreTake(g_spu_done, 1);
+    }
+  }
 }
 
 void plat_gpu_kick(void) {

@@ -27,6 +27,8 @@ inline const char *overlay_core(Emulator platform) {
     return "jk";
   case Emulator::MGS:
     return "mgs";
+  case Emulator::TPM:
+    return "tpm";
   case Emulator::GBA:
     return "gba";
   case Emulator::SNES:

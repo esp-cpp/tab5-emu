@@ -112,6 +112,22 @@ idf_component_register(
   PRIV_REQUIRES esp_timer heap statistics shared_memory esp_app_format
 )
 
+# executing from flash, the cart's code and the recompiled game (the bundle,
+# below) run from PSRAM: 3 MB of generated code is too slow from flash. They
+# get a PSRAM range of their own, mapped while TPM runs
+# (components/tab5-emu/overlay.ld, src/overlay.c), not the shared overlay.
+# release_arena() runs while another game launches: it stays in flash.
+include(${CMAKE_CURRENT_LIST_DIR}/../../tools/overlay.cmake)
+tab5_overlay_args(tpm tpm_overlay_args "^_ZN3tpm(6engine)?13release_arenaEv$")
+idf_build_get_property(tpm_python PYTHON)
+if(tpm_overlay_args)
+  add_custom_command(TARGET ${COMPONENT_LIB} POST_BUILD
+    COMMAND ${tpm_python} ${CMAKE_CURRENT_LIST_DIR}/../../tools/bss_to_psram.py
+            ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} $<TARGET_FILE:${COMPONENT_LIB}> ${tpm_overlay_args} --no-bss
+    COMMENT "Putting the TPM cart's code into the PSRAM code overlay"
+    VERBATIM)
+endif()
+
 if(TPM_ENGINE_READY)
   target_compile_definitions(${COMPONENT_LIB} PRIVATE TPM_HAVE_ENGINE)
 
@@ -171,7 +187,10 @@ if(TPM_ENGINE_READY)
             -Wl,--whole-archive $<TARGET_FILE:tpm_rt> -Wl,--no-whole-archive -o ${bundle}.r.o
     COMMAND ${CMAKE_OBJCOPY} --keep-global-symbols=${CMAKE_CURRENT_LIST_DIR}/tpm_rt.keep
             ${bundle}.r.o ${bundle}
+    COMMAND ${tpm_python} ${CMAKE_CURRENT_LIST_DIR}/../../tools/bss_to_psram.py
+            ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} ${bundle} ${tpm_overlay_args} --no-bss
     DEPENDS tpm_rt ${CMAKE_CURRENT_LIST_DIR}/tpm_rt.keep ${CMAKE_CURRENT_LIST_DIR}/tpm_rt.ld
+            ${CMAKE_CURRENT_LIST_DIR}/../../tools/bss_to_psram.py
     VERBATIM)
   add_custom_target(tpm_rt_bundle DEPENDS ${bundle})
   add_dependencies(${COMPONENT_LIB} tpm_rt_bundle)

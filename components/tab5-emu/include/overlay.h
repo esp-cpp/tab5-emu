@@ -15,9 +15,18 @@ extern "C" {
 /// does nothing.
 ///
 /// `core` is the overlay member's name: gba, snes, genesis, doom, nes, gbc,
-/// sms, msx, pico8, jk, darkforces, mgs or scummvm. Returns false for any
-/// other name.
+/// sms, msx, pico8, jk, darkforces, mgs, scummvm or tpm. Returns false for
+/// any other name.
+///
+/// TPM's code (3 MB) has a range of its own instead (overlay.ld): loading it
+/// takes that much of the PSRAM heap and maps it there, until
+/// tab5_overlay_release("tpm").
 bool tab5_overlay_load(const char *core);
+
+/// Give back the PSRAM a core's own range holds (only TPM has one; nothing
+/// for the others, or when it is not loaded). Only while none of its code
+/// runs.
+void tab5_overlay_release(const char *core);
 
 /// The core whose code is in the overlay now ("" for none; always "" with XIP
 /// from PSRAM).

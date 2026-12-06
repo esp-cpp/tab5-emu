@@ -22,6 +22,19 @@
  * NOCROSSREFS: a link error if one core's code references another's. The
  * OVERLAY must be the last allocated output section in ext_ram_seg (a
  * section after it would get its load address moved past the members). */
+/* TPM's code (3 MB of recompiled game, against the other cores' ~1 MB at
+ * most) does not share the overlay: it would make the range -- kept out of the
+ * heap for good -- three times bigger. It is linked at its own PSRAM virtual
+ * address instead, above the 32 MB the heap maps, where nothing is mapped:
+ * src/overlay.c maps heap pages there when TPM launches and gives them back
+ * when another game launches (tab5_overlay_release). */
+MEMORY
+{
+  /* (not 0x4B000000: that word is also the float 2^23, which the data
+   * check in tools/overlay_image.py would take for a pointer into it) */
+  tab5_dyn_seg (RX) : org = 0x4B140000, len = 12M
+}
+
 SECTIONS
 {
   /* Code that is not a game core's but needs PSRAM's speed (LVGL and the
@@ -56,6 +69,14 @@ SECTIONS
   _tab5_ovl_start = ADDR(.tab5_ovl.gba);
   /* after an OVERLAY, . is its start plus its largest member */
   _tab5_ovl_end = ALIGN(., 128);
+
+  .tab5_ovl.tpm :
+  {
+    _tab5_dyn_start = ABSOLUTE(.);
+    *(.tab5_ovl.tpm.*)
+    . = ALIGN(128);
+    _tab5_dyn_end = ABSOLUTE(.);
+  } > tab5_dyn_seg
 
   /* Flash: each core's constructor table, then a slot per core for its code
    * (filled after linking). Directly after .flash.tdata, in the same rodata
@@ -93,6 +114,8 @@ SECTIONS
     KEEP(*(.tab5_ovl_ctors.mgs .tab5_ovl_ctors.mgs.*)) _tab5_ovl_ctors_mgs_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_scummvm_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.scummvm .tab5_ovl_ctors.scummvm.*)) _tab5_ovl_ctors_scummvm_end = ABSOLUTE(.);
+    . = ALIGN(4); _tab5_ovl_ctors_tpm_start = ABSOLUTE(.);
+    KEEP(*(.tab5_ovl_ctors.tpm .tab5_ovl_ctors.tpm.*)) _tab5_ovl_ctors_tpm_end = ABSOLUTE(.);
     . = ALIGN(16); _tab5_ovl_gba_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.gba);
     . = ALIGN(16); _tab5_ovl_snes_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.snes);
     . = ALIGN(16); _tab5_ovl_genesis_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.genesis);
@@ -106,6 +129,7 @@ SECTIONS
     . = ALIGN(16); _tab5_ovl_darkforces_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.darkforces);
     . = ALIGN(16); _tab5_ovl_mgs_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.mgs);
     . = ALIGN(16); _tab5_ovl_scummvm_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.scummvm);
+    . = ALIGN(16); _tab5_ovl_tpm_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.tpm);
     . = ALIGN(16);
     _tab5_ovl_store_end = ABSOLUTE(.);
   } > flash_rodata_seg
@@ -125,6 +149,7 @@ _tab5_ovl_jk_size = SIZEOF(.tab5_ovl.jk);
 _tab5_ovl_darkforces_size = SIZEOF(.tab5_ovl.darkforces);
 _tab5_ovl_mgs_size = SIZEOF(.tab5_ovl.mgs);
 _tab5_ovl_scummvm_size = SIZEOF(.tab5_ovl.scummvm);
+_tab5_ovl_tpm_size = SIZEOF(.tab5_ovl.tpm);
 /* the MMU driver keeps the virtual addresses up to here (the store's) */
 _rodata_reserved_end = _tab5_ovl_store_end;
 /* keep [PSRAM bss start, overlay end) out of the PSRAM heap (esp_psram.c; a
