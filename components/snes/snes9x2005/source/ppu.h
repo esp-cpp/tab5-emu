@@ -246,6 +246,8 @@ extern SnesModel M2SNES;
 void JustifierButtons(uint32_t*);
 bool JustifierOffscreen(void);
 
+extern uint64_t snes_r1_vram_blocks; /* tab5-emu: src/snes_r1.h */
+
 static INLINE void FLUSH_REDRAW(void)
 {
    if (IPPU.PreviousLine != IPPU.CurrentLine)
@@ -360,6 +362,7 @@ static INLINE void REGISTER_2118(uint8_t Byte)
    IPPU.TileCached [TILE_2BIT][address >> 4] = false;
    IPPU.TileCached [TILE_4BIT][address >> 5] = false;
    IPPU.TileCached [TILE_8BIT][address >> 6] = false;
+   snes_r1_vram_blocks |= 1ull << (address >> 10); /* tab5-emu: the drawing's copy is stale (snes_r1.h) */
    if (!PPU.VMA.High)
       PPU.VMA.Address += PPU.VMA.Increment;
 }
@@ -373,6 +376,7 @@ static INLINE void REGISTER_2118_tile(uint8_t Byte)
    IPPU.TileCached [TILE_2BIT][address >> 4] = false;
    IPPU.TileCached [TILE_4BIT][address >> 5] = false;
    IPPU.TileCached [TILE_8BIT][address >> 6] = false;
+   snes_r1_vram_blocks |= 1ull << (address >> 10); /* tab5-emu: the drawing's copy is stale (snes_r1.h) */
    if (!PPU.VMA.High)
       PPU.VMA.Address += PPU.VMA.Increment;
 }
@@ -384,6 +388,7 @@ static INLINE void REGISTER_2118_linear(uint8_t Byte)
    IPPU.TileCached [TILE_2BIT][address >> 4] = false;
    IPPU.TileCached [TILE_4BIT][address >> 5] = false;
    IPPU.TileCached [TILE_8BIT][address >> 6] = false;
+   snes_r1_vram_blocks |= 1ull << (address >> 10); /* tab5-emu: the drawing's copy is stale (snes_r1.h) */
    if (!PPU.VMA.High)
       PPU.VMA.Address += PPU.VMA.Increment;
 }
@@ -402,6 +407,7 @@ static INLINE void REGISTER_2119(uint8_t Byte)
    IPPU.TileCached [TILE_2BIT][address >> 4] = false;
    IPPU.TileCached [TILE_4BIT][address >> 5] = false;
    IPPU.TileCached [TILE_8BIT][address >> 6] = false;
+   snes_r1_vram_blocks |= 1ull << (address >> 10); /* tab5-emu: the drawing's copy is stale (snes_r1.h) */
    if (PPU.VMA.High)
       PPU.VMA.Address += PPU.VMA.Increment;
 }
@@ -414,6 +420,7 @@ static INLINE void REGISTER_2119_tile(uint8_t Byte)
    IPPU.TileCached [TILE_2BIT][address >> 4] = false;
    IPPU.TileCached [TILE_4BIT][address >> 5] = false;
    IPPU.TileCached [TILE_8BIT][address >> 6] = false;
+   snes_r1_vram_blocks |= 1ull << (address >> 10); /* tab5-emu: the drawing's copy is stale (snes_r1.h) */
    if (PPU.VMA.High)
       PPU.VMA.Address += PPU.VMA.Increment;
 }
@@ -425,6 +432,7 @@ static INLINE void REGISTER_2119_linear(uint8_t Byte)
    IPPU.TileCached [TILE_2BIT][address >> 4] = false;
    IPPU.TileCached [TILE_4BIT][address >> 5] = false;
    IPPU.TileCached [TILE_8BIT][address >> 6] = false;
+   snes_r1_vram_blocks |= 1ull << (address >> 10); /* tab5-emu: the drawing's copy is stale (snes_r1.h) */
    if (PPU.VMA.High)
       PPU.VMA.Address += PPU.VMA.Increment;
 }

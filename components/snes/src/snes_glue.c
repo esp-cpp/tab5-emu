@@ -23,6 +23,8 @@
 
 #include <libretro.h>
 
+#include "snes_r1.h"
+
 #define SNES_AUDIO_RATE 32040
 
 // core options the libretro front end owns (defaults: no overclock)
@@ -95,7 +97,7 @@ static void deinit_display(void) {
     screen_buffers[i] = NULL;
   }
   free(GFX.SubScreen_buffer);
-  heap_caps_free(snes_strip_zbuffer);
+  if (snes_strip_zbuffer) heap_caps_free(snes_strip_zbuffer - SCREEN_SAFETY);
   snes_strip_zbuffer = NULL;
   free(GFX.ZBuffer_buffer);
   free(GFX.SubZBuffer_buffer);
@@ -189,8 +191,11 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   // internal heap also hands out the LP SRAM once the HP SRAM is fragmented,
   // and that is slower than the PSRAM frame buffers (see snes.cpp, the APU
   // task's stack).
-  snes_strip_zbuffer = (uint8_t *)heap_caps_malloc(2 * UPDATE_STRIP_LINES * GFX.ZPitch,
+  // (with the frame buffers' margin on either side: a clipped tile at the
+  // left edge reads the depth of the pixel before the line)
+  snes_strip_zbuffer = (uint8_t *)heap_caps_malloc(2 * UPDATE_STRIP_LINES * GFX.ZPitch + 2 * SCREEN_SAFETY,
                                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+  if (snes_strip_zbuffer) snes_strip_zbuffer += SCREEN_SAFETY;
   S9xInitSound(0, 0);
   S9xSetSamplesAvailableCallback(audio_pull);
   S9xSetSoundMute(false);
@@ -206,6 +211,12 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   // says how; it falls back to running inline
   S9xAPUAsyncStart(snes_host_apu_mode());
   apu_frame_mark = S9xAPUAsyncMark();
+  // the drawing on both cores (snes_r1.h), if the host wants it: each
+  // frame's first lines are recorded, the renderer's second instance draws
+  // them on another core
+  S9xAPUAsyncSpin(APU_SPIN_DEFAULT);
+  if (snes_r1_init(snes_host_r1_mode(), Memory.ROMFramesPerSecond))
+    printf("snes: drawing on both cores (mode %d)\n", snes_host_r1_mode());
   return true;
 }
 
@@ -240,6 +251,7 @@ static void snes_shared_free(void) {
 }
 
 void snes_glue_deinit(void) {
+  snes_r1_deinit();  // the drawing first: it draws into the core's frame buffers
   S9xAPUAsyncStop(); // before anything the worker might touch goes away
   // the core was only initialised if its shared memory was allocated
   if (Memory_p) {
@@ -258,19 +270,24 @@ void snes_glue_deinit(void) {
 void snes_glue_reset(void) {
   CPU.Flags = 0;
   S9xSoftReset();
+  snes_r1_resync();
 }
 
-void snes_glue_run_frame(bool render) {
+bool snes_glue_run_frame(bool render) {
   IPPU.RenderThisFrame = render;
   S9xMainLoop();
+  // (drawn on both cores: complete now, or the drawing shows it once it is)
+  const bool complete = snes_r1_finish(render);
   // in order with the APU's queue (inline when it is off); the APU may
   // finish this frame while the next one runs, but no later
   S9xAPUAsyncCall(audio_pull);
   S9xAPUAsyncDrainTo(apu_frame_mark);
   apu_frame_mark = S9xAPUAsyncMark();
+  return complete;
 }
 
 uint8_t *snes_glue_screen_swap(void) {
+  snes_r1_frame_begin(); // (the buffer two frames ago's: shown by now)
   screen_index ^= 1;
   GFX.Screen_buffer = screen_buffers[screen_index];
   GFX.Screen = GFX.Screen_buffer + SCREEN_SAFETY;
@@ -319,6 +336,7 @@ bool snes_glue_state_load(const void *data, size_t size) {
   uint32_t sa1_old_flags = SA1.Flags;
   static SSA1 sa1_state; // 33 KB (two 4096-entry maps): not on the task stack
   if (size != snes_glue_state_size()) return false;
+  snes_r1_drain(); // what was recorded is drawn before the state changes under it
   S9xReset();
   memcpy(&CPU, buffer, sizeof(CPU)); buffer += sizeof(CPU);
   memcpy(&ICPU, buffer, sizeof(ICPU)); buffer += sizeof(ICPU);
@@ -349,6 +367,7 @@ bool snes_glue_state_load(const void *data, size_t size) {
   IPPU.OBJChanged = true;
   CPU.InDMA = false;
   S9xFixColourBrightness();
+  snes_r1_resync(); // the next record carries VRAM and everything
   ICPU.ShiftedPB = ICPU.Registers.PB << 16;
   ICPU.ShiftedDB = ICPU.Registers.DB << 16;
   S9xSetPCBase(ICPU.ShiftedPB + ICPU.Registers.PC);

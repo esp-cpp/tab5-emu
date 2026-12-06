@@ -17,6 +17,10 @@ void snes_host_rom_free(void *p);
 // how the APU runs (APU_ASYNC_* in apu_blargg.h: 0 inline, 1 deferred (a
 // test mode), 2 on a worker the host provides: snes_host_apu_thread_start etc.)
 int snes_host_apu_mode(void);
+// the drawing (snes_r1.h): 0 all on this thread as before; 1 each frame's
+// first lines recorded and drawn at its end on this thread (a test); 2 those
+// drawn on a worker the host provides (snes_host_r1_thread_start etc.)
+int snes_host_r1_mode(void);
 
 bool snes_glue_init(uint8_t *rom, size_t rom_size);
 /// Like snes_glue_init, but the ROM file is read straight into the core's
@@ -25,9 +29,13 @@ bool snes_glue_init_file(const char *path);
 size_t snes_glue_rom_size(void); ///< bytes of ROM loaded (0 before init)
 void snes_glue_deinit(void);
 void snes_glue_reset(void);
-// run one frame; render = whether the PPU should draw it (frameskip)
-void snes_glue_run_frame(bool render);
+// run one frame; render = whether the PPU should draw it (frameskip). False:
+// it is drawn on both cores and the other core's part is not done yet; the
+// drawing shows it then (snes_host_r1_present)
+bool snes_glue_run_frame(bool render);
 // the frame buffer the *next* frame will be drawn into / the last drawn one
+// (with the drawing on both cores: the frame drawn into it before is shown
+// first, completed here if the other core has not got to it)
 uint8_t *snes_glue_screen_swap(void);
 uint8_t *snes_glue_last_screen(void);
 int snes_glue_width(void);

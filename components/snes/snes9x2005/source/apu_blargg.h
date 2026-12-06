@@ -304,6 +304,12 @@ void S9xAPUAsyncDrainTo(uint32_t mark);
 void S9xAPUAsyncCall(void (*fn)(void));
 int  S9xAPUAsyncMode(void);
 void S9xAPUAsyncWorker(void);
+/* how long the worker polls for the next command before it blocks (in
+ * polls, ~30 ns each on the Tab5): long, so a port read rarely waits for
+ * it to wake; short, so it leaves its core to others between commands.
+ * Any thread may set it, at any time. */
+#define APU_SPIN_DEFAULT 4000
+void S9xAPUAsyncSpin(uint32_t polls);
 /* the host's side of APU_ASYNC_THREAD: start a task / thread that runs
  * S9xAPUAsyncWorker (false: none), block it until woken (a timeout is fine),
  * wake it, wait for it to return */
