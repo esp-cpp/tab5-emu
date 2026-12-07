@@ -1,6 +1,7 @@
 #include "../copyright"
 
 #include "fxemu.h"
+#include "fxjit.h"
 #include "fxinst.h"
 #include "memmap.h"
 #include <stdlib.h>
@@ -235,6 +236,8 @@ void FxReset(FxInit_s* psFxInfo)
 
    /* Start with a nop in the pipe */
    GSU.vPipe = 0x01;
+
+   fx_jit_reset(); /* tab5-emu: the decoded blocks were the last ROM's */
 
    fx_readRegisterSpaceForCheck();
    fx_readRegisterSpaceForUse();

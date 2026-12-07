@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include <esp_cache.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -28,6 +29,7 @@ extern "C" void jk_prof_dump(int top) __attribute__((weak));
 extern "C" {
 #include "snes9x.h" // SNES_*_MASK
 #include "apu_blargg.h" // S9xAPUAsyncWorker, APU_ASYNC_*
+#include "fxjit.h"       // fx_jit_blocks / fx_jit_compiled, snes_host_fx_code_*
 }
 
 #include <freertos/FreeRTOS.h>
@@ -227,6 +229,23 @@ extern "C" void snes_host_r1_present(const uint8_t *screen, int width, int heigh
   show_frame(const_cast<uint8_t *>(screen), width, height, pitch);
 }
 
+// The SuperFX's blocks as RV32 code (snes9x2005/source/fxjit.c): PSRAM, which
+// is executable (the PMP is off, as for the GBA's recompiler); new code is
+// written back from the data cache and dropped from the instruction caches
+// before it runs (as components/tab5-emu/src/overlay.c does)
+extern "C" void *snes_host_fx_code_alloc(size_t bytes) {
+  void *p = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!p) fmt::print("snes: no PSRAM for the SuperFX's {} KB of code: its blocks run as calls\n", bytes / 1024);
+  return p;
+}
+extern "C" void snes_host_fx_code_free(void *p) { heap_caps_free(p); }
+extern "C" void snes_host_fx_code_sync(void *p, size_t bytes) {
+  if (bytes) {
+    esp_cache_msync(p, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  }
+  __asm__ volatile("fence.i" ::: "memory");
+}
+
 extern "C" void snes_host_audio(const int16_t *stereo, size_t frames) {
   if (BoxEmu::get().is_muted()) return;
   BoxEmu::get().play_audio(reinterpret_cast<const uint8_t *>(stereo), frames * 2 * sizeof(int16_t));
@@ -373,6 +392,9 @@ void deinit_snes() {
     jk_prof_dump(200);
   }
 #endif
+  if (fx_jit_blocks) {
+    fmt::print("snes: SuperFX: {} blocks decoded, {} compiled\n", fx_jit_blocks, fx_jit_compiled);
+  }
   fmt::print("snes: {} rendered frames at {:.1f} ms, {} skipped frames at {:.1f} ms\n", g_rendered_frames,
              g_rendered_frames ? g_rendered_us / 1000.0 / g_rendered_frames : 0.0, g_skipped_frames,
              g_skipped_frames ? g_skipped_us / 1000.0 / g_skipped_frames : 0.0);

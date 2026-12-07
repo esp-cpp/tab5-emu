@@ -2,6 +2,7 @@
 
 #include "fxemu.h"
 #include "fxinst.h"
+#include "fxjit.h"
 #include <string.h>
 
 #include <retro_inline.h>
@@ -3345,12 +3346,27 @@ static INLINE void fx_sm_r15(void)
 
 /*** GSU executions functions ***/
 
+/* tab5-emu: a switch rather than fx_apfOpcodeTable's indirect calls (FX_STEP):
+ * the handlers, all static, inline into this one loop */
 uint32_t fx_run(uint32_t nInstructions)
 {
    GSU.vCounter = nInstructions;
    READR14;
+   /* tab5-emu: until it stops (no instruction limit), from decoded blocks */
+   if (nInstructions == ~0u && fx_jit_enabled)
+   {
+      fx_jit_run();
+      return nInstructions - GSU.vInstCount;
+   }
    while (TF(G) && (GSU.vCounter-- > 0))
-      FX_STEP;
+   {
+      const uint32_t vOpcode = (uint32_t) PIPE;
+      FETCHPIPE;
+      switch ((GSU.vStatusReg & 0x300) | vOpcode)
+      {
+#include "fx_dispatch.h"
+      }
+   }
    return nInstructions - GSU.vInstCount;
 }
 
@@ -3569,3 +3585,6 @@ void (*fx_apfOpcodeTable[])(void) =
    &fx_lm_r0,   &fx_lm_r1,   &fx_lm_r2,    &fx_lm_r3,    &fx_lm_r4,    &fx_lm_r5,    &fx_lm_r6,    &fx_lm_r7,
    &fx_lm_r8,   &fx_lm_r9,   &fx_lm_r10,   &fx_lm_r11,   &fx_lm_r12,   &fx_lm_r13,   &fx_lm_r14,   &fx_lm_r15,
 };
+
+/* tab5-emu: the decoder's table (fxjit.c) */
+#include "fx_jit_ops.h"

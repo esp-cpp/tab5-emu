@@ -27,6 +27,6 @@ tab5_overlay_args(snes overlay_args)
 add_custom_command(TARGET ${COMPONENT_LIB} POST_BUILD
   COMMAND ${PYTHON} ${CMAKE_CURRENT_LIST_DIR}/../../tools/bss_to_psram.py
           ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} $<TARGET_FILE:${COMPONENT_LIB}> ${overlay_args}
-          --keep CPU,ICPU,PPU,IPPU,Settings,r1_PPU,r1_IPPU
+          --keep CPU,ICPU,PPU,IPPU,Settings,r1_PPU,r1_IPPU,GSU
   COMMENT "Moving the SNES core's .bss to PSRAM (CPU / PPU state stays internal)"
   VERBATIM)
