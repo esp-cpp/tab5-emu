@@ -886,9 +886,11 @@ Tab5Emu::VideoStats Tab5Emu::video_stats(bool reset) {
   return stats;
 }
 
-IRAM_ATTR void Tab5Emu::wait_frame() {
+IRAM_ATTR void Tab5Emu::wait_frame() { wait_frame(100); }
+
+IRAM_ATTR void Tab5Emu::wait_frame(uint32_t timeout_ms) {
   if (frame_done_) {
-    xSemaphoreTake(frame_done_, pdMS_TO_TICKS(100));
+    xSemaphoreTake(frame_done_, std::max<TickType_t>(1, pdMS_TO_TICKS(timeout_ms)));
   }
 }
 

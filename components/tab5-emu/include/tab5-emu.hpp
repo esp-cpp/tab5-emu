@@ -424,6 +424,10 @@ public:
   uint32_t blit_cycles() const { return blit_cycles_.load(std::memory_order_relaxed); }
   /// Block until the previously pushed frame has been presented
   void wait_frame();
+  /// Block until the video task finishes a frame, or `timeout_ms` passes
+  /// (whichever is first: a poll of frame_in_use() that wakes as a frame is
+  /// done instead of at the next tick)
+  void wait_frame(uint32_t timeout_ms);
   /// True while `frame` (given to push_frame()) is queued for the video task
   /// or being converted by it: a frame buffer may be drawn into or freed
   /// again once this is false (push_frame()'s contract keeps the last frame

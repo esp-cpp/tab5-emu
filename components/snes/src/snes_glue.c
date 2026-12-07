@@ -34,10 +34,12 @@ bool reduce_sprite_flicker = false;
 int one_c = 6, slow_one_c = 8, two_c = 12;
 #define SCREEN_SAFETY 32
 
-// three: a frame's buffer is drawn into again two frames after the next
+// four: a frame's buffer is drawn into again three frames after the next
 // one, by when the video task has converted it, also when that frame was
-// shown late (by the drawing's other core, snes_r1.h) or the next skipped
-#define SCREEN_BUFFERS 3
+// shown late (by the drawing's other core, snes_r1.h) or the next skipped;
+// with three, core 0 waited ~2 ms a frame in Yoshi's Island for the video
+// task to finish the frame core 1 had shown late
+#define SCREEN_BUFFERS 4
 static uint8_t *screen_buffers[SCREEN_BUFFERS];
 static int screen_index = 0;
 static int16_t *audio_buffer = NULL;

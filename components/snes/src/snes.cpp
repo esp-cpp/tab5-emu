@@ -221,8 +221,11 @@ static void show_frame(uint8_t *screen, int width, int height, int pitch) {
 // frames late, and a skipped frame does not swap the shown one)
 static void wait_until_shown(const uint8_t *screen) {
   auto &emu = BoxEmu::get();
+  // (woken as the video task finishes a frame: sleeping whole ticks cost
+  // Yoshi's Island ~0.5 ms a frame; at most a tick when another waiter took
+  // the wake-up)
   for (int i = 0; i < 100 && emu.frame_in_use(screen); i++) {
-    vTaskDelay(1);
+    emu.wait_frame(1);
   }
 }
 extern "C" void snes_host_r1_present(const uint8_t *screen, int width, int height, int pitch) {
