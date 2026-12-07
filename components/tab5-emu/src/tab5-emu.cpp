@@ -886,11 +886,13 @@ Tab5Emu::VideoStats Tab5Emu::video_stats(bool reset) {
   return stats;
 }
 
-IRAM_ATTR void Tab5Emu::wait_frame() { wait_frame(100); }
-
 IRAM_ATTR void Tab5Emu::wait_frame(uint32_t timeout_ms) {
   if (frame_done_) {
-    xSemaphoreTake(frame_done_, std::max<TickType_t>(1, pdMS_TO_TICKS(timeout_ms)));
+    // (pdMS_TO_TICKS multiplies in TickType_t: past ~71 minutes it would
+    // wrap, so those wait forever)
+    const TickType_t ticks =
+        timeout_ms >= portMAX_DELAY / configTICK_RATE_HZ ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    xSemaphoreTake(frame_done_, std::max<TickType_t>(1, ticks));
   }
 }
 

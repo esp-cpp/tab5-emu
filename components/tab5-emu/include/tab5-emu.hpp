@@ -422,12 +422,12 @@ public:
   /// (monotonic; esp-box-emu's [genesis perf] report reads per-window deltas)
   uint32_t frames_blitted() const { return frames_blitted_.load(std::memory_order_relaxed); }
   uint32_t blit_cycles() const { return blit_cycles_.load(std::memory_order_relaxed); }
-  /// Block until the previously pushed frame has been presented
-  void wait_frame();
-  /// Block until the video task finishes a frame, or `timeout_ms` passes
-  /// (whichever is first: a poll of frame_in_use() that wakes as a frame is
-  /// done instead of at the next tick)
-  void wait_frame(uint32_t timeout_ms);
+  /// Block until the video task finishes a frame, or `timeout_ms` passes.
+  /// The wake-up is a binary semaphore: it can be for a frame finished
+  /// before the call (nobody took it), and one waiter takes it from another,
+  /// so check frame_in_use() after it returns (as a poll that wakes when a
+  /// frame is done, rather than at the next tick)
+  void wait_frame(uint32_t timeout_ms = 100);
   /// True while `frame` (given to push_frame()) is queued for the video task
   /// or being converted by it: a frame buffer may be drawn into or freed
   /// again once this is false (push_frame()'s contract keeps the last frame

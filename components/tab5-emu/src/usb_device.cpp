@@ -81,7 +81,10 @@ bool Tab5Emu::initialize_usb_device() {
   // TinyUSB's task above the games' work on core 1 (the APU and the video
   // task, ~20), with the USB host's tasks: at its default 5 a core kept busy
   // left the host's requests unanswered until it reset and dropped the device
-  // (the game kept running, the link was gone). It only wakes for USB events.
+  // (the game kept running, the link was gone). It runs for USB events: the
+  // console's and the link's transfers are short (devlink's task handles the
+  // requests, at 5), and the SD card drive's reads and writes happen only
+  // while no game runs (the card is not handed over during one).
   cfg.task_config.priority = 21;
   // the console: logs on this CDC port (teed to UART0)
   espp::UsbDevice::CdcFunction cdc;
