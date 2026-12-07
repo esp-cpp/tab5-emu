@@ -404,7 +404,8 @@ static bool play_step(void)
    {
       const int32_t from = play_line < 0 ? h->prev : play_line;
       play_line = snes_r1_play_lines(h, from);
-      if (__atomic_load_n(&helper, __ATOMIC_RELAXED))
+      /* (acquire: help_lines = 0 before helper = 1 is seen here) */
+      if (__atomic_load_n(&helper, __ATOMIC_ACQUIRE))
          help_lines += (uint32_t)(play_line - from);
       const bool done = play_line >= h->cur;
       stats.draw_us += snes_host_r1_time_us() - t0;
@@ -574,8 +575,13 @@ void snes_r1_worker_run(void)
 
 void snes_r1_stats(SnesR1Stats* out)
 {
+   /* (the worker's steps add to them under the lock) */
+   if (r1_mode == 2)
+      snes_host_r1_lock();
    *out = stats;
    out->vram_us = r1_play_vram_us;
+   if (r1_mode == 2)
+      snes_host_r1_unlock();
 }
 
 void snes_r1_drain(void)
