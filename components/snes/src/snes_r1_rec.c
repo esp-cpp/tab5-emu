@@ -41,23 +41,29 @@ static int helper;   /* the emulation's thread wants the lock (atomics only) */
 static int sleeping; /* the worker waits for records (atomics only) */
 static int32_t play_line = -1; /* the line the flush being drawn continues at (-1: none begun) */
 static uint32_t host_frame;     /* the host's frames begun (snes_r1_frame_begin) */
-static uint32_t deferred_last, deferred_prev; /* the last two host frames shown by the drawing (R1_PRESENT) */
+#define DEFERRED_KEEP 4
+static uint32_t deferred[DEFERRED_KEEP]; /* the last host frames shown by the drawing (R1_PRESENT), newest first */
+static int screens;                      /* the frame buffers the host's frames rotate through */
 static uint32_t presented_last; /* the last of those shown so far (atomics only) */
 static uint32_t frame_count;   /* (mode 1's split) */
 static uint32_t help_lines;    /* the other core's lines the emulation's thread drew (the controller's measure) */
 static int split_frames;        /* frames split in this host frame */
+static int32_t inflight_split;  /* the highest split of the frames the other core may still be drawing */
+static uint32_t drawn_w;        /* the ring's write position at the end of the last frame drawn */
 static SnesR1Stats stats;
 uint64_t r1_play_vram_us; /* (r1_play.c) */
 
 /* The split: the first lines of each frame, up to SPLIT_MAX (the screen's
  * height at most). A frame the other core finished before the emulation's
- * thread moves it SPLIT_UP lines down, one it finished within a frame after
- * moves it a line down; when it is two frames behind, the split moves up
- * by the lines the emulation's thread had to draw (SPLIT_DOWN at least) */
+ * thread moves it SPLIT_UP lines down; one it had not leaves it, unless an
+ * earlier frame is not shown yet either: SPLIT_DOWN lines up. When it is so
+ * far behind that the emulation's thread draws the rest (snes_r1_frame_begin),
+ * the split moves up by the lines that took (SPLIT_DOWN to SPLIT_DOWN_MAX). */
 #define SPLIT_START 64
 #define SPLIT_MAX 240
 #define SPLIT_UP 2
 #define SPLIT_DOWN 4
+#define SPLIT_DOWN_MAX 16
 static int32_t split_next = SPLIT_START;
 /* once the other core had no lines to keep, it gets none for this many
  * frames (nothing recorded, the APU's polling as without it), then a strip
@@ -271,6 +277,31 @@ static void record(uint32_t type, int32_t prev, int32_t cur)
    publish(bytes);
 }
 
+/* A frame to be drawn with the split at `split` (0: all here): its lines
+ * below the split must not be ones the other core may still be drawing for
+ * an earlier frame (the sub-screen and depth buffers are one for all
+ * frames; two SNES frames in one host frame share the screen too). While it
+ * may, the split does not move up past what it has; a frame not split
+ * waits for it. Returns the frame's split. */
+static bool ring_empty(void);
+static int32_t settle(int32_t split)
+{
+   if (split < inflight_split && !ring_empty())
+   {
+      if (split > 0)
+         split = inflight_split;
+      else if (r1_mode == 1)
+         play_pending();
+      else
+         help(0);
+   }
+   if (ring_empty())
+      inflight_split = split;
+   else if (split > inflight_split)
+      inflight_split = split;
+   return split;
+}
+
 /* a frame whose drawing rescales what is drawn (snes9x's S9xUpdateScreenLines
  * goes through all the lines so far): not split */
 static bool whole_frame(void)
@@ -287,6 +318,8 @@ void snes_r1_frame_start(void)
    {
       /* (not split: the emulation's own drawing / sprite set-up has the
        * changes throughout) */
+      if (IPPU.RenderThisFrame)
+         settle(0);
       if (!here_open)
          open_here();
       return;
@@ -305,12 +338,16 @@ void snes_r1_frame_start(void)
       }
       if (split_rest > 1) /* (resting) */
          apu_spin(0);
+      settle(0);
       if (!here_open)
          open_here();
       return;
    }
    if (r1_mode == 2)
       apu_spin(1);
+   split = settle(split);
+   if (split > PPU.ScreenHeight)
+      split = PPU.ScreenHeight;
    /* (what the emulation's side had: changes for both now) */
    collect();
    here_open = 0;
@@ -325,14 +362,18 @@ bool snes_r1_flush(void)
 {
    if (whole_frame())
    {
-      /* the other core's lines first: what is drawn next rescales them;
-       * the rest of the frame is the emulation's */
+      /* the other core's lines first (of any frame): what is drawn next
+       * rescales the lines drawn so far; the rest of the frame is the
+       * emulation's */
       snes_r1_split = 0;
       snes_r1_drain();
+      inflight_split = 0;
       open_here();
       return false;
    }
    const int32_t prev = IPPU.PreviousLine;
+   if (prev >= snes_r1_split)
+      return true;
    const int32_t cur = IPPU.CurrentLine < snes_r1_split ? IPPU.CurrentLine : snes_r1_split;
    stats.flushes++;
    record(R1_FLUSH, prev, cur);
@@ -344,6 +385,7 @@ void snes_r1_frame_end(void)
    /* (nothing to record: the next frame's start carries what changed below
     * the split) */
    snes_r1_split = 0;
+   drawn_w = ring_w;
 }
 
 /* the drawing's side: a step of the oldest record not drawn yet; false when
@@ -426,6 +468,10 @@ static bool ring_empty(void)
 
 static void split_down(uint32_t lines)
 {
+   /* (a frame the other core fell far behind on, e.g. a scene change or a
+    * state load, moves the split up only so far) */
+   if (lines > SPLIT_DOWN_MAX)
+      lines = SPLIT_DOWN_MAX;
    split_next -= lines > SPLIT_DOWN ? (int32_t)lines : SPLIT_DOWN;
    if (split_next < 0)
       split_next = 0;
@@ -445,11 +491,14 @@ void snes_r1_frame_begin(void)
    host_frame++;
    if (r1_mode != 2)
       return;
-   /* the buffer this frame draws into was the one before last's: if that
-    * frame (or an older one) is still to be shown, the other core is two
-    * frames behind; what it has not drawn is drawn here (and shown) first
+   /* the buffer this frame draws into was the one `screens` frames ago's:
+    * if that frame (or an older one) is still to be shown, the other core is
+    * that far behind; what it has not drawn is drawn here (and shown) first
     * (they are shown in order) */
-   const uint32_t older = deferred_last + 2 <= host_frame ? deferred_last : deferred_prev;
+   uint32_t older = 0;
+   for (int i = 0; i < DEFERRED_KEEP && !older; i++)
+      if (deferred[i] && deferred[i] + (uint32_t)screens <= host_frame)
+         older = deferred[i];
    if (older && (int32_t)(__atomic_load_n(&presented_last, __ATOMIC_ACQUIRE) - older) < 0)
    {
       const uint64_t t0 = snes_host_r1_time_us();
@@ -470,7 +519,9 @@ bool snes_r1_finish(bool drawn)
       play_pending();
       return true;
    }
-   if (ring_empty())
+   /* (a record after the frame's end can only be the next frame's start: a
+    * host frame can end past it) */
+   if ((int32_t)(__atomic_load_n(&ring_r, __ATOMIC_ACQUIRE) - drawn_w) >= 0)
    {
       /* the other core is done: shown here, and it gets more of the next */
       if (split_frames)
@@ -478,13 +529,11 @@ bool snes_r1_finish(bool drawn)
       split_frames = 0;
       return true;
    }
-   /* shown once the other core has drawn its lines: it is one frame behind
-    * now; more than that (the last frame not shown yet either), it gets
-    * less of the next */
-   if (deferred_last + 1 == host_frame && (int32_t)(__atomic_load_n(&presented_last, __ATOMIC_ACQUIRE) - deferred_last) < 0)
+   /* shown once the other core has drawn its lines: it is behind by this
+    * frame now; more than that (an earlier frame not shown yet either,
+    * skipped frames between or not), it gets less of the next */
+   if (deferred[0] && (int32_t)(__atomic_load_n(&presented_last, __ATOMIC_ACQUIRE) - deferred[0]) < 0)
       split_down(0);
-   else if (split_frames)
-      split_up(1);
    split_frames = 0;
    R1Rec* h = (R1Rec*)reserve(R1_ALIGN(sizeof(R1Rec)));
    h->type = R1_PRESENT;
@@ -494,8 +543,8 @@ bool snes_r1_finish(bool drawn)
    h->width = IPPU.RenderedScreenWidth;
    h->height = IPPU.RenderedScreenHeight;
    h->pitch = GFX.Pitch;
-   deferred_prev = deferred_last;
-   deferred_last = host_frame;
+   memmove(deferred + 1, deferred, (DEFERRED_KEEP - 1) * sizeof deferred[0]);
+   deferred[0] = host_frame;
    publish(R1_ALIGN(sizeof(R1Rec)));
    stats.deferred_frames++;
    return false;
@@ -544,7 +593,7 @@ void snes_r1_resync(void)
    pending_other |= R1F_OBJ | R1F_CLIP | R1F_DCM;
 }
 
-bool snes_r1_init(int mode, int32_t frames_per_second)
+bool snes_r1_init(int mode, int32_t frames_per_second, int screen_buffers)
 {
    snes_r1_on = 0;
    snes_r1_split = 0;
@@ -555,13 +604,17 @@ bool snes_r1_init(int mode, int32_t frames_per_second)
    if (!ring)
       return false;
    ring_w = ring_r = 0;
+   screens = screen_buffers < 2 ? 2 : screen_buffers;
    memset(&stats, 0, sizeof stats);
    r1_play_vram_us = 0;
    play_line = -1;
    frame_count = 0;
-   host_frame = deferred_last = deferred_prev = 0;
+   host_frame = 0;
+   memset(deferred, 0, sizeof deferred);
    __atomic_store_n(&presented_last, 0, __ATOMIC_RELEASE);
    split_frames = 0;
+   inflight_split = 0;
+   drawn_w = 0;
    split_next = SPLIT_START;
    split_rest = 0;
    apu_spin_split = 0;

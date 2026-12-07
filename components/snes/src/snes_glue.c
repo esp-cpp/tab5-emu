@@ -33,7 +33,11 @@ bool reduce_sprite_flicker = false;
 int one_c = 6, slow_one_c = 8, two_c = 12;
 #define SCREEN_SAFETY 32
 
-static uint8_t *screen_buffers[2] = {NULL, NULL};
+// three: a frame's buffer is drawn into again two frames after the next
+// one, by when the video task has converted it, also when that frame was
+// shown late (by the drawing's other core, snes_r1.h) or the next skipped
+#define SCREEN_BUFFERS 3
+static uint8_t *screen_buffers[SCREEN_BUFFERS];
 static int screen_index = 0;
 static int16_t *audio_buffer = NULL;
 static size_t audio_buffer_frames = 0;
@@ -65,12 +69,12 @@ static void init_settings(void) {
   Settings.HBlankStart = (256 * Settings.H_Max) / SNES_HCOUNTER_MAX;
 }
 
-// like S9xInitDisplay, with two output screens so the video task can convert
-// one while the PPU draws the next (all in PSRAM)
+// like S9xInitDisplay, with output screens to rotate so the video task can
+// convert one while the PPU draws the next (all in PSRAM)
 static bool init_display(void) {
   const int32_t h = IMAGE_HEIGHT;
   GFX.Pitch = IMAGE_WIDTH * 2;
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < SCREEN_BUFFERS; i++) {
     screen_buffers[i] = (uint8_t *)psram_malloc(GFX.Pitch * h + SCREEN_SAFETY);
     if (!screen_buffers[i]) return false;
     memset(screen_buffers[i], 0, GFX.Pitch * h + SCREEN_SAFETY);
@@ -92,7 +96,7 @@ static bool init_display(void) {
 }
 
 static void deinit_display(void) {
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < SCREEN_BUFFERS; i++) {
     free(screen_buffers[i]);
     screen_buffers[i] = NULL;
   }
@@ -215,7 +219,7 @@ static bool snes_glue_init_common(uint8_t *rom, size_t rom_size) {
   // frame's first lines are recorded, the renderer's second instance draws
   // them on another core
   S9xAPUAsyncSpin(APU_SPIN_DEFAULT);
-  if (snes_r1_init(snes_host_r1_mode(), Memory.ROMFramesPerSecond))
+  if (snes_r1_init(snes_host_r1_mode(), Memory.ROMFramesPerSecond, SCREEN_BUFFERS))
     printf("snes: drawing on both cores (mode %d)\n", snes_host_r1_mode());
   return true;
 }
@@ -287,15 +291,17 @@ bool snes_glue_run_frame(bool render) {
 }
 
 uint8_t *snes_glue_screen_swap(void) {
-  snes_r1_frame_begin(); // (the buffer two frames ago's: shown by now)
-  screen_index ^= 1;
+  snes_r1_frame_begin(); // (the buffer's last frame: shown by now)
+  screen_index = (screen_index + 1) % SCREEN_BUFFERS;
   GFX.Screen_buffer = screen_buffers[screen_index];
   GFX.Screen = GFX.Screen_buffer + SCREEN_SAFETY;
   GFX.Delta = (GFX.SubScreen - GFX.Screen) >> 1;
   return GFX.Screen;
 }
 
-uint8_t *snes_glue_last_screen(void) { return screen_buffers[screen_index ^ 1] + SCREEN_SAFETY; }
+uint8_t *snes_glue_last_screen(void) {
+  return screen_buffers[(screen_index + SCREEN_BUFFERS - 1) % SCREEN_BUFFERS] + SCREEN_SAFETY;
+}
 int snes_glue_width(void) { return IPPU.RenderedScreenWidth; }
 int snes_glue_height(void) { return IPPU.RenderedScreenHeight; }
 int snes_glue_pitch(void) { return GFX.Pitch; }

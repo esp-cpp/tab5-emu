@@ -32,9 +32,10 @@ extern uint64_t snes_r1_vram_blocks; // the 1 KB blocks of VRAM written since th
 // (from gfx.c) S9xStartScreenRefresh, every frame: picks the frame's split
 // and records its start
 void snes_r1_frame_start(void);
-// S9xUpdateScreen with PreviousLine < snes_r1_split: records the range's
-// lines above the split; false if the frame turned hi-res / interlaced
-// (the split is over, the caller draws the whole range)
+// S9xUpdateScreen in a split frame: records the range's lines above the
+// split, if any; false if the frame turned hi-res / interlaced (the other
+// core's lines are drawn by now, the split is over, the caller draws the
+// whole range)
 bool snes_r1_flush(void);
 // S9xUpdateScreen in a split frame, around the emulation's own drawing of
 // the lines below the split: it gets back the changes (sprites, clip
@@ -43,9 +44,9 @@ void snes_r1_draw_begin(void);
 void snes_r1_draw_end(void);
 // S9xEndScreenRefresh of a drawn frame
 void snes_r1_frame_end(void);
-// the start of the host's frame, before its buffer is drawn into (two
-// frames ago's): if that frame is still to be shown, it is completed and
-// shown first
+// the start of the host's frame, before its buffer is drawn into (the one
+// `screens` frames ago drew into): if that frame is still to be shown, it
+// is completed and shown first
 void snes_r1_frame_begin(void);
 // the end of the host's frame (snes_glue_run_frame), `drawn` if it drew one:
 // true if it is complete (the host shows it now), false if the other core is
@@ -54,9 +55,10 @@ bool snes_r1_finish(bool drawn);
 
 // mode: 1 = the other core's lines are drawn on the emulation's thread at the
 // end of each frame, at a split that changes every frame (a test of the
-// records), 2 = on the host's worker (snes_host_r1_*). Called by the glue
-// after S9xInitGFX; false: off.
-bool snes_r1_init(int mode, int32_t frames_per_second);
+// records), 2 = on the host's worker (snes_host_r1_*). `screens`: the frame
+// buffers the host's frames rotate through. Called by the glue after
+// S9xInitGFX; false: off.
+bool snes_r1_init(int mode, int32_t frames_per_second, int screens);
 void snes_r1_deinit(void);
 // the emulation's state was replaced (a state load, a reset): the next
 // record carries everything again
@@ -66,7 +68,7 @@ void snes_r1_resync(void);
 void snes_r1_drain(void);
 // telemetry since init: the drawing's time for the other core's lines
 // (help_us: the part the emulation's thread drew; finish_us: its time
-// completing frames the other core was two behind on, waiting included),
+// completing frames the other core was too far behind on, waiting included),
 // VRAM intake, records' bytes, frames split and the lines above their
 // splits, frames the drawing showed
 typedef struct {
