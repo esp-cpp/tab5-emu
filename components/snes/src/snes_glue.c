@@ -24,6 +24,7 @@
 #include <libretro.h>
 
 #include "snes_r1.h"
+#include "fxjit.h"
 
 #define SNES_AUDIO_RATE 32040
 
@@ -257,6 +258,7 @@ static void snes_shared_free(void) {
 void snes_glue_deinit(void) {
   snes_r1_deinit();  // the drawing first: it draws into the core's frame buffers
   S9xAPUAsyncStop(); // before anything the worker might touch goes away
+  fx_jit_free();     // the SuperFX's decoded blocks (fxjit.c)
   // the core was only initialised if its shared memory was allocated
   if (Memory_p) {
     if (Settings.SPC7110) Del7110Gfx();

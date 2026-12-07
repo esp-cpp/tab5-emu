@@ -1,5 +1,7 @@
 #include "../copyright"
 
+#include <string.h>
+
 #include "snes9x.h"
 #include "memmap.h"
 #include "ppu.h"
@@ -16,6 +18,17 @@ uint8_t *sdd1_decode_buffer; /* 0x10000: shared-memory allocation made by the gl
 extern int32_t HDMA_ModeByteCounts [8];
 extern uint8_t* HDMAMemPointers [8];
 extern uint8_t* HDMABasePointers [8];
+
+/* tab5-emu: VRAM bytes a0..a1 written (as REGISTER_2118 / 2119 note each) */
+static void vram_written(uint32_t a0, uint32_t a1)
+{
+   uint32_t b;
+   memset(&IPPU.TileCached[TILE_2BIT][a0 >> 4], 0, (a1 >> 4) - (a0 >> 4) + 1);
+   memset(&IPPU.TileCached[TILE_4BIT][a0 >> 5], 0, (a1 >> 5) - (a0 >> 5) + 1);
+   memset(&IPPU.TileCached[TILE_8BIT][a0 >> 6], 0, (a1 >> 6) - (a0 >> 6) + 1);
+   for (b = a0 >> 10; b <= a1 >> 10; b++)
+      snes_r1_vram_blocks |= 1ull << b;
+}
 
 /**********************************************************************************************/
 /* S9xDoDMA()                                                                                 */
@@ -338,6 +351,19 @@ void S9xDoDMA(uint8_t Channel)
             IPPU.FirstVRAMRead = true;
             if (!PPU.VMA.FullGraphicCount)
             {
+               /* tab5-emu: the usual case -- consecutive bytes, the address
+                * a word on after each high byte -- as one copy: what the
+                * loop below writes (bytes in order from VMA * 2, nothing
+                * wrapping) */
+               const uint32_t va = (uint32_t)PPU.VMA.Address << 1;
+               if (inc == 1 && PPU.VMA.High && PPU.VMA.Increment == 1 && (uint32_t)p + count <= 0x10000 &&
+                   va + count <= 0x10000)
+               {
+                  memcpy(Memory.VRAM + va, base + p, count);
+                  vram_written(va, va + count - 1);
+                  PPU.VMA.Address += count >> 1;
+                  count = 0;
+               }
                while (count > 1)
                {
                   Work = *(base + p);

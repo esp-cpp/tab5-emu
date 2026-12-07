@@ -2,6 +2,7 @@
 
 #include "fxemu.h"
 #include "fxinst.h"
+#include "fxjit.h"
 #include <string.h>
 
 #include <retro_inline.h>
@@ -608,6 +609,21 @@ static INLINE void fx_ldb_r11(void)
    FX_LDB(11);
 }
 
+/* tab5-emu: a pixel's bitplanes two at a time, without a branch per bit: the
+ * planes of a pair are adjacent bytes (plane 2k at a[off], 2k + 1 at
+ * a[off + 1]; a is even), so one halfword holds the pixel's bit v of both,
+ * set from two bits of the colour */
+#ifdef MSB_FIRST
+#error "FX_PLOT_PAIR puts plane 2k in a halfword's low byte (little-endian)"
+#endif
+typedef uint16_t __attribute__((may_alias)) fx_u16a;
+static const uint16_t fx_plane_pair[4] = {0x0000, 0x00ff, 0xff00, 0xffff};
+#define FX_PLOT_PAIR(a, off, bits, m) \
+   { \
+      fx_u16a* p_ = (fx_u16a*)((a) + (off)); \
+      *p_ = (uint16_t)((*p_ & ~(m)) | (fx_plane_pair[(bits) & 3] & (m))); \
+   }
+
 /* 4c - plot - plot pixel with R1,R2 as x,y and the color register as the color */
 static INLINE void fx_plot_2bit(void)
 {
@@ -615,6 +631,7 @@ static INLINE void fx_plot_2bit(void)
    uint32_t y = USEX8(R2);
    uint8_t* a;
    uint8_t v, c;
+   uint16_t m;
 
    R15++;
    CLRFLAGS;
@@ -629,15 +646,8 @@ static INLINE void fx_plot_2bit(void)
       return;
    a = GSU.apvScreen[y >> 3] + GSU.x[x >> 3] + ((y & 7) << 1);
    v = 128 >> (x & 7);
-
-   if (c & 0x01)
-      a[0] |= v;
-   else
-      a[0] &= ~v;
-   if (c & 0x02)
-      a[1] |= v;
-   else
-      a[1] &= ~v;
+   m = (uint16_t)(v | v << 8);
+   FX_PLOT_PAIR(a, 0x00, c, m);
 }
 
 /* 2c(ALT1) - rpix - read color of the pixel with R1,R2 as x,y */
@@ -667,6 +677,7 @@ static INLINE void fx_plot_4bit(void)
    uint32_t y = USEX8(R2);
    uint8_t* a;
    uint8_t v, c;
+   uint16_t m;
 
    R15++;
    CLRFLAGS;
@@ -681,23 +692,9 @@ static INLINE void fx_plot_4bit(void)
 
    a = GSU.apvScreen[y >> 3] + GSU.x[x >> 3] + ((y & 7) << 1);
    v = 128 >> (x & 7);
-
-   if (c & 0x01)
-      a[0x00] |= v;
-   else
-      a[0x00] &= ~v;
-   if (c & 0x02)
-      a[0x01] |= v;
-   else
-      a[0x01] &= ~v;
-   if (c & 0x04)
-      a[0x10] |= v;
-   else
-      a[0x10] &= ~v;
-   if (c & 0x08)
-      a[0x11] |= v;
-   else
-      a[0x11] &= ~v;
+   m = (uint16_t)(v | v << 8);
+   FX_PLOT_PAIR(a, 0x00, c, m);
+   FX_PLOT_PAIR(a, 0x10, c >> 2, m);
 }
 
 /* 4c(ALT1) - rpix - read color of the pixel with R1,R2 as x,y */
@@ -729,6 +726,7 @@ static INLINE void fx_plot_8bit(void)
    uint32_t y = USEX8(R2);
    uint8_t* a;
    uint8_t v, c;
+   uint16_t m;
 
    R15++;
    CLRFLAGS;
@@ -745,39 +743,11 @@ static INLINE void fx_plot_8bit(void)
 
    a = GSU.apvScreen[y >> 3] + GSU.x[x >> 3] + ((y & 7) << 1);
    v = 128 >> (x & 7);
-
-   if (c & 0x01)
-      a[0x00] |= v;
-   else
-      a[0x00] &= ~v;
-   if (c & 0x02)
-      a[0x01] |= v;
-   else
-      a[0x01] &= ~v;
-   if (c & 0x04)
-      a[0x10] |= v;
-   else
-      a[0x10] &= ~v;
-   if (c & 0x08)
-      a[0x11] |= v;
-   else
-      a[0x11] &= ~v;
-   if (c & 0x10)
-      a[0x20] |= v;
-   else
-      a[0x20] &= ~v;
-   if (c & 0x20)
-      a[0x21] |= v;
-   else
-      a[0x21] &= ~v;
-   if (c & 0x40)
-      a[0x30] |= v;
-   else
-      a[0x30] &= ~v;
-   if (c & 0x80)
-      a[0x31] |= v;
-   else
-      a[0x31] &= ~v;
+   m = (uint16_t)(v | v << 8);
+   FX_PLOT_PAIR(a, 0x00, c, m);
+   FX_PLOT_PAIR(a, 0x10, c >> 2, m);
+   FX_PLOT_PAIR(a, 0x20, c >> 4, m);
+   FX_PLOT_PAIR(a, 0x30, c >> 6, m);
 }
 
 /* 4c(ALT1) - rpix - read color of the pixel with R1,R2 as x,y */
@@ -3345,12 +3315,24 @@ static INLINE void fx_sm_r15(void)
 
 /*** GSU executions functions ***/
 
+/* tab5-emu: a switch rather than fx_apfOpcodeTable's indirect calls (FX_STEP):
+ * the handlers, all static, inline into this one loop */
 uint32_t fx_run(uint32_t nInstructions)
 {
    GSU.vCounter = nInstructions;
    READR14;
+   /* tab5-emu: until it stops (no instruction limit), from decoded blocks */
+   if (nInstructions == ~0u && fx_jit_enabled && fx_jit_run())
+      return nInstructions - GSU.vInstCount;
    while (TF(G) && (GSU.vCounter-- > 0))
-      FX_STEP;
+   {
+      const uint32_t vOpcode = (uint32_t) PIPE;
+      FETCHPIPE;
+      switch ((GSU.vStatusReg & 0x300) | vOpcode)
+      {
+#include "fx_dispatch.h"
+      }
+   }
    return nInstructions - GSU.vInstCount;
 }
 
@@ -3569,3 +3551,6 @@ void (*fx_apfOpcodeTable[])(void) =
    &fx_lm_r0,   &fx_lm_r1,   &fx_lm_r2,    &fx_lm_r3,    &fx_lm_r4,    &fx_lm_r5,    &fx_lm_r6,    &fx_lm_r7,
    &fx_lm_r8,   &fx_lm_r9,   &fx_lm_r10,   &fx_lm_r11,   &fx_lm_r12,   &fx_lm_r13,   &fx_lm_r14,   &fx_lm_r15,
 };
+
+/* tab5-emu: the decoder's table (fxjit.c) */
+#include "fx_jit_ops.h"
