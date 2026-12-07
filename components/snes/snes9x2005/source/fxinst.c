@@ -613,6 +613,9 @@ static INLINE void fx_ldb_r11(void)
  * planes of a pair are adjacent bytes (plane 2k at a[off], 2k + 1 at
  * a[off + 1]; a is even), so one halfword holds the pixel's bit v of both,
  * set from two bits of the colour */
+#ifdef MSB_FIRST
+#error "FX_PLOT_PAIR puts plane 2k in a halfword's low byte (little-endian)"
+#endif
 typedef uint16_t __attribute__((may_alias)) fx_u16a;
 static const uint16_t fx_plane_pair[4] = {0x0000, 0x00ff, 0xff00, 0xffff};
 #define FX_PLOT_PAIR(a, off, bits, m) \
@@ -3319,11 +3322,8 @@ uint32_t fx_run(uint32_t nInstructions)
    GSU.vCounter = nInstructions;
    READR14;
    /* tab5-emu: until it stops (no instruction limit), from decoded blocks */
-   if (nInstructions == ~0u && fx_jit_enabled)
-   {
-      fx_jit_run();
+   if (nInstructions == ~0u && fx_jit_enabled && fx_jit_run())
       return nInstructions - GSU.vInstCount;
-   }
    while (TF(G) && (GSU.vCounter-- > 0))
    {
       const uint32_t vOpcode = (uint32_t) PIPE;
