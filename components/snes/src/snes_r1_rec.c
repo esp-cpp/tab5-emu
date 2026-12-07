@@ -41,7 +41,9 @@ static int helper;   /* the emulation's thread wants the lock (atomics only) */
 static int sleeping; /* the worker waits for records (atomics only) */
 static int32_t play_line = -1; /* the line the flush being drawn continues at (-1: none begun) */
 static uint32_t host_frame;     /* the host's frames begun (snes_r1_frame_begin) */
-#define DEFERRED_KEEP 4
+/* (snes_r1_frame_begin needs the newest at least `screens` frames old: up to
+ * screens - 1 newer ones come first) */
+#define DEFERRED_KEEP 8
 static uint32_t deferred[DEFERRED_KEEP]; /* the last host frames shown by the drawing (R1_PRESENT), newest first */
 static int screens;                      /* the frame buffers the host's frames rotate through */
 static uint32_t presented_last; /* the last of those shown so far (atomics only) */
@@ -402,7 +404,8 @@ static bool play_step(void)
    {
       const int32_t from = play_line < 0 ? h->prev : play_line;
       play_line = snes_r1_play_lines(h, from);
-      if (__atomic_load_n(&helper, __ATOMIC_RELAXED))
+      /* (acquire: help_lines = 0 before helper = 1 is seen here) */
+      if (__atomic_load_n(&helper, __ATOMIC_ACQUIRE))
          help_lines += (uint32_t)(play_line - from);
       const bool done = play_line >= h->cur;
       stats.draw_us += snes_host_r1_time_us() - t0;
@@ -572,8 +575,13 @@ void snes_r1_worker_run(void)
 
 void snes_r1_stats(SnesR1Stats* out)
 {
+   /* (the worker's steps add to them under the lock) */
+   if (r1_mode == 2)
+      snes_host_r1_lock();
    *out = stats;
    out->vram_us = r1_play_vram_us;
+   if (r1_mode == 2)
+      snes_host_r1_unlock();
 }
 
 void snes_r1_drain(void)
@@ -604,7 +612,7 @@ bool snes_r1_init(int mode, int32_t frames_per_second, int screen_buffers)
    if (!ring)
       return false;
    ring_w = ring_r = 0;
-   screens = screen_buffers < 2 ? 2 : screen_buffers;
+   screens = screen_buffers < 2 ? 2 : screen_buffers > DEFERRED_KEEP ? DEFERRED_KEEP : screen_buffers;
    memset(&stats, 0, sizeof stats);
    r1_play_vram_us = 0;
    play_line = -1;

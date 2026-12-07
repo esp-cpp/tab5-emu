@@ -165,7 +165,28 @@ static uint32_t const counter_offsets [32] =
    if (--dsp_m.counter < 0) \
       dsp_m.counter = SIMPLE_COUNTER_RANGE - 1;
 
-#define READ_COUNTER(rate) (((uint32_t) dsp_m.counter + counter_offsets [rate]) % counter_rates [rate])
+/* tab5-emu: (counter + offset) % rate as a multiply by the rate's
+ * reciprocal (2^31 / rate + 1, with the dividend doubled so that rate 1 fits
+ * 32 bits): the same for every 16-bit counter, without a division per voice
+ * and sample */
+static uint32_t const counter_inv [32] =
+{
+   0x0001110f, 0x00100001, 0x00155556, 0x0019999a, 0x00200001, 0x002aaaab,
+   0x00333334, 0x00400001, 0x00555556, 0x00666667, 0x00800001, 0x00aaaaab,
+   0x00cccccd, 0x01000001, 0x01555556, 0x0199999a, 0x02000001, 0x02aaaaab,
+   0x03333334, 0x04000001, 0x05555556, 0x06666667, 0x08000001, 0x0aaaaaab,
+   0x0ccccccd, 0x10000001, 0x15555556, 0x1999999a, 0x20000001, 0x2aaaaaab,
+   0x40000001, 0x80000001
+};
+
+static INLINE uint32_t dsp_read_counter( int32_t rate )
+{
+   uint32_t x = (uint32_t) dsp_m.counter + counter_offsets [rate];
+   uint32_t q = (uint32_t) (((uint64_t) (x * 2) * counter_inv [rate]) >> 32);
+   return x - q * counter_rates [rate];
+}
+
+#define READ_COUNTER(rate) dsp_read_counter(rate)
 
 /* Envelope */
 
@@ -245,7 +266,8 @@ static INLINE void dsp_run_envelope( dsp_voice_t* const v )
 
 static INLINE void dsp_decode_brr( dsp_voice_t* v )
 {
-   int32_t nybbles, *pos, *end, header;
+   int32_t *pos, header, shift, s, p1, p2, i;
+   uint32_t nybbles;
 
    /* Arrange the four input nybbles in 0xABCD order for easy decoding */
    nybbles = dsp_m.t_brr_byte * 0x100 + dsp_m.ram [(v->brr_addr + v->brr_offset + 1) & 0xFFFF];
@@ -258,49 +280,78 @@ static INLINE void dsp_decode_brr( dsp_voice_t* v )
    if ( (v->buf_pos += 4) >= BRR_BUF_SIZE )
       v->buf_pos = 0;
 
-   /* Decode four samples */
-   for ( end = pos + 4; pos < end; pos++, nybbles <<= 4 )
+   /* tab5-emu: the block's range and filter chosen once for its four samples
+    * (the arithmetic per sample is unchanged); the two previous samples kept
+    * in registers (the buffer's second copy, which the next sample reads
+    * them from, always equals the first) */
+   shift    = header >> 4;
+   nybbles <<= 16; /* the next nybble in the top bits */
+   p1       = pos [BRR_BUF_SIZE - 1];
+   p2       = pos [BRR_BUF_SIZE - 2];
+
+/* Extract nybble and sign-extend; shift sample based on header (an invalid
+ * range gives -0x800 for a negative nybble, else 0) */
+#define BRR_NYBBLE() \
+   s = (int32_t) nybbles >> 28; \
+   nybbles <<= 4; \
+   if ( shift < 0xD ) \
+      s = (s << shift) >> 1; \
+   else \
+      s = (s >> 3) & ~0x7FF;
+/* Adjust and write sample */
+#define BRR_WRITE() \
+   CLAMP16( s ); \
+   s = (int16_t) (s * 2); \
+   pos [i + BRR_BUF_SIZE] = pos [i] = s; /* second copy simplifies wrap-around */ \
+   p2 = p1; \
+   p1 = s;
+
+   /* Apply IIR filter (8 is the most commonly used) */
+   switch ( header & 0x0C )
    {
-      int32_t filter, p1, p2, s, shift;
-      /* Extract nybble and sign-extend */
-      s = (int16_t) nybbles >> 12;
-
-      /* Shift sample based on header */
-      shift = header >> 4;
-      s = (s << shift) >> 1;
-      if ( shift >= 0xD ) /* handle invalid range */
-         s = (s >> 25) << 11; /* same as: s = (s < 0 ? -0x800 : 0) */
-
-      /* Apply IIR filter (8 is the most commonly used) */
-      filter = header & 0x0C;
-      p1 = pos [BRR_BUF_SIZE - 1];
-      p2 = pos [BRR_BUF_SIZE - 2] >> 1;
-      if ( filter >= 8 )
-      {
-         s += p1;
-         s -= p2;
-         if ( filter == 8 ) /* s += p1 * 0.953125 - p2 * 0.46875 */
+      case 0:
+         for ( i = 0; i < 4; i++ )
          {
-            s += p2 >> 4;
+            BRR_NYBBLE()
+            BRR_WRITE()
+         }
+         break;
+      case 4: /* s += p1 * 0.46875 */
+         for ( i = 0; i < 4; i++ )
+         {
+            BRR_NYBBLE()
+            s += p1 >> 1;
+            s += (-p1) >> 5;
+            BRR_WRITE()
+         }
+         break;
+      case 8: /* s += p1 * 0.953125 - p2 * 0.46875 */
+         for ( i = 0; i < 4; i++ )
+         {
+            int32_t h2 = p2 >> 1;
+            BRR_NYBBLE()
+            s += p1;
+            s -= h2;
+            s += h2 >> 4;
             s += (p1 * -3) >> 6;
+            BRR_WRITE()
          }
-         else /* s += p1 * 0.8984375 - p2 * 0.40625 */
+         break;
+      default: /* 12: s += p1 * 0.8984375 - p2 * 0.40625 */
+         for ( i = 0; i < 4; i++ )
          {
+            int32_t h2 = p2 >> 1;
+            BRR_NYBBLE()
+            s += p1;
+            s -= h2;
             s += (p1 * -13) >> 7;
-            s += (p2 * 3) >> 4;
+            s += (h2 * 3) >> 4;
+            BRR_WRITE()
          }
-      }
-      else if ( filter ) /* s += p1 * 0.46875 */
-      {
-         s += p1 >> 1;
-         s += (-p1) >> 5;
-      }
-
-      /* Adjust and write sample */
-      CLAMP16( s );
-      s = (int16_t) (s * 2);
-      pos [BRR_BUF_SIZE] = pos [0] = s; /* second copy simplifies wrap-around */
+         break;
    }
+#undef BRR_NYBBLE
+#undef BRR_WRITE
 }
 
 /* Misc */
@@ -403,14 +454,20 @@ static void dsp_voice_V3c( dsp_voice_t* const v )
       dsp_m.t_pitch = 0;
    }
 
-   output = dsp_interpolate( v );
+   /* Apply envelope (tab5-emu: a voice whose envelope is 0 outputs 0
+    * whatever it would have interpolated, so it does not interpolate) */
+   if ( v->env )
+   {
+      output = dsp_interpolate( v );
 
-   /* Noise */
-   if ( dsp_m.t_non & v->vbit )
-      output = (int16_t) (dsp_m.noise * 2);
+      /* Noise */
+      if ( dsp_m.t_non & v->vbit )
+         output = (int16_t) (dsp_m.noise * 2);
 
-   /* Apply envelope */
-   dsp_m.t_output = (output * v->env) >> 11 & ~1;
+      dsp_m.t_output = (output * v->env) >> 11 & ~1;
+   }
+   else
+      dsp_m.t_output = 0;
    v->t_envx_out = (uint8_t) (v->env >> 4);
 
    /* Immediate silence due to end of sample or soft reset */
@@ -454,6 +511,10 @@ static void dsp_voice_V3c( dsp_voice_t* const v )
 static INLINE void dsp_voice_output( dsp_voice_t const* v, int32_t ch )
 {
    int32_t amp;
+
+   /* tab5-emu: adding 0 changes neither total (both are always clamped) */
+   if ( !dsp_m.t_output )
+      return;
 
    /* Apply left/right volume */
    amp = (dsp_m.t_output * (int8_t) VREG(v->regs,VOLL + ch)) >> 7;
@@ -758,167 +819,275 @@ V(V9_V6_V3,2) -> V(V9,2) V(V6,3) V(V3,4) */
 /* Runs DSP for specified number of clocks (~1024000 per second). Every 32 clocks
    a pair of samples is be generated. */
 
+/* tab5-emu: the statements of each of the 32 clocks of a sample, for the
+ * clock-by-clock switch below and the whole-sample loop */
+#define DSP_CLOCK_0() \
+   dsp_voice_V5( &dsp_m.voices [0] ); \
+   dsp_voice_V2( &dsp_m.voices [1] );
+#define DSP_CLOCK_1() \
+   dsp_voice_V6( &dsp_m.voices [0] ); \
+   dsp_voice_V3( &dsp_m.voices [1] );
+#define DSP_CLOCK_2() \
+   dsp_voice_V7_V4_V1( &dsp_m.voices [0] );
+#define DSP_CLOCK_3() \
+   dsp_voice_V8_V5_V2( &dsp_m.voices [0] );
+#define DSP_CLOCK_4() \
+   dsp_voice_V9_V6_V3( &dsp_m.voices [0] );
+#define DSP_CLOCK_5() \
+   dsp_voice_V7_V4_V1( &dsp_m.voices [1] );
+#define DSP_CLOCK_6() \
+   dsp_voice_V8_V5_V2( &dsp_m.voices [1] );
+#define DSP_CLOCK_7() \
+   dsp_voice_V9_V6_V3( &dsp_m.voices [1] );
+#define DSP_CLOCK_8() \
+   dsp_voice_V7_V4_V1( &dsp_m.voices [2] );
+#define DSP_CLOCK_9() \
+   dsp_voice_V8_V5_V2( &dsp_m.voices [2] );
+#define DSP_CLOCK_10() \
+   dsp_voice_V9_V6_V3( &dsp_m.voices [2] );
+#define DSP_CLOCK_11() \
+   dsp_voice_V7_V4_V1( &dsp_m.voices [3] );
+#define DSP_CLOCK_12() \
+   dsp_voice_V8_V5_V2( &dsp_m.voices [3] );
+#define DSP_CLOCK_13() \
+   dsp_voice_V9_V6_V3( &dsp_m.voices [3] );
+#define DSP_CLOCK_14() \
+   dsp_voice_V7_V4_V1( &dsp_m.voices [4] );
+#define DSP_CLOCK_15() \
+   dsp_voice_V8_V5_V2( &dsp_m.voices [4] );
+#define DSP_CLOCK_16() \
+   dsp_voice_V9_V6_V3( &dsp_m.voices [4] );
+#define DSP_CLOCK_17() \
+   dsp_voice_V1( &dsp_m.voices [0] ); \
+   dsp_voice_V7( &dsp_m.voices [5] ); \
+   dsp_voice_V4( &dsp_m.voices [6] );
+#define DSP_CLOCK_18() \
+   dsp_voice_V8_V5_V2( &dsp_m.voices [5] );
+#define DSP_CLOCK_19() \
+   dsp_voice_V9_V6_V3( &dsp_m.voices [5] );
+#define DSP_CLOCK_20() \
+   dsp_voice_V1( &dsp_m.voices [1] ); \
+   dsp_voice_V7( &dsp_m.voices [6] ); \
+   dsp_voice_V4( &dsp_m.voices [7] );
+#define DSP_CLOCK_21() \
+   dsp_voice_V8( &dsp_m.voices [6] ); \
+   dsp_voice_V5( &dsp_m.voices [7] ); \
+   dsp_voice_V2( &dsp_m.voices [0] );
+#define DSP_CLOCK_22() \
+   dsp_voice_V3a( &dsp_m.voices [0] ); \
+   dsp_voice_V9( &dsp_m.voices [6] ); \
+   dsp_voice_V6( &dsp_m.voices [7] ); \
+   dsp_echo_22();
+#define DSP_CLOCK_23() \
+   dsp_voice_V7( &dsp_m.voices [7] ); \
+   dsp_echo_23();
+#define DSP_CLOCK_24() \
+   dsp_voice_V8( &dsp_m.voices [7] ); \
+   dsp_echo_24();
+#define DSP_CLOCK_25() \
+   dsp_voice_V3b( &dsp_m.voices [0] ); \
+   dsp_voice_V9( &dsp_m.voices [7] ); \
+   dsp_echo_25();
+#define DSP_CLOCK_26() \
+   dsp_echo_26();
+#define DSP_CLOCK_27() \
+   MISC_27(); \
+   dsp_echo_27();
+#define DSP_CLOCK_28() \
+   MISC_28(); \
+   ECHO_28();
+#define DSP_CLOCK_29() \
+   MISC_29(); \
+   dsp_echo_29();
+#define DSP_CLOCK_30() \
+   dsp_misc_30(); \
+   dsp_voice_V3c( &dsp_m.voices [0] ); \
+   ECHO_WRITE(1);
+#define DSP_CLOCK_31() \
+   dsp_voice_V4( &dsp_m.voices [0] ); \
+   dsp_voice_V1( &dsp_m.voices [2] );
+
 static void dsp_run( int32_t clocks_remain )
 {
    int32_t phase;
    if (Settings.HardDisableAudio)
 	   return;
    phase = dsp_m.phase;
+
+   /* tab5-emu: the SPC runs the DSP in whole samples (RUN_DSP), so from a
+    * sample's first clock: no clock count to check after each clock then */
+   if ( !phase && !(clocks_remain & 31) )
+   {
+      int32_t samples = clocks_remain >> 5;
+      for ( ; samples > 0; samples-- )
+      {
+         DSP_CLOCK_0()
+         DSP_CLOCK_1()
+         DSP_CLOCK_2()
+         DSP_CLOCK_3()
+         DSP_CLOCK_4()
+         DSP_CLOCK_5()
+         DSP_CLOCK_6()
+         DSP_CLOCK_7()
+         DSP_CLOCK_8()
+         DSP_CLOCK_9()
+         DSP_CLOCK_10()
+         DSP_CLOCK_11()
+         DSP_CLOCK_12()
+         DSP_CLOCK_13()
+         DSP_CLOCK_14()
+         DSP_CLOCK_15()
+         DSP_CLOCK_16()
+         DSP_CLOCK_17()
+         DSP_CLOCK_18()
+         DSP_CLOCK_19()
+         DSP_CLOCK_20()
+         DSP_CLOCK_21()
+         DSP_CLOCK_22()
+         DSP_CLOCK_23()
+         DSP_CLOCK_24()
+         DSP_CLOCK_25()
+         DSP_CLOCK_26()
+         DSP_CLOCK_27()
+         DSP_CLOCK_28()
+         DSP_CLOCK_29()
+         DSP_CLOCK_30()
+         DSP_CLOCK_31()
+      }
+      return;
+   }
+
    dsp_m.phase = (phase + clocks_remain) & 31;
 
    switch ( phase )
    {
 loop:
-      if ( 0 && !--clocks_remain )
-         break;
       case 0:
-      dsp_voice_V5( &dsp_m.voices [0] );
-      dsp_voice_V2( &dsp_m.voices [1] );
-      if ( 1 && !--clocks_remain )
+      DSP_CLOCK_0()
+      if ( !--clocks_remain )
          break;
       case 1:
-      dsp_voice_V6( &dsp_m.voices [0] );
-      dsp_voice_V3( &dsp_m.voices [1] );
-      if ( 2 && !--clocks_remain )
+      DSP_CLOCK_1()
+      if ( !--clocks_remain )
          break;
       case 2:
-      dsp_voice_V7_V4_V1( &dsp_m.voices [0] );
-      if ( 3 && !--clocks_remain )
+      DSP_CLOCK_2()
+      if ( !--clocks_remain )
          break;
       case 3:
-      dsp_voice_V8_V5_V2( &dsp_m.voices [0] );
-      if ( 4 && !--clocks_remain )
+      DSP_CLOCK_3()
+      if ( !--clocks_remain )
          break;
       case 4:
-      dsp_voice_V9_V6_V3( &dsp_m.voices [0] );
-      if ( 5 && !--clocks_remain )
+      DSP_CLOCK_4()
+      if ( !--clocks_remain )
          break;
       case 5:
-      dsp_voice_V7_V4_V1( &dsp_m.voices [1] );
-      if ( 6 && !--clocks_remain )
+      DSP_CLOCK_5()
+      if ( !--clocks_remain )
          break;
       case 6:
-      dsp_voice_V8_V5_V2( &dsp_m.voices [1] );
-      if ( 7 && !--clocks_remain )
+      DSP_CLOCK_6()
+      if ( !--clocks_remain )
          break;
       case 7:
-      dsp_voice_V9_V6_V3( &dsp_m.voices [1] );
-      if ( 8 && !--clocks_remain )
+      DSP_CLOCK_7()
+      if ( !--clocks_remain )
          break;
       case 8:
-      dsp_voice_V7_V4_V1( &dsp_m.voices [2] );
-      if ( 9 && !--clocks_remain )
+      DSP_CLOCK_8()
+      if ( !--clocks_remain )
          break;
       case 9:
-      dsp_voice_V8_V5_V2( &dsp_m.voices [2] );
-      if ( 10 && !--clocks_remain )
+      DSP_CLOCK_9()
+      if ( !--clocks_remain )
          break;
       case 10:
-      dsp_voice_V9_V6_V3( &dsp_m.voices [2] );
-      if ( 11 && !--clocks_remain )
+      DSP_CLOCK_10()
+      if ( !--clocks_remain )
          break;
       case 11:
-      dsp_voice_V7_V4_V1( &dsp_m.voices [3] );
-      if ( 12 && !--clocks_remain )
+      DSP_CLOCK_11()
+      if ( !--clocks_remain )
          break;
       case 12:
-      dsp_voice_V8_V5_V2( &dsp_m.voices [3] );
-      if ( 13 && !--clocks_remain )
+      DSP_CLOCK_12()
+      if ( !--clocks_remain )
          break;
       case 13:
-      dsp_voice_V9_V6_V3( &dsp_m.voices [3] );
-      if ( 14 && !--clocks_remain )
+      DSP_CLOCK_13()
+      if ( !--clocks_remain )
          break;
       case 14:
-      dsp_voice_V7_V4_V1( &dsp_m.voices [4] );
-      if ( 15 && !--clocks_remain )
+      DSP_CLOCK_14()
+      if ( !--clocks_remain )
          break;
       case 15:
-      dsp_voice_V8_V5_V2( &dsp_m.voices [4] );
-      if ( 16 && !--clocks_remain )
+      DSP_CLOCK_15()
+      if ( !--clocks_remain )
          break;
       case 16:
-      dsp_voice_V9_V6_V3( &dsp_m.voices [4] );
-      if ( 17 && !--clocks_remain )
+      DSP_CLOCK_16()
+      if ( !--clocks_remain )
          break;
       case 17:
-      dsp_voice_V1( &dsp_m.voices [0] );
-      dsp_voice_V7( &dsp_m.voices [5] );
-      dsp_voice_V4( &dsp_m.voices [6] );
-      if ( 18 && !--clocks_remain )
+      DSP_CLOCK_17()
+      if ( !--clocks_remain )
          break;
       case 18:
-      dsp_voice_V8_V5_V2( &dsp_m.voices [5] );
-      if ( 19 && !--clocks_remain )
+      DSP_CLOCK_18()
+      if ( !--clocks_remain )
          break;
       case 19:
-      dsp_voice_V9_V6_V3( &dsp_m.voices [5] );
-      if ( 20 && !--clocks_remain )
+      DSP_CLOCK_19()
+      if ( !--clocks_remain )
          break;
       case 20:
-      dsp_voice_V1( &dsp_m.voices [1] );
-      dsp_voice_V7( &dsp_m.voices [6] );
-      dsp_voice_V4( &dsp_m.voices [7] );
-      if ( 21 && !--clocks_remain )
+      DSP_CLOCK_20()
+      if ( !--clocks_remain )
          break;
       case 21:
-      dsp_voice_V8( &dsp_m.voices [6] );
-      dsp_voice_V5( &dsp_m.voices [7] );
-      dsp_voice_V2( &dsp_m.voices [0] );
-      if ( 22 && !--clocks_remain )
+      DSP_CLOCK_21()
+      if ( !--clocks_remain )
          break;
       case 22:
-      dsp_voice_V3a( &dsp_m.voices [0] );
-      dsp_voice_V9( &dsp_m.voices [6] );
-      dsp_voice_V6( &dsp_m.voices [7] );
-      dsp_echo_22();
-      if ( 23 && !--clocks_remain )
+      DSP_CLOCK_22()
+      if ( !--clocks_remain )
          break;
       case 23:
-      dsp_voice_V7( &dsp_m.voices [7] );
-      dsp_echo_23();
-      if ( 24 && !--clocks_remain )
+      DSP_CLOCK_23()
+      if ( !--clocks_remain )
          break;
       case 24:
-      dsp_voice_V8( &dsp_m.voices [7] );
-      dsp_echo_24();
-      if ( 25 && !--clocks_remain )
+      DSP_CLOCK_24()
+      if ( !--clocks_remain )
          break;
       case 25:
-      dsp_voice_V3b( &dsp_m.voices [0] );
-      dsp_voice_V9( &dsp_m.voices [7] );
-      dsp_echo_25();
-      if ( 26 && !--clocks_remain )
+      DSP_CLOCK_25()
+      if ( !--clocks_remain )
          break;
       case 26:
-      dsp_echo_26();
-      if ( 27 && !--clocks_remain )
+      DSP_CLOCK_26()
+      if ( !--clocks_remain )
          break;
       case 27:
-      MISC_27();
-      dsp_echo_27();
-      if ( 28 && !--clocks_remain )
+      DSP_CLOCK_27()
+      if ( !--clocks_remain )
          break;
       case 28:
-      MISC_28();
-      ECHO_28();
-      if ( 29 && !--clocks_remain )
+      DSP_CLOCK_28()
+      if ( !--clocks_remain )
          break;
       case 29:
-      MISC_29();
-      dsp_echo_29();
-      if ( 30 && !--clocks_remain )
+      DSP_CLOCK_29()
+      if ( !--clocks_remain )
          break;
       case 30:
-      dsp_misc_30();
-      dsp_voice_V3c( &dsp_m.voices [0] );
-      ECHO_WRITE(1);
-      if ( 31 && !--clocks_remain )
+      DSP_CLOCK_30()
+      if ( !--clocks_remain )
          break;
       case 31:
-      dsp_voice_V4( &dsp_m.voices [0] );
-      dsp_voice_V1( &dsp_m.voices [2] );
-
+      DSP_CLOCK_31()
       if ( --clocks_remain )
          goto loop;
    }
@@ -3367,6 +3536,7 @@ typedef struct
 } apu_cmd_t;
 
 #define APU_CMDS 1024 /* power of two; a frame queues ~270 */
+#define APU_WAKE_BATCH 16 /* commands a sleeping worker may be behind on (apu_push) */
 static atomic_uint apu_spin_limit = APU_SPIN_DEFAULT; /* worker polls this long before it blocks */
 static apu_cmd_t apu_cmds[APU_CMDS];
 static atomic_uint apu_head; /* next command to queue (S-CPU side) */
@@ -3407,6 +3577,17 @@ static void apu_run_pending(void)
    atomic_store_explicit(&apu_tail, t, memory_order_relaxed);
 }
 
+/* Wakes the worker if it sleeps (once: the first to see it asleep wakes it).
+ * Pairs with the worker's sleeping store and head load: the caller's queued
+ * commands are visible to the worker before this looks at apu_sleeping. */
+static void apu_wake(void)
+{
+   atomic_thread_fence(memory_order_seq_cst);
+   if (atomic_load_explicit(&apu_sleeping, memory_order_relaxed)
+       && atomic_exchange_explicit(&apu_sleeping, 0, memory_order_relaxed))
+      snes_host_apu_wake();
+}
+
 static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, void (*fn)(void))
 {
    apu_cmd_t *c;
@@ -3415,6 +3596,8 @@ static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, vo
    {
       if (apu_mode == APU_ASYNC_DEFERRED)
          apu_run_pending();
+      else
+         apu_wake();
    }
    c = &apu_cmds[h & (APU_CMDS - 1)];
    c->type = type;
@@ -3423,13 +3606,15 @@ static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, vo
    c->byte = byte;
    c->fn = fn;
    atomic_store_explicit(&apu_head, h + 1, memory_order_release);
-   if (apu_mode == APU_ASYNC_THREAD)
-   {
-      /* pairs with the worker's sleeping store / head load */
-      atomic_thread_fence(memory_order_seq_cst);
-      if (atomic_load_explicit(&apu_sleeping, memory_order_relaxed))
-         snes_host_apu_wake();
-   }
+   /* A sleeping worker is woken for what the S-CPU side will wait for (a
+    * port read, the frame's samples) at once, for the rest (each scanline's
+    * end, port writes) once APU_WAKE_BATCH commands wait: each wake-up costs
+    * the worker's core two task switches, and the drawing there its caches
+    * (Yoshi's Island: ~90 a frame, one or more a scanline) */
+   if (apu_mode == APU_ASYNC_THREAD
+       && ((type != APU_CMD_END_FRAME && type != APU_CMD_WRITE_PORT)
+           || h + 1 - atomic_load_explicit(&apu_tail, memory_order_relaxed) >= APU_WAKE_BATCH))
+      apu_wake();
 }
 
 /* Waits until the APU has run everything queued so far. Only the S-CPU side
@@ -3445,8 +3630,12 @@ void S9xAPUAsyncDrain(void)
       return;
    }
    h = atomic_load_explicit(&apu_head, memory_order_relaxed);
-   while (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
-      ;
+   if (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
+   {
+      apu_wake(); /* (commands queued without waking it) */
+      while (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
+         ;
+   }
 }
 
 /* The queue position now, and waiting until the APU has run everything
@@ -3470,8 +3659,12 @@ void S9xAPUAsyncDrainTo(uint32_t mark)
       atomic_store_explicit(&apu_tail, t, memory_order_relaxed);
       return;
    }
-   while ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
-      ;
+   if ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
+   {
+      apu_wake(); /* (commands queued without waking it) */
+      while ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
+         ;
+   }
 }
 
 /* Queues fn to run in order with the APU (the frame-end samples pull) */

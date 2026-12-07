@@ -198,12 +198,31 @@ extern "C" void *snes_host_r1_alloc_fast(size_t bytes) {
   return heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
 }
 extern "C" void snes_host_r1_free(void *p) { heap_caps_free(p); }
+// a frame buffer about to be drawn into again (or freed): the video task
+// may still have it, when it was shown last or just before (core 1 shows
+// frames late, and a skipped frame does not swap the shown one)
+static void wait_until_shown(const uint8_t *screen) {
+  auto &emu = BoxEmu::get();
+  // (woken as the video task finishes a frame: sleeping whole ticks cost
+  // Yoshi's Island ~0.5 ms a frame; at most a tick when another waiter took
+  // the wake-up)
+  for (int i = 0; i < 100 && emu.frame_in_use(screen); i++) {
+    emu.wait_frame(1);
+  }
+}
 // a frame core 1 completed (on core 1, or here when the S-CPU's thread
 // finished it); it stays valid until the next one is shown
 static void show_frame(uint8_t *screen, int width, int height, int pitch) {
   auto &emu = BoxEmu::get();
   if (width != g_last_w || height != g_last_h) {
-    emu.wait_frame();
+    // the frames pushed so far are converted at the old size first (polled:
+    // the other core can take the video task's wake-up in wait_until_shown)
+    const uint8_t *last;
+    {
+      std::lock_guard<std::mutex> lk(g_shown_mutex);
+      last = g_last_frame;
+    }
+    wait_until_shown(last);
     emu.native_size(width, height, pitch / 2);
   }
   {
@@ -215,15 +234,6 @@ static void show_frame(uint8_t *screen, int width, int height, int pitch) {
     g_last_pitch = pitch;
   }
   emu.push_frame(screen);
-}
-// a frame buffer about to be drawn into again (or freed): the video task
-// may still have it, when it was shown last or just before (core 1 shows
-// frames late, and a skipped frame does not swap the shown one)
-static void wait_until_shown(const uint8_t *screen) {
-  auto &emu = BoxEmu::get();
-  for (int i = 0; i < 100 && emu.frame_in_use(screen); i++) {
-    vTaskDelay(1);
-  }
 }
 extern "C" void snes_host_r1_present(const uint8_t *screen, int width, int height, int pitch) {
   show_frame(const_cast<uint8_t *>(screen), width, height, pitch);
