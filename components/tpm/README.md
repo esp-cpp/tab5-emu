@@ -109,8 +109,11 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
   the real GPU's FIFO; a vblank marker in the queue copies the displayed
   rows once the drawing before it is done); the SPU's mixing on core 1
   (`tpm_spu`: the game's thread still picks every chunk, and waits for one
-  only before it touches the SPU again), RGB565 conversion and the audio
-  output there too.
+  only before it touches the SPU again); DrawOTag's lists walked on core 1
+  (`tpm_list`: the game's thread hands each over unwalked and waits only
+  when it clears that table again, a vblank later, or a transfer would
+  write the pages of packets not walked yet); RGB565 conversion and the
+  audio output there too.
 - Code: the recompiled game and the runtime (3 MB) run from PSRAM, not
   flash: linked at their own PSRAM address above the heap
   (`components/tab5-emu/overlay.ld`), mapped onto heap pages when TPM
@@ -145,12 +148,13 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
 Where the time goes (in game): the game's thread is the limit (the GPU's
 frameskip keeps the drawing from holding it). Over the conference cutscene
 and the fight after it (vblanks 1000..4600, 60 s of game, unpaced) it takes
-about 60 s: 79.6 s with the code in flash, 62.5 s from PSRAM, 59.8 s with the
-SPU mixed on core 1. The game thread is the recompiled code (with g_ram
-pinned in a register and scratchpad accesses resolved at recompile time;
-the game's renderer ~21%), the GTE (~21%) and the GPU command lists it
-copies (~6%). The rasterizer sets triangles up in the
-console's own arithmetic (psyz, the model Mednafen and DuckStation
+about 56 s: 79.6 s with the code in flash, 62.5 s from PSRAM, 59.8 s with the
+SPU mixed on core 1, 58.5 s with the USB host tasks on core 1, 56.1 s with
+DrawOTag's lists walked on core 1. The game thread is the recompiled code
+(with g_ram pinned in a register and scratchpad accesses resolved at
+recompile time; the game's renderer ~21%) and the GTE (~21%); the GPU
+command lists it used to copy (~6%) are the walker's now. The rasterizer
+sets triangles up in the console's own arithmetic (psyz, the model Mednafen and DuckStation
 document): over the conference cutscene and the fight after it (vblanks
 1000..4600, one worker) it draws about 1300 of the game's 1800 frames,
 against 909 with psyz's earlier setup. The frame's clear runs on the

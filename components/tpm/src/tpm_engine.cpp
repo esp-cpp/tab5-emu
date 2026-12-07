@@ -85,6 +85,12 @@ TaskHandle_t g_audio_task{nullptr};
 TaskHandle_t g_spu_task{nullptr};
 SemaphoreHandle_t g_spu_done{nullptr}; // given after every chunk
 void (*volatile g_spu_job)(void){nullptr};
+// core 1: DrawOTag's lists. The game's thread hands each one over unwalked
+// (rt_gpu.c, gpu_list_defer) and waits only when the game clears its table,
+// or a transfer would write a page the lists' packets are in
+TaskHandle_t g_list_task{nullptr};
+SemaphoreHandle_t g_list_done{nullptr}; // given after every job
+void (*volatile g_list_job)(void){nullptr};
 std::atomic<bool> g_game_done{false};
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_paused{false};
@@ -676,6 +682,19 @@ void spu_task(void *) {
   vTaskSuspend(nullptr); // parked; deinit frees it
 }
 
+void list_task(void *) {
+  while (!g_stop.load()) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) == 0) {
+      continue;
+    }
+    if (auto *job = g_list_job) {
+      job();
+    }
+    xSemaphoreGive(g_list_done);
+  }
+  vTaskSuspend(nullptr); // parked; deinit frees it
+}
+
 void audio_task(void *) {
   constexpr size_t CHUNK = 512;
   static int16_t buf[CHUNK * 2];
@@ -790,6 +809,7 @@ void game_task(void *) {
               heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024, heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
   rt_set_realtime(CONFIG_TPM_BENCH_FROM > 0 ? 0 : 1);
   rt_gpu_set_async(g_gpu_task ? (g_gpu0_task ? 2 : 1) : 0);
+  rt_gpu_set_list_walker(g_list_task && g_gpu_task && !g_gpu0_task ? 1 : 0);
   rt_gpu_set_frameskip(CONFIG_TPM_FRAMESKIP);
   // the movies (when the overlay was recompiled: CONFIG_TPM_DISC_PATH); a
   // test build's scripted presses assume the fixed timeline without them
@@ -949,6 +969,16 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
     g_spu_task = nullptr;
     logger.warn("no SPU worker: the game's thread mixes the sound");
   }
+  // the list walker: below the SPU's mixer (a chunk is waited for sooner),
+  // above the rasterizer, which draws what it walks
+  if (!g_list_done) {
+    g_list_done = xSemaphoreCreateBinary();
+  }
+  if (!g_list_done || xTaskCreatePinnedToCoreWithCaps(list_task, "tpm_list", 4096, nullptr, 7, &g_list_task, 1,
+                                                      MALLOC_CAP_SPIRAM) != pdPASS) {
+    g_list_task = nullptr;
+    logger.warn("no list walker: the game's thread walks DrawOTag's lists");
+  }
 #if CONFIG_TPM_TEST_PAUSE_VBLANK > 0
   xTaskCreatePinnedToCore(pause_test_task, "tpm_ptest", 4096, nullptr, 5, nullptr, 0);
 #endif
@@ -1000,7 +1030,7 @@ void deinit() {
   }
   // the helpers notice g_stop and park; then free them (bounded: a helper that
   // never parks is left rather than deleted mid-call)
-  for (TaskHandle_t *t : {&g_video_task, &g_audio_task, &g_spu_task}) {
+  for (TaskHandle_t *t : {&g_video_task, &g_audio_task, &g_spu_task, &g_list_task}) {
     if (!*t) {
       continue;
     }
@@ -1425,16 +1455,29 @@ void plat_vblank(void) {
   {
     // (the game's thread time is the total less its waits for the GPU)
     static int64_t t0;
-    static uint64_t w0;
+    static uint64_t w0, l0, lr0, lw0, ln0, lc0, lram0, lrn0;
     const uint32_t n = rt_frame_count();
     if (n == CONFIG_TPM_BENCH_FROM) {
       t0 = esp_timer_get_time();
       w0 = g_rt_gpu_prod_wait_us;
+      l0 = g_rt_prof.list;
+      lr0 = g_rt_prof.list_room;
+      lw0 = g_rt_prof.list_wait;
+      ln0 = g_rt_prof.list_waits;
+      lc0 = g_rt_prof.lists;
+      lram0 = g_rt_prof.list_wait_ram;
+      lrn0 = g_rt_prof.list_ram_syncs;
     } else if (n == CONFIG_TPM_BENCH_TO) {
       const int64_t all = esp_timer_get_time() - t0;
       const int64_t wait = static_cast<int64_t>(g_rt_gpu_prod_wait_us - w0);
       logger.info("bench: vblanks {}..{} in {} ms, {} ms of it waiting for the GPU: game {} ms",
                   CONFIG_TPM_BENCH_FROM, CONFIG_TPM_BENCH_TO, all / 1000, wait / 1000, (all - wait) / 1000);
+      logger.info("bench: the list walker {} lists in {} ms ({} ms of it waiting for room), the game waited {} ms for "
+                  "it ({} times)",
+                  g_rt_prof.lists - lc0, (g_rt_prof.list - l0) / 1000, (g_rt_prof.list_room - lr0) / 1000,
+                  (g_rt_prof.list_wait - lw0) / 1000, g_rt_prof.list_waits - ln0);
+      logger.info("bench: ... of the waits, before transfers into RAM: {} ms ({} transfers found walks pending)",
+                  (g_rt_prof.list_wait_ram - lram0) / 1000, g_rt_prof.list_ram_syncs - lrn0);
     }
   }
 #endif
@@ -1512,6 +1555,31 @@ void plat_spu_wait(volatile int *busy) {
       xSemaphoreTake(g_spu_done, 1);
     }
   }
+}
+
+int plat_list_async(void (*job)(void)) {
+  using namespace tpm::engine;
+  if (!g_list_task) {
+    return 0;
+  }
+  g_list_job = job;
+  xTaskNotifyGive(g_list_task);
+  return 1;
+}
+
+// The game's thread seldom waits for the walker (when it clears a table it
+// sent less than a walk ago, or the walker waits for the rasterizer to make
+// room): spin ~100 us, then sleep on its semaphore
+void plat_list_wait(void) {
+  using namespace tpm::engine;
+  const uint32_t t0 = esp_cpu_get_cycle_count();
+  while (esp_cpu_get_cycle_count() - t0 < 36000) {
+    // (the runtime checks the walker's progress after each return)
+    if (uxSemaphoreGetCount(g_list_done)) {
+      break;
+    }
+  }
+  xSemaphoreTake(g_list_done, 1);
 }
 
 void plat_gpu_kick(void) {
