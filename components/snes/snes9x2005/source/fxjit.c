@@ -38,8 +38,8 @@
 
 extern FxRegs_s GSU;
 
-/* RISC-V: blocks become RV32 code (fxjit_rv.h) */
-#if defined(__riscv) && !defined(FXJ_NO_NATIVE)
+/* RV32: blocks become RV32 code (fxjit_rv.h: pointers are 32 bits) */
+#if defined(__riscv) && __riscv_xlen == 32 && !defined(FXJ_NO_NATIVE)
 #define FXJ_NATIVE 1
 #endif
 
@@ -143,18 +143,25 @@ void fx_jit_free(void)
    fx_jit_blocks = fx_jit_compiled = 0;
    free(table);
    table = NULL;
+   alloc_failed = false;
    pool = NULL;
    pool_used = 0;
    code_free();
 }
 
+static bool alloc_failed; /* (not tried again until fx_jit_free) */
 static bool jit_alloc(void)
 {
    if (table)
       return true;
+   if (alloc_failed)
+      return false;
    table = (FxJitSlot*)calloc(1, (sizeof(FxJitSlot) << FXJ_TABLE_BITS) + FXJ_POOL_BYTES);
    if (!table)
+   {
+      alloc_failed = true;
       return false;
+   }
    pool = (uint8_t*)(table + (1 << FXJ_TABLE_BITS));
    pool_used = 0;
    return true;
@@ -497,14 +504,10 @@ static uint32_t* run_block(const FxJitBlock* b)
    return NULL;
 }
 
-void fx_jit_run(void)
+bool fx_jit_run(void)
 {
    if (!jit_alloc())
-   {
-      while (TF(G))
-         step();
-      return;
-   }
+      return false; /* (fx_run's switch runs it) */
 #ifdef FXJ_NATIVE
    link_from = NULL; /* (R15 is the SNES's now) */
 #endif
@@ -554,4 +557,5 @@ void fx_jit_run(void)
 #endif
       step();
    }
+   return true;
 }

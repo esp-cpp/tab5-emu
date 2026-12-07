@@ -337,8 +337,9 @@ for i, s in enumerate(secs):
         # nor does code (.tab5_res is scanned for the tables its rodata
         # holds): two compressed instructions can spell one (PauseMenu's
         # build_ui did, 0x48290640 = SNES Op9FM1); code's own references
-        # are the instruction checks' (2b)
-        if re.search(r"(^|\.)text(\.|$)", sec or ""):
+        # are the instruction checks' (2b); data whose name holds "text"
+        # (.rodata.text, .ext_ram.bss.text) is still checked
+        if re.match(r"(\.tab5_(res|ovl\.\w+))?\.text(\.|$)", sec or ""):
             continue
         if core_of(file) and not report:
             allowed.append(None)  # (named only when printed: naming is slow)

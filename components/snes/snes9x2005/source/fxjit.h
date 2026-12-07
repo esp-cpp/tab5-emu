@@ -2,6 +2,7 @@
 #ifndef FXJIT_H
 #define FXJIT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* what an (ALT bits << 8 | opcode) is, for the block decoder */
@@ -52,8 +53,9 @@ typedef struct
 extern const FxJitOp fx_jit_ops[1024]; /* (fxinst.c, fx_jit_ops.h) */
 
 /* runs the GSU until it stops (fx_run without an instruction limit), from
- * decoded blocks where it can, the interpreter's handlers otherwise */
-void fx_jit_run(void);
+ * decoded blocks where it can, the interpreter's handlers otherwise; false
+ * (nothing run) without memory for its tables: fx_run's switch runs it */
+bool fx_jit_run(void);
 /* forget the decoded blocks (a ROM loaded) / give their memory back (the
  * game ends) */
 void fx_jit_reset(void);
