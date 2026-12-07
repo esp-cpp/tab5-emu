@@ -78,6 +78,11 @@ bool Tab5Emu::initialize_usb_device() {
   // USB-C connector carries the full-speed port (shared with the
   // USB-Serial-JTAG console, which is parked while TinyUSB owns the pins).
   cfg.port = 0; // TINYUSB_PORT_FULL_SPEED_0
+  // TinyUSB's task above the games' work on core 1 (the APU and the video
+  // task, ~20), with the USB host's tasks: at its default 5 a core kept busy
+  // left the host's requests unanswered until it reset and dropped the device
+  // (the game kept running, the link was gone). It only wakes for USB events.
+  cfg.task_config.priority = 21;
   // the console: logs on this CDC port (teed to UART0)
   espp::UsbDevice::CdcFunction cdc;
   cdc.interface_name = "Tab5 Emu console";
