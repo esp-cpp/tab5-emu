@@ -60,6 +60,18 @@ menu "tab5-emu"
             waits for it when it reads an APU port and, at the end of a
             frame, for the frame before. Off: the APU runs inline, as before.
 
+    config TAB5_EMU_SNES_RENDER_CORE1
+        bool "SNES: the drawing (PPU rendering) on both cores"
+        default y
+        help
+            Each frame is split at a line: core 0 draws the lines below it
+            as before, and for the lines above it records the registers,
+            palette, line scroll values and (when it changed) VRAM, which a
+            second instance of the renderer draws on core 1 meanwhile. The
+            split follows what core 1 has time for. The pixels are the same
+            (components/snes/src/snes_r1.h). Off: core 0 draws everything,
+            as before.
+
     config TAB5_EMU_GBA_CPU_IRAM
         bool "GBA: ARM interpreter loop in internal RAM (74 KB)"
         default n

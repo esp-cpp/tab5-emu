@@ -1,11 +1,13 @@
 // SNES core glue for tab5-emu (snes9x2005 via snes_glue.c)
 #include "snes.hpp"
 #include "snes_glue.h"
+#include "snes_r1.h"
 
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -34,8 +36,11 @@ extern "C" {
 
 namespace {
 bool g_initialized = false;
-uint8_t *g_last_frame = nullptr;
-int g_last_w = 256, g_last_h = 224;
+// the last frame shown (and the one before): shown here or, with the drawing
+// on both cores, by core 1; screenshots read them under g_shown_mutex
+std::mutex g_shown_mutex;
+uint8_t *g_last_frame = nullptr, *g_prev_frame = nullptr;
+int g_last_w = 256, g_last_h = 224, g_last_pitch = 0;
 int g_skip_run = 0;
 constexpr int MAX_SKIP = 3;
 // rendered vs skipped frames (the frame-time statistics blend both)
@@ -134,6 +139,94 @@ extern "C" void snes_host_apu_thread_join(void) {
   g_apu_task = nullptr;
 }
 
+// The drawing on both cores (snes_r1.h): the S-CPU records what the PPU
+// draws the first lines of each frame from, and a second instance of the
+// renderer draws them here meanwhile, showing the frames it completes.
+// Below the APU (the S-CPU waits for it) and the video task; its stack in
+// PSRAM, as the APU's (see above).
+namespace {
+TaskHandle_t g_r1_task = nullptr;
+SemaphoreHandle_t g_r1_done = nullptr;
+SemaphoreHandle_t g_r1_work = nullptr; // records queued (the drawing waits on it)
+// whoever draws holds it: a mutex, so the S-CPU waiting for it lifts the
+// drawing task over the APU until it lets go (priority inheritance)
+SemaphoreHandle_t g_r1_lock = nullptr;
+void r1_task(void *) {
+  snes_r1_worker_run();
+  xSemaphoreGive(g_r1_done);
+  vTaskSuspend(nullptr); // parked: the joiner frees its TCB and stack
+}
+} // namespace
+extern "C" int snes_host_r1_mode(void) {
+#if CONFIG_TAB5_EMU_SNES_RENDER_CORE1
+  return 2;
+#else
+  return 0;
+#endif
+}
+extern "C" bool snes_host_r1_thread_start(void) {
+  if (!g_r1_done) g_r1_done = xSemaphoreCreateBinary();
+  if (!g_r1_work) g_r1_work = xSemaphoreCreateBinary();
+  if (!g_r1_lock) g_r1_lock = xSemaphoreCreateMutex();
+  if (!g_r1_done || !g_r1_work || !g_r1_lock) return false;
+  if (xTaskCreatePinnedToCoreWithCaps(r1_task, "snes_r1", 16 * 1024, nullptr, 5, &g_r1_task, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    fmt::print("snes: no drawing task: the S-CPU's thread draws the whole frame\n");
+    g_r1_task = nullptr;
+    return false;
+  }
+  return true;
+}
+extern "C" void snes_host_r1_wake(void) { xSemaphoreGive(g_r1_work); }
+extern "C" void snes_host_r1_wait(void) { xSemaphoreTake(g_r1_work, 1); }
+extern "C" void snes_host_r1_lock(void) { xSemaphoreTake(g_r1_lock, portMAX_DELAY); }
+extern "C" void snes_host_r1_unlock(void) { xSemaphoreGive(g_r1_lock); }
+extern "C" void snes_host_r1_thread_join(void) {
+  xSemaphoreTake(g_r1_done, portMAX_DELAY);
+  while (eTaskGetState(g_r1_task) != eSuspended) {
+    vTaskDelay(1);
+  }
+  vTaskDeleteWithCaps(g_r1_task);
+  g_r1_task = nullptr;
+}
+extern "C" uint64_t snes_host_r1_time_us(void) { return esp_timer_get_time(); }
+extern "C" void *snes_host_r1_alloc(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+// the strip's depth buffers: HP SRAM, as the S-CPU's (see snes_glue.c)
+extern "C" void *snes_host_r1_alloc_fast(size_t bytes) {
+  return heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+}
+extern "C" void snes_host_r1_free(void *p) { heap_caps_free(p); }
+// a frame core 1 completed (on core 1, or here when the S-CPU's thread
+// finished it); it stays valid until the next one is shown
+static void show_frame(uint8_t *screen, int width, int height, int pitch) {
+  auto &emu = BoxEmu::get();
+  if (width != g_last_w || height != g_last_h) {
+    emu.wait_frame();
+    emu.native_size(width, height, pitch / 2);
+  }
+  {
+    std::lock_guard<std::mutex> lk(g_shown_mutex);
+    g_prev_frame = g_last_frame;
+    g_last_frame = screen;
+    g_last_w = width;
+    g_last_h = height;
+    g_last_pitch = pitch;
+  }
+  emu.push_frame(screen);
+}
+// a frame buffer about to be drawn into again (or freed): the video task
+// may still have it, when it was shown last or just before (core 1 shows
+// frames late, and a skipped frame does not swap the shown one)
+static void wait_until_shown(const uint8_t *screen) {
+  auto &emu = BoxEmu::get();
+  for (int i = 0; i < 100 && emu.frame_in_use(screen); i++) {
+    vTaskDelay(1);
+  }
+}
+extern "C" void snes_host_r1_present(const uint8_t *screen, int width, int height, int pitch) {
+  show_frame(const_cast<uint8_t *>(screen), width, height, pitch);
+}
+
 extern "C" void snes_host_audio(const int16_t *stereo, size_t frames) {
   if (BoxEmu::get().is_muted()) return;
   BoxEmu::get().play_audio(reinterpret_cast<const uint8_t *>(stereo), frames * 2 * sizeof(int16_t));
@@ -157,8 +250,13 @@ static void init_snes_common(bool ok) {
   emu.audio_sample_rate(snes_glue_audio_rate());
   emu.audio_max_wait_ms(30);
   emu.native_size(256, 224, snes_glue_pitch() / 2);
-  g_last_w = 256;
-  g_last_h = 224;
+  {
+    std::lock_guard<std::mutex> lk(g_shown_mutex);
+    g_last_w = 256;
+    g_last_h = 224;
+    g_last_pitch = 0;
+    g_last_frame = g_prev_frame = nullptr;
+  }
   g_skip_run = 0;
   reset_frame_time();
   g_rendered_frames = g_rendered_us = g_skipped_frames = g_skipped_us = 0;
@@ -181,36 +279,28 @@ void run_snes_rom() {
   const auto start = esp_timer_get_time();
   const uint64_t frame_us = snes_glue_pal() ? 20000 : 16667;
   // cumulative pacing (fast frames pay back slow ones), resync when > 2
-  // frames behind; never skip two frames in a row (rendering is a small
-  // part of a frame, skipping mostly makes the output choppy)
+  // frames behind. A frame is skipped once the emulation is more than half
+  // a frame late, never two in a row (skipping mostly makes the output
+  // choppy): frames somewhat slower than the display's go drawn, drawn,
+  // skipped rather than drawn, skipped.
   if (g_next_due == 0 || start > g_next_due + 2 * frame_us) {
     g_next_due = start;
   }
-  const bool behind = start > g_next_due;
-  static uint64_t last_elapsed = 0;
+  const bool late = start > g_next_due + frame_us / 2;
   bool render = true;
-  if (behind && last_elapsed > frame_us && g_skip_run < 1) {
+  if (late && g_skip_run < 1) {
     render = false;
     g_skip_run++;
   } else {
     g_skip_run = 0;
   }
   uint8_t *screen = snes_glue_screen_swap();
-  snes_glue_run_frame(render);
-  if (render) {
-    const int w = snes_glue_width(), h = snes_glue_height();
-    if (w != g_last_w || h != g_last_h) {
-      BoxEmu::get().wait_frame();
-      BoxEmu::get().native_size(w, h, snes_glue_pitch() / 2);
-      g_last_w = w;
-      g_last_h = h;
-    }
-    g_last_frame = screen;
-    BoxEmu::get().push_frame(screen);
-  }
+  if (render) wait_until_shown(screen);
+  // (false: drawn on both cores, core 1 shows it once its lines are drawn)
+  const bool complete = snes_glue_run_frame(render);
+  if (render && complete) show_frame(screen, snes_glue_width(), snes_glue_height(), snes_glue_pitch());
   const auto end = esp_timer_get_time();
   const uint64_t elapsed = end - start;
-  last_elapsed = elapsed;
   update_frame_time(elapsed);
   if (render) {
     g_rendered_frames++;
@@ -254,18 +344,24 @@ bool save_snes(std::string_view save_path) {
   return true;
 }
 
-std::pair<size_t, size_t> get_snes_video_size() { return {static_cast<size_t>(g_last_w), static_cast<size_t>(g_last_h)}; }
+std::pair<size_t, size_t> get_snes_video_size() {
+  std::lock_guard<std::mutex> lk(g_shown_mutex);
+  return {static_cast<size_t>(g_last_w), static_cast<size_t>(g_last_h)};
+}
 
 std::span<uint8_t> get_snes_video_buffer() {
-  if (!g_initialized || !g_last_frame) return {};
+  if (!g_initialized) return {};
+  // (one frame and its size: core 1 may show the next meanwhile)
+  std::lock_guard<std::mutex> lk(g_shown_mutex);
+  if (!g_last_frame) return {};
+  const size_t w = g_last_w, h = g_last_h, pitch = g_last_pitch ? g_last_pitch : snes_glue_pitch();
   // the screenshot writer expects a packed frame; repack the pitch (into a
   // buffer deinit_snes() frees: a static one stayed in the middle of the
   // PSRAM heap after the game, splitting its largest block)
   auto &packed = g_packed;
-  packed.resize(static_cast<size_t>(g_last_w) * g_last_h * 2);
-  for (int y = 0; y < g_last_h; y++) {
-    memcpy(packed.data() + static_cast<size_t>(y) * g_last_w * 2, g_last_frame + static_cast<size_t>(y) * snes_glue_pitch(),
-           static_cast<size_t>(g_last_w) * 2);
+  packed.resize(w * h * 2);
+  for (size_t y = 0; y < h; y++) {
+    memcpy(packed.data() + y * w * 2, g_last_frame + y * pitch, w * 2);
   }
   return packed;
 }
@@ -280,9 +376,28 @@ void deinit_snes() {
   fmt::print("snes: {} rendered frames at {:.1f} ms, {} skipped frames at {:.1f} ms\n", g_rendered_frames,
              g_rendered_frames ? g_rendered_us / 1000.0 / g_rendered_frames : 0.0, g_skipped_frames,
              g_skipped_frames ? g_skipped_us / 1000.0 / g_skipped_frames : 0.0);
+  if (snes_r1_on) {
+    SnesR1Stats st;
+    snes_r1_stats(&st);
+    const double f = st.frames ? st.frames : 1;
+    fmt::print("snes: {} frames split, at line {:.0f} on average: core 1 drew their first lines in {:.1f} ms ({:.1f} of "
+               "them drawn on core 0, which completed {} frames core 1 was too far behind on, {:.2f} ms each; {:.1f} taking "
+               "VRAM in), core 1 showed {} frames; {} flushes, {} VRAM copies, {:.0f} KB of records each\n",
+               st.frames, st.split_lines / f, st.draw_us / 1000.0 / f, st.help_us / 1000.0 / f, st.helped_frames,
+               st.helped_frames ? st.finish_us / 1000.0 / st.helped_frames : 0.0, st.vram_us / 1000.0 / f,
+               st.deferred_frames, st.flushes, st.vram_copies, st.bytes / 1024.0 / f);
+  }
+  // what core 1 has still to draw is drawn and shown, and the video task done
+  // with the frames, before their buffers go
+  snes_r1_drain();
+  wait_until_shown(g_last_frame);
+  wait_until_shown(g_prev_frame);
   g_initialized = false;
   snes_glue_deinit();
   BoxEmu::get().audio_sample_rate(48000);
-  g_last_frame = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(g_shown_mutex);
+    g_last_frame = g_prev_frame = nullptr;
+  }
   std::vector<uint8_t>().swap(g_packed); // the screenshot buffer goes back too
 }

@@ -1,3 +1,4 @@
+#include "snes_r1.h" /* tab5-emu */
 #include "../copyright"
 
 #include "snes9x.h"
@@ -425,6 +426,11 @@ void S9xStartScreenRefresh(void)
 
    if (++IPPU.FrameCount == (uint32_t)Memory.ROMFramesPerSecond)
       IPPU.FrameCount = 0;
+#ifndef SNES_R1_INSTANCE
+   /* tab5-emu: the frame's first lines drawn on another core (snes_r1.h) */
+   if (snes_r1_on)
+      snes_r1_frame_start();
+#endif
 }
 
 void RenderLine(uint8_t C)
@@ -478,6 +484,10 @@ void S9xEndScreenRefresh(void)
    if (IPPU.RenderThisFrame)
    {
       FLUSH_REDRAW();
+#ifndef SNES_R1_INSTANCE
+      if (snes_r1_on)
+         snes_r1_frame_end();
+#endif
       if (IPPU.ColorsChanged)
       {
          uint32_t saved = PPU.CGDATA[0];
@@ -2726,6 +2736,7 @@ static void RenderScreen(uint8_t* Screen, bool sub, bool force_no_add, uint8_t D
 }
 
 static void S9xUpdateScreenLines(void);
+static void S9xUpdateScreenRange(void);
 
 /* tab5-emu: draws the lines since the last update in strips of
  * UPDATE_STRIP_LINES, every layer of one strip before the next, so the
@@ -2754,7 +2765,7 @@ static void S9xUpdateStrip(uint8_t *strip_z)
    S9xUpdateScreenLines();
 }
 
-void S9xUpdateScreen(void)
+static void S9xUpdateScreenRange(void)
 {
    const uint32_t end = IPPU.CurrentLine;
    uint8_t *z, *subz, *strip_z;
@@ -2782,6 +2793,41 @@ void S9xUpdateScreen(void)
    GFX.ZBuffer = z;
    GFX.SubZBuffer = subz;
    GFX.DepthDelta = depth_delta;
+}
+
+void S9xUpdateScreen(void)
+{
+#ifndef SNES_R1_INSTANCE
+   /* tab5-emu: the lines above the frame's split are drawn on another core
+    * (snes_r1.h): recorded for it; the rest are drawn here */
+   if (snes_r1_on && snes_r1_split && snes_r1_flush()) /* (false: the frame turned hi-res, all drawn here) */
+   {
+      const uint32_t end = IPPU.CurrentLine;
+      snes_r1_draw_begin();
+      if (end <= (uint32_t) snes_r1_split)
+      {
+         /* all recorded: what the drawing would have done for the game
+          * still is (the sprite overflow flags of $213E: those of the
+          * range's last line, as S9xUpdateScreenLines has them) */
+         uint32_t last = end - 1;
+         if (last >= PPU.ScreenHeight)
+            last = PPU.ScreenHeight - 1;
+         if (IPPU.OBJChanged)
+            S9xSetupOBJ();
+         PPU.RangeTimeOver |= GFX.OBJLines[last].RTOFlags;
+         IPPU.PreviousLine = end;
+      }
+      else
+      {
+         if (IPPU.PreviousLine < (uint32_t) snes_r1_split)
+            IPPU.PreviousLine = snes_r1_split;
+         S9xUpdateScreenRange();
+      }
+      snes_r1_draw_end();
+      return;
+   }
+#endif
+   S9xUpdateScreenRange();
 }
 
 static void S9xUpdateScreenLines(void)

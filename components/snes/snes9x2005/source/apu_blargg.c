@@ -3367,7 +3367,7 @@ typedef struct
 } apu_cmd_t;
 
 #define APU_CMDS 1024 /* power of two; a frame queues ~270 */
-#define APU_SPIN_LIMIT 4000 /* worker polls this long before it blocks */
+static atomic_uint apu_spin_limit = APU_SPIN_DEFAULT; /* worker polls this long before it blocks */
 static apu_cmd_t apu_cmds[APU_CMDS];
 static atomic_uint apu_head; /* next command to queue (S-CPU side) */
 static atomic_uint apu_tail; /* next command to run (worker) */
@@ -3488,6 +3488,11 @@ int S9xAPUAsyncMode(void)
    return apu_mode;
 }
 
+void S9xAPUAsyncSpin(uint32_t polls)
+{
+   atomic_store_explicit(&apu_spin_limit, polls, memory_order_relaxed);
+}
+
 /* The worker's loop (the host runs it on another core). Returns after
  * S9xAPUAsyncStop. */
 void S9xAPUAsyncWorker(void)
@@ -3505,7 +3510,7 @@ void S9xAPUAsyncWorker(void)
       }
       if (atomic_load_explicit(&apu_stop, memory_order_acquire))
          break;
-      if (++spins < APU_SPIN_LIMIT)
+      if (++spins < atomic_load_explicit(&apu_spin_limit, memory_order_relaxed))
          continue;
       atomic_store(&apu_sleeping, 1);
       if (t == atomic_load(&apu_head) && !atomic_load(&apu_stop))

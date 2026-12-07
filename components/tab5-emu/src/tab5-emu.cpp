@@ -855,10 +855,23 @@ IRAM_ATTR void Tab5Emu::push_frame(const void *frame, const void *overlay, size_
   // overwrite: if the video task hasn't consumed the previous frame yet, the
   // game is running faster than the display and we drop the older one
   VideoFrame vf{frame, overlay, overlay_row_begin, overlay_row_end};
+  std::lock_guard<std::mutex> lk(video_frame_mutex_);
   if (uxQueueMessagesWaiting(video_queue_) != 0) {
     frames_dropped_.fetch_add(1, std::memory_order_relaxed);
   }
   xQueueOverwrite(video_queue_, &vf);
+}
+
+bool Tab5Emu::frame_in_use(const void *frame) const {
+  if (!video_queue_ || !frame) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lk(video_frame_mutex_);
+  if (converting_frame_.load(std::memory_order_acquire) == frame) {
+    return true;
+  }
+  VideoFrame vf{nullptr, nullptr, 0, 0};
+  return xQueuePeek(video_queue_, &vf, 0) == pdTRUE && vf.frame == frame;
 }
 
 IRAM_ATTR bool Tab5Emu::frame_slot_free() const {
@@ -1335,15 +1348,28 @@ bool Tab5Emu::blit_tile_overlay(const Layout &lo, size_t x0, size_t y0, size_t t
 
 IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
   VideoFrame vf{nullptr, nullptr, 0, 0};
-  if (xQueueReceive(video_queue_, &vf, portMAX_DELAY) != pdTRUE) {
+  // wait for a frame, then take it and mark it converting in one step, so
+  // frame_in_use() never sees it in neither place
+  if (xQueuePeek(video_queue_, &vf, portMAX_DELAY) != pdTRUE) {
     return false;
   }
+  {
+    std::lock_guard<std::mutex> lk(video_frame_mutex_);
+    if (xQueueReceive(video_queue_, &vf, 0) != pdTRUE) {
+      return false;
+    }
+    converting_frame_.store(vf.frame, std::memory_order_release);
+  }
+  // (cleared before frame_done_ is given, so a wait_frame() woken by it sees
+  // the frame free)
   if (vf.frame == nullptr) {
     clear_screen();
+    converting_frame_.store(nullptr, std::memory_order_release);
     xSemaphoreGive(frame_done_);
     return false;
   }
   if (!ensure_tile_buffer() || native_width_ == 0 || native_height_ == 0) {
+    converting_frame_.store(nullptr, std::memory_order_release);
     xSemaphoreGive(frame_done_);
     return false;
   }
@@ -1401,6 +1427,7 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
   update_frame_time(esp_timer_get_time() - t0);
   blit_cycles_.fetch_add(esp_cpu_get_cycle_count() - c0, std::memory_order_relaxed);
   frames_blitted_.fetch_add(1, std::memory_order_relaxed);
+  converting_frame_.store(nullptr, std::memory_order_release);
   xSemaphoreGive(frame_done_);
   return false;
 }

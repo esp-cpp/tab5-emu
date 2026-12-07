@@ -424,6 +424,12 @@ public:
   uint32_t blit_cycles() const { return blit_cycles_.load(std::memory_order_relaxed); }
   /// Block until the previously pushed frame has been presented
   void wait_frame();
+  /// True while `frame` (given to push_frame()) is queued for the video task
+  /// or being converted by it: a frame buffer may be drawn into or freed
+  /// again once this is false (push_frame()'s contract keeps the last frame
+  /// until the next push; an emulator that skips or hands frames over late
+  /// can check instead)
+  bool frame_in_use(const void *frame) const;
   VideoSetting video_setting() const { return video_setting_; }
   void video_setting(VideoSetting setting) { video_setting_ = setting; }
   /// Native frame size currently configured
@@ -659,6 +665,10 @@ protected:
   bool battery_charging_{false}; ///< charging enabled: only while a pack is in the bay
   QueueHandle_t video_queue_{nullptr};
   SemaphoreHandle_t frame_done_{nullptr};
+  // the frame the video task is converting; with the queue, under
+  // video_frame_mutex_ when a frame moves from one to the other
+  mutable std::mutex video_frame_mutex_;
+  std::atomic<const void *> converting_frame_{nullptr};
   ppa_client_handle_t ppa_client_{nullptr};
   /// fill16()'s PPA clients, one per core (the driver's clients are not to be
   /// shared between tasks), each used by one task at a time under its mutex;
