@@ -138,6 +138,9 @@ void fx_jit_reset(void)
    code_reset();
 }
 
+static bool alloc_failed; /* the tables could not be allocated (not tried
+                           * again until fx_jit_free) */
+
 void fx_jit_free(void)
 {
    fx_jit_blocks = fx_jit_compiled = 0;
@@ -149,7 +152,6 @@ void fx_jit_free(void)
    code_free();
 }
 
-static bool alloc_failed; /* (not tried again until fx_jit_free) */
 static bool jit_alloc(void)
 {
    if (table)
