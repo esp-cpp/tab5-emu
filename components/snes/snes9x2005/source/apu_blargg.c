@@ -3536,6 +3536,7 @@ typedef struct
 } apu_cmd_t;
 
 #define APU_CMDS 1024 /* power of two; a frame queues ~270 */
+#define APU_WAKE_BATCH 16 /* commands a sleeping worker may be behind on (apu_push) */
 static atomic_uint apu_spin_limit = APU_SPIN_DEFAULT; /* worker polls this long before it blocks */
 static apu_cmd_t apu_cmds[APU_CMDS];
 static atomic_uint apu_head; /* next command to queue (S-CPU side) */
@@ -3576,6 +3577,17 @@ static void apu_run_pending(void)
    atomic_store_explicit(&apu_tail, t, memory_order_relaxed);
 }
 
+/* Wakes the worker if it sleeps (once: the first to see it asleep wakes it).
+ * Pairs with the worker's sleeping store and head load: the caller's queued
+ * commands are visible to the worker before this looks at apu_sleeping. */
+static void apu_wake(void)
+{
+   atomic_thread_fence(memory_order_seq_cst);
+   if (atomic_load_explicit(&apu_sleeping, memory_order_relaxed)
+       && atomic_exchange_explicit(&apu_sleeping, 0, memory_order_relaxed))
+      snes_host_apu_wake();
+}
+
 static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, void (*fn)(void))
 {
    apu_cmd_t *c;
@@ -3584,6 +3596,8 @@ static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, vo
    {
       if (apu_mode == APU_ASYNC_DEFERRED)
          apu_run_pending();
+      else
+         apu_wake();
    }
    c = &apu_cmds[h & (APU_CMDS - 1)];
    c->type = type;
@@ -3592,13 +3606,15 @@ static void apu_push(uint8_t type, int32_t clock, uint8_t port, uint8_t byte, vo
    c->byte = byte;
    c->fn = fn;
    atomic_store_explicit(&apu_head, h + 1, memory_order_release);
-   if (apu_mode == APU_ASYNC_THREAD)
-   {
-      /* pairs with the worker's sleeping store / head load */
-      atomic_thread_fence(memory_order_seq_cst);
-      if (atomic_load_explicit(&apu_sleeping, memory_order_relaxed))
-         snes_host_apu_wake();
-   }
+   /* A sleeping worker is woken for what the S-CPU side will wait for (a
+    * port read, the frame's samples) at once, for the rest (each scanline's
+    * end, port writes) once APU_WAKE_BATCH commands wait: each wake-up costs
+    * the worker's core two task switches, and the drawing there its caches
+    * (Yoshi's Island: ~90 a frame, one or more a scanline) */
+   if (apu_mode == APU_ASYNC_THREAD
+       && ((type != APU_CMD_END_FRAME && type != APU_CMD_WRITE_PORT)
+           || h + 1 - atomic_load_explicit(&apu_tail, memory_order_relaxed) >= APU_WAKE_BATCH))
+      apu_wake();
 }
 
 /* Waits until the APU has run everything queued so far. Only the S-CPU side
@@ -3614,8 +3630,12 @@ void S9xAPUAsyncDrain(void)
       return;
    }
    h = atomic_load_explicit(&apu_head, memory_order_relaxed);
-   while (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
-      ;
+   if (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
+   {
+      apu_wake(); /* (commands queued without waking it) */
+      while (atomic_load_explicit(&apu_tail, memory_order_acquire) != h)
+         ;
+   }
 }
 
 /* The queue position now, and waiting until the APU has run everything
@@ -3639,8 +3659,12 @@ void S9xAPUAsyncDrainTo(uint32_t mark)
       atomic_store_explicit(&apu_tail, t, memory_order_relaxed);
       return;
    }
-   while ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
-      ;
+   if ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
+   {
+      apu_wake(); /* (commands queued without waking it) */
+      while ((int32_t) (mark - atomic_load_explicit(&apu_tail, memory_order_acquire)) > 0)
+         ;
+   }
 }
 
 /* Queues fn to run in order with the APU (the frame-end samples pull) */
