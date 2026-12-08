@@ -35,7 +35,10 @@ jobs:
         path: '.'
         # the updater (ota_1) first: the emulator's build adds it to flash_args
         # / flasher_args.json, so USB updates have an app to reboot into
-        command: 'idf.py -C updater build && idf.py build'
+        # idf.py size cannot parse this app's map file yet (its overlay output
+        # sections, e.g. .tab5_ovl.snes), so it may fail without failing the build;
+        # the size delta step below runs only when it wrote its file
+        command: 'idf.py -C updater build && idf.py build && { idf.py size --format json2 --output-file build/idf_size.json || rm -f build/idf_size.json; }'
 
     - name: Zip up firmware binaries
       run: |
@@ -48,9 +51,11 @@ jobs:
         path: firmware-binaries.zip
 
     - name: Determine Size Delta
-      # builds the base branch too: not a gate, so a base that no longer
-      # builds in CI (main's manifest still overrides espp onto a local
-      # checkout) cannot fail the firmware build above
+      # pushes to main record their sizes, which pull requests use as their
+      # base. Not a gate: when the base has no recorded sizes it is built, and
+      # a base that does not build in CI cannot fail the firmware build above.
+      # Only when idf.py size worked above (see the build step).
+      if: ${{ hashFiles('build/idf_size.json') != '' }}
       continue-on-error: true
       uses: esp-cpp/esp-idf-size-delta@v1
       with:
@@ -60,3 +65,6 @@ jobs:
         idf_version: ${{ env.IDF_VERSION }}
         idf_component_manager: ${{ env.IDF_COMPONENT_MANAGER }}
         flash_total_override: ${{ env.FLASH_TOTAL_OVERRIDE }}
+        head_size_json: build/idf_size.json
+        build_command: 'idf.py -C updater build && idf.py build'
+        record: ${{ github.event_name == 'push' }}
