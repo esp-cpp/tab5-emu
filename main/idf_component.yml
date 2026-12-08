@@ -1,5 +1,5 @@
 ## IDF Component Manager Manifest File
 dependencies:
   ## Required IDF version
-  idf: '>=6.0'
-  espp/monitor: '>=1.3'
+  idf: '>=6.1'
+  espp/monitor: '>=1.5.1'
