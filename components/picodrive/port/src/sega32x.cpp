@@ -22,6 +22,8 @@
 #include <esp_rom_sys.h>
 #include <esp_timer.h>
 #include <hal/cache_ll.h>
+#include <soc/cache_reg.h>
+#include <soc/soc.h>
 
 #include "box-emu.hpp"
 #include "pd_port.h"
@@ -228,13 +230,63 @@ extern "C" unsigned int pd_stat_acc[2][0x100];
 std::atomic<uint32_t> g_sh2_idle_cycles{0}, g_sh2_sleep_cycles{0}, g_md_frame_cycles{0};
 // the SH-2 thread's instructions per cycle while it works
 std::atomic<uint32_t> g_sh2_work_cycles{0}, g_sh2_work_insns{0};
+// the hand-offs between the threads: the SH-2 thread's sleeps and how long a
+// kick took to get it running again; main -> md task (a frame asked for) and
+// md -> main (the frame done), in microseconds
+std::atomic<int64_t> g_kick_us{0};
+std::atomic<uint32_t> g_sh2_sleeps{0}, g_sh2_timeouts{0}, g_sh2_wakes{0}, g_sh2_wake_us{0}, g_sh2_wake_max{0};
+int64_t g_req_us = 0, g_done_us = 0;
+uint32_t g_md_wake_us = 0, g_md_wake_max = 0, g_main_wake_us = 0, g_main_wake_max = 0;
 extern "C" unsigned int pd_stat_clock(void) { return esp_cpu_get_cycle_count(); }
 namespace {
+#endif
+
+#if PD_PROFILE
+// the caches' access counters: L1 per core's instruction side (ICache0/1) and
+// data bus (dbus0/1 into the shared DCache), L2 the same buses one level down
+struct CacheCnt {
+  const char *name;
+  uint32_t hit, miss;
+};
+constexpr CacheCnt CACHE_CNT[] = {
+    {"L1 I core0", CACHE_L1_IBUS0_ACS_HIT_CNT_REG, CACHE_L1_IBUS0_ACS_MISS_CNT_REG},
+    {"L1 I core1", CACHE_L1_IBUS1_ACS_HIT_CNT_REG, CACHE_L1_IBUS1_ACS_MISS_CNT_REG},
+    {"L1 D core0", CACHE_L1_DBUS0_ACS_HIT_CNT_REG, CACHE_L1_DBUS0_ACS_MISS_CNT_REG},
+    {"L1 D core1", CACHE_L1_DBUS1_ACS_HIT_CNT_REG, CACHE_L1_DBUS1_ACS_MISS_CNT_REG},
+    {"L2 I core0", CACHE_L2_IBUS0_ACS_HIT_CNT_REG, CACHE_L2_IBUS0_ACS_MISS_CNT_REG},
+    {"L2 I core1", CACHE_L2_IBUS1_ACS_HIT_CNT_REG, CACHE_L2_IBUS1_ACS_MISS_CNT_REG},
+    {"L2 D core0", CACHE_L2_DBUS0_ACS_HIT_CNT_REG, CACHE_L2_DBUS0_ACS_MISS_CNT_REG},
+    {"L2 D core1", CACHE_L2_DBUS1_ACS_HIT_CNT_REG, CACHE_L2_DBUS1_ACS_MISS_CNT_REG},
+};
+constexpr uint32_t CACHE_L1_CNT_BITS =
+    CACHE_L1_IBUS0_CNT_ENA | CACHE_L1_IBUS1_CNT_ENA | CACHE_L1_DBUS0_CNT_ENA | CACHE_L1_DBUS1_CNT_ENA;
+constexpr uint32_t CACHE_L2_CNT_BITS =
+    CACHE_L2_IBUS0_CNT_ENA | CACHE_L2_IBUS1_CNT_ENA | CACHE_L2_DBUS0_CNT_ENA | CACHE_L2_DBUS1_CNT_ENA;
+void cache_counters_restart() {
+  // (the clear bits sit 16 above the enable bits)
+  REG_WRITE(CACHE_L1_CACHE_ACS_CNT_CTRL_REG, CACHE_L1_CNT_BITS | (CACHE_L1_CNT_BITS << 16));
+  REG_WRITE(CACHE_L2_CACHE_ACS_CNT_CTRL_REG, CACHE_L2_CNT_BITS | (CACHE_L2_CNT_BITS << 16));
+  REG_WRITE(CACHE_L1_CACHE_ACS_CNT_CTRL_REG, CACHE_L1_CNT_BITS);
+  REG_WRITE(CACHE_L2_CACHE_ACS_CNT_CTRL_REG, CACHE_L2_CNT_BITS);
+}
+std::string cache_counters_line(uint32_t frames) {
+  std::string s = "[32x perf]   caches per frame (hits/misses):";
+  for (const auto &c : CACHE_CNT) {
+    const uint32_t h = REG_READ(c.hit), m = REG_READ(c.miss);
+    s += fmt::format(" {} {}k/{}k ({:.1f}%)", c.name, h / 1000 / frames, m / 1000 / frames,
+                     h + m ? 100.0 * m / (h + m) : 0.0);
+  }
+  cache_counters_restart();
+  return s + "\n";
+}
 #endif
 
 void perf_report(uint64_t now) {
   if (!g_perf.start_us) {
     g_perf = {.start_us = now};
+#if PD_PROFILE
+    cache_counters_restart();
+#endif
     return;
   }
   if (now - g_perf.start_us < 5'000'000)
@@ -269,10 +321,46 @@ void perf_report(uint64_t now) {
                       pd_stat_par[5] ? pd_stat_par[11] / pd_stat_par[5] : 0, pd_stat_par[10], pd_stat_par[12] / n,
                       pd_stat_par[13]);
   memset(pd_stat_par, 0, sizeof(pd_stat_par));
+  line += cache_counters_line(n);
   {
     const uint32_t wc = g_sh2_work_cycles.exchange(0), wi = g_sh2_work_insns.exchange(0);
     line += fmt::format("[32x perf]   sh2 thread working {:.1f}ms/frame at {:.2f} insns/cycle\n", wc * us_per / 1000,
                         wc ? double(wi) / wc : 0.0);
+  }
+  {
+    const uint32_t sl = g_sh2_sleeps.exchange(0), to = g_sh2_timeouts.exchange(0), wk = g_sh2_wakes.exchange(0);
+    const uint32_t wus = g_sh2_wake_us.exchange(0), wmax = g_sh2_wake_max.exchange(0);
+    line += fmt::format("[32x perf]   sh2 sleeps={:.1f}/frame (timeouts {}) kicked wakes={:.1f}/frame latency avg={}us "
+                        "max={}us total={:.2f}ms/frame | main->md avg={}us max={}us | md->main avg={}us max={}us\n",
+                        double(sl) / n, to, double(wk) / n, wk ? wus / wk : 0, wmax, wus / 1000.0 / n,
+                        g_md_wake_us / n, g_md_wake_max, g_main_wake_us / n, g_main_wake_max);
+    g_md_wake_us = g_md_wake_max = g_main_wake_us = g_main_wake_max = 0;
+  }
+  {
+    // every task's share of the window (run-time counter deltas), busiest first
+    static std::vector<std::pair<TaskHandle_t, uint32_t>> prev;
+    std::vector<TaskStatus_t> st(uxTaskGetNumberOfTasks() + 8);
+    uint32_t total = 0;
+    st.resize(uxTaskGetSystemState(st.data(), st.size(), &total));
+    std::vector<std::pair<uint32_t, const TaskStatus_t *>> busy;
+    std::vector<std::pair<TaskHandle_t, uint32_t>> next;
+    for (const auto &t : st) {
+      uint32_t before = t.ulRunTimeCounter;
+      for (const auto &p : prev)
+        if (p.first == t.xHandle)
+          before = p.second;
+      next.push_back({t.xHandle, t.ulRunTimeCounter});
+      busy.push_back({t.ulRunTimeCounter - before, &t});
+    }
+    prev.swap(next);
+    std::sort(busy.begin(), busy.end(), [](auto &a, auto &b) { return a.first > b.first; });
+    line += "[32x perf]   tasks:";
+    for (size_t i = 0; i < busy.size() && i < 14; i++)
+      if (busy[i].first > secs * 1e6 * 0.002)
+        line += fmt::format(" {}({},p{})={:.1f}%", busy[i].second->pcTaskName,
+                            busy[i].second->xCoreID > 1 ? -1 : (int)busy[i].second->xCoreID,
+                            (unsigned)busy[i].second->uxCurrentPriority, 100.0 * busy[i].first / (secs * 1e6));
+    line += "\n";
   }
   {
     // the 68k's busiest 32X registers (a15000 + offset)
@@ -463,8 +551,24 @@ void sh2_task(void *) {
     const uint32_t s0 = esp_cpu_get_cycle_count();
     g_sh2_idle_cycles += s0 - idle_since;
 #endif
+#if PD_PROFILE
+    g_sh2_sleeps++;
+    const int64_t slept_us = esp_timer_get_time();
+    if (!pd_par_pending() && !g_sh2_quit.load() && !ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)))
+      g_sh2_timeouts++;
+    if (const int64_t k = g_kick_us.exchange(0)) {
+      // (a kick from before this sleep, while it was still flagged asleep, left
+      // its notification pending: from when it went to sleep then)
+      const uint32_t lat = esp_timer_get_time() - std::max(k, slept_us);
+      g_sh2_wakes++;
+      g_sh2_wake_us += lat;
+      if (lat > g_sh2_wake_max)
+        g_sh2_wake_max = lat;
+    }
+#else
     if (!pd_par_pending() && !g_sh2_quit.load())
       ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+#endif
     g_sh2_sleeping.store(false, std::memory_order_relaxed);
 #if PD_PROFILE
     g_sh2_sleep_cycles += esp_cpu_get_cycle_count() - s0;
@@ -520,6 +624,13 @@ void md_task(void *) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     if (g_md_quit.load())
       break;
+#if PD_PROFILE
+    {
+      const uint32_t lat = esp_timer_get_time() - g_req_us;
+      g_md_wake_us += lat;
+      g_md_wake_max = std::max(g_md_wake_max, lat);
+    }
+#endif
     if (pd_is_32x() && g_sh2_task)
       pd_par_start(); // (once the game started the 32X; no-op after that)
 #if PD_PROFILE
@@ -528,6 +639,7 @@ void md_task(void *) {
     pd_run_frame(g_md_pad, g_md_frame);
 #if PD_PROFILE
     g_md_frame_cycles += esp_cpu_get_cycle_count() - c0;
+    g_done_us = esp_timer_get_time();
 #endif
     xSemaphoreGive(g_md_done);
   }
@@ -564,14 +676,27 @@ void run_frame(uint16_t pad, uint16_t *frame) {
   }
   g_md_pad = pad;
   g_md_frame = frame;
+#if PD_PROFILE
+  g_req_us = esp_timer_get_time();
+#endif
   xTaskNotifyGive(g_md_task);
   xSemaphoreTake(g_md_done, portMAX_DELAY);
+#if PD_PROFILE
+  const uint32_t lat = esp_timer_get_time() - g_done_us;
+  g_main_wake_us += lat;
+  g_main_wake_max = std::max(g_main_wake_max, lat);
+#endif
 }
 } // namespace
 
 extern "C" void pd_par_kick(void) {
-  if (g_sh2_sleeping.load(std::memory_order_seq_cst) && g_sh2_task)
+  if (g_sh2_sleeping.load(std::memory_order_seq_cst) && g_sh2_task) {
+#if PD_PROFILE
+    int64_t none = 0;
+    g_kick_us.compare_exchange_strong(none, esp_timer_get_time());
+#endif
     xTaskNotifyGive(g_sh2_task);
+  }
 }
 
 /////////////////////////////////////////////////////////////////////////////
