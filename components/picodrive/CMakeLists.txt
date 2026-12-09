@@ -46,6 +46,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
   )
 target_compile_options(${COMPONENT_LIB} PRIVATE
   -O2 -fno-strict-aliasing -msmall-data-limit=0 -w -Wno-error
+  # switch jump tables (IDF turns them off for code in IRAM; this is in the
+  # PSRAM overlay) and no frame pointer setup in every small memory handler
+  -fjump-tables -ftree-switch-conversion -fomit-frame-pointer -momit-leaf-frame-pointer
   -Wno-error=incompatible-pointer-types -Wno-error=int-conversion
   -Wno-error=implicit-function-declaration
   )
