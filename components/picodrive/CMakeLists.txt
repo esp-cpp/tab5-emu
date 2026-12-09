@@ -43,6 +43,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
   # and its block tables, ~1 MB instead of ~5 MB (the oldest blocks recycle sooner)
   "DRC_MAX_BLOCKS=(4*1024)" "DRC_MAX_ENTRIES=(16*1024)" "DRC_MAX_LINKS=(8*1024)"
   "BLOCK_LIST_MAX_COUNT=(16*1024)"
+  # the FM operators' level lookups in ~10 KB of tables instead of 213 KB
+  YM2612_SMALL_TL
   )
 target_compile_options(${COMPONENT_LIB} PRIVATE
   -O2 -fno-strict-aliasing -msmall-data-limit=0 -w -Wno-error
