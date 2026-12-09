@@ -471,8 +471,7 @@ void sh2_task(void *) {
 #endif
     idle = 0;
   }
-  g_sh2_task = nullptr;
-  vTaskDelete(nullptr);
+  vTaskSuspend(nullptr); // parked: stop_sh2_task() frees its TCB and stack
 }
 
 bool start_sh2_task() {
@@ -481,10 +480,14 @@ bool start_sh2_task() {
   g_sh2_quit = false;
   // above the main task, which only waits for the frames meanwhile and runs
   // at the bottom while the game does (it blocks when it runs out of work, so
-  // the main task gets its turn); the USB and input tasks preempt both
+  // the main task gets its turn); the USB and input tasks preempt both. The
+  // stack in PSRAM: from the internal heap it can land in the slow LP SRAM
+  // once another game has fragmented the HP SRAM (as the other cores' tasks)
   g_main_priority = uxTaskPriorityGet(nullptr);
   vTaskPrioritySet(nullptr, ESP_TASK_MAIN_PRIO);
-  if (xTaskCreatePinnedToCore(sh2_task, "sh2", 8 * 1024, nullptr, ESP_TASK_MAIN_PRIO + 1, &g_sh2_task, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCoreWithCaps(sh2_task, "sh2", 8 * 1024, nullptr, ESP_TASK_MAIN_PRIO + 1, &g_sh2_task, 0,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    g_sh2_task = nullptr;
     vTaskPrioritySet(nullptr, g_main_priority);
     return false;
   }
@@ -497,8 +500,11 @@ void stop_sh2_task() {
   pd_par_stop();
   g_sh2_quit = true;
   xTaskNotifyGive(g_sh2_task);
-  while (g_sh2_task)
+  while (eTaskGetState(g_sh2_task) != eSuspended)
     vTaskDelay(1);
+  TaskHandle_t task = g_sh2_task;
+  g_sh2_task = nullptr;
+  vTaskDeleteWithCaps(task);
   vTaskPrioritySet(nullptr, g_main_priority);
 }
 

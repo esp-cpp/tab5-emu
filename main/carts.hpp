@@ -55,6 +55,8 @@ inline const char *overlay_core(Emulator platform) {
     return "darkforces";
   case Emulator::SCUMMVM:
     return "scummvm";
+  case Emulator::SEGA_32X:
+    return "picodrive";
   default:
     return nullptr;
   }

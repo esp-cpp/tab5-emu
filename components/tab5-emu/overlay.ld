@@ -65,6 +65,7 @@ SECTIONS
     .tab5_ovl.darkforces { *(.tab5_ovl.darkforces.*) . = ALIGN(128); }
     .tab5_ovl.mgs        { *(.tab5_ovl.mgs.*)        . = ALIGN(128); }
     .tab5_ovl.scummvm    { *(.tab5_ovl.scummvm.*)    . = ALIGN(128); }
+    .tab5_ovl.picodrive  { *(.tab5_ovl.picodrive.*)  . = ALIGN(128); }
   } > ext_ram_seg
   _tab5_ovl_start = ADDR(.tab5_ovl.gba);
   /* after an OVERLAY, . is its start plus its largest member */
@@ -114,6 +115,8 @@ SECTIONS
     KEEP(*(.tab5_ovl_ctors.mgs .tab5_ovl_ctors.mgs.*)) _tab5_ovl_ctors_mgs_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_scummvm_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.scummvm .tab5_ovl_ctors.scummvm.*)) _tab5_ovl_ctors_scummvm_end = ABSOLUTE(.);
+    . = ALIGN(4); _tab5_ovl_ctors_picodrive_start = ABSOLUTE(.);
+    KEEP(*(.tab5_ovl_ctors.picodrive .tab5_ovl_ctors.picodrive.*)) _tab5_ovl_ctors_picodrive_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_tpm_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.tpm .tab5_ovl_ctors.tpm.*)) _tab5_ovl_ctors_tpm_end = ABSOLUTE(.);
     . = ALIGN(16); _tab5_ovl_gba_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.gba);
@@ -129,6 +132,7 @@ SECTIONS
     . = ALIGN(16); _tab5_ovl_darkforces_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.darkforces);
     . = ALIGN(16); _tab5_ovl_mgs_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.mgs);
     . = ALIGN(16); _tab5_ovl_scummvm_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.scummvm);
+    . = ALIGN(16); _tab5_ovl_picodrive_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.picodrive);
     . = ALIGN(16); _tab5_ovl_tpm_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.tpm);
     . = ALIGN(16);
     _tab5_ovl_store_end = ABSOLUTE(.);
@@ -149,6 +153,7 @@ _tab5_ovl_jk_size = SIZEOF(.tab5_ovl.jk);
 _tab5_ovl_darkforces_size = SIZEOF(.tab5_ovl.darkforces);
 _tab5_ovl_mgs_size = SIZEOF(.tab5_ovl.mgs);
 _tab5_ovl_scummvm_size = SIZEOF(.tab5_ovl.scummvm);
+_tab5_ovl_picodrive_size = SIZEOF(.tab5_ovl.picodrive);
 _tab5_ovl_tpm_size = SIZEOF(.tab5_ovl.tpm);
 /* the MMU driver keeps the virtual addresses up to here (the store's) */
 _rodata_reserved_end = _tab5_ovl_store_end;

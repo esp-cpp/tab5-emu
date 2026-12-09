@@ -57,11 +57,17 @@ list(FILTER PD_COLD INCLUDE REGEX "/(cart|state|media|patch|debug|eeprom|sms|mod
 set_source_files_properties(${PD_COLD} PROPERTIES COMPILE_OPTIONS "-Os")
 # the core's static state in PSRAM like the other cores (see
 # tools/bss_to_psram.py; keeping the CPU contexts internal measured no faster)
-# and the big tables allocated while a game runs (PICOMEM_ALLOC etc.)
+# and the big tables allocated while a game runs (PICOMEM_ALLOC etc.);
+# executing from flash, the core's code is part of the PSRAM code overlay
+# (components/tab5-emu/overlay.ld) and its initialised data goes to
+# .ext_ram.data (.rodata is flash then: not writable)
+include(${CMAKE_CURRENT_LIST_DIR}/../../tools/overlay.cmake)
+tab5_overlay_args(picodrive overlay_args)
 add_custom_command(TARGET ${COMPONENT_LIB} POST_BUILD
   COMMAND ${PYTHON} ${CMAKE_CURRENT_LIST_DIR}/../../tools/bss_to_psram.py
-          ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} $<TARGET_FILE:${COMPONENT_LIB}> --data
-  COMMENT "Moving PicoDrive's .bss and .data to PSRAM"
+          ${CMAKE_OBJDUMP} ${CMAKE_OBJCOPY} $<TARGET_FILE:${COMPONENT_LIB}>
+          --data --data-into=$<IF:$<BOOL:${CONFIG_SPIRAM_XIP_FROM_PSRAM}>,rodata,ext_ram> ${overlay_args}
+  COMMENT "Moving PicoDrive's .bss and .data to PSRAM (and its code to the overlay)"
   VERBATIM)
 # globals another core also defines (zlib's crc32, the Z80 entry points, the
 # YM2612 state, ...; all the cores link into one image): renamed in this
