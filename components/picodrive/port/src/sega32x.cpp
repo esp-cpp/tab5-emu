@@ -439,8 +439,31 @@ void IRAM_ATTR prof_sample(int core) {
 void IRAM_ATTR prof_tick0() { prof_sample(0); }
 void IRAM_ATTR prof_tick1() { prof_sample(1); }
 
+// the timeline: (us, event | core << 8) records from both cores, the last
+// TRACE_N of a run, to /sdcard/saves/32x_trace.bin at the end
+constexpr uint32_t TRACE_N = 1u << 18;
+enum { PD_TR_FRAME = 9 }; // (as in pico_int.h)
+struct TraceRec {
+  uint32_t us, ev;
+};
+TraceRec *g_trace = nullptr;
+std::atomic<uint32_t> g_trace_n{0};
+} // namespace
+extern "C" void pd_trace(int ev) {
+  TraceRec *t = g_trace; // (once: the dump at the end clears it)
+  if (!t)
+    return;
+  const uint32_t i = g_trace_n.fetch_add(1, std::memory_order_relaxed);
+  t[i & (TRACE_N - 1)] = {static_cast<uint32_t>(esp_timer_get_time()),
+                          static_cast<uint32_t>(ev) | (static_cast<uint32_t>(esp_cpu_get_core_id()) << 8)};
+}
+namespace {
+
 void prof_start() {
   static bool registered = false;
+  if (!g_trace)
+    g_trace = static_cast<TraceRec *>(heap_caps_malloc(TRACE_N * sizeof(TraceRec), MALLOC_CAP_SPIRAM));
+  g_trace_n = 0;
   if (!g_prof)
     g_prof = static_cast<ProfSlot *>(heap_caps_calloc(PROF_SLOTS, sizeof(ProfSlot), MALLOC_CAP_SPIRAM));
   if (!g_prof)
@@ -495,6 +518,18 @@ void prof_dump() {
     fclose(f);
   }
   pd_dump_debug();
+  if (g_trace) {
+    TraceRec *t = g_trace;
+    g_trace = nullptr; // (no more records)
+    vTaskDelay(1);
+    const uint32_t n = g_trace_n.load(), cnt = std::min(n, TRACE_N);
+    if (FILE *f = fopen("/sdcard/saves/32x_trace.bin", "wb")) {
+      for (uint32_t i = n - cnt; i != n; i++)
+        fwrite(&t[i & (TRACE_N - 1)], sizeof(TraceRec), 1, f);
+      fclose(f);
+    }
+    heap_caps_free(t);
+  }
   heap_caps_free(g_prof);
   g_prof = nullptr;
 }
@@ -635,6 +670,9 @@ void md_task(void *) {
       pd_par_start(); // (once the game started the 32X; no-op after that)
 #if PD_PROFILE
     const uint32_t c0 = esp_cpu_get_cycle_count();
+#endif
+#if PD_PROFILE
+    pd_trace(PD_TR_FRAME);
 #endif
     pd_run_frame(g_md_pad, g_md_frame);
 #if PD_PROFILE
