@@ -6,9 +6,9 @@
 
 bool AppSettings::same(const Settings &a, const Settings &b) {
   return std::tie(a.volume, a.muted, a.brightness, a.video_setting, a.resume_last_save, a.last_rom, a.last_slot,
-                  a.touch_move, a.touch_look) == std::tie(b.volume, b.muted, b.brightness, b.video_setting,
-                                                          b.resume_last_save, b.last_rom, b.last_slot, b.touch_move,
-                                                          b.touch_look);
+                  a.touch_move, a.touch_look, a.game_flags) ==
+         std::tie(b.volume, b.muted, b.brightness, b.video_setting, b.resume_last_save, b.last_rom, b.last_slot,
+                  b.touch_move, b.touch_look, b.game_flags);
 }
 
 bool AppSettings::init(const std::string &file_path, const Settings &defaults) {
@@ -89,5 +89,23 @@ void AppSettings::set_touch_sensitivity(const std::string &rom_path, int move_pe
     };
     put(s.touch_move, move_percent);
     put(s.touch_look, look_percent);
+  });
+}
+
+bool AppSettings::game_flag(const std::string &rom_path, uint8_t flag) const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  const Settings s = data_ ? data_->get() : fallback_;
+  const auto it = s.game_flags.find(rom_path);
+  return it != s.game_flags.end() && (it->second & flag);
+}
+
+void AppSettings::set_game_flag(const std::string &rom_path, uint8_t flag, bool on) {
+  modify([&](Settings &s) {
+    // no flags is no entry
+    auto &f = s.game_flags[rom_path];
+    f = static_cast<uint8_t>((f & ~flag) | (on ? flag : 0));
+    if (!f) {
+      s.game_flags.erase(rom_path);
+    }
   });
 }

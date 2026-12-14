@@ -10,7 +10,7 @@
 
 enum class Emulator {
   UNKNOWN, JEDI_KNIGHT, DARK_FORCES, SEGA_GENESIS, SEGA_MEGA_DRIVE, SNES, GBA, MGS, TPM, PICO8,
-  NES, GAMEBOY, GAMEBOY_COLOR, SEGA_MASTER_SYSTEM, SEGA_GAME_GEAR, MSX, DOOM, SCUMMVM
+  NES, GAMEBOY, GAMEBOY_COLOR, SEGA_MASTER_SYSTEM, SEGA_GAME_GEAR, MSX, DOOM, SCUMMVM, SEGA_32X
 };
 
 struct RomInfo {
@@ -25,7 +25,7 @@ struct RomInfo {
 /// (several emulators can share one, e.g. Genesis / Mega Drive; the PC and
 /// PlayStation ports count as the console the game came out on).
 enum class Console : uint8_t {
-  NES, SNES, GAME_BOY, GAME_BOY_COLOR, GAME_BOY_ADVANCE, MASTER_SYSTEM, GAME_GEAR, GENESIS, MSX, PLAYSTATION, PC, PICO8,
+  NES, SNES, GAME_BOY, GAME_BOY_COLOR, GAME_BOY_ADVANCE, MASTER_SYSTEM, GAME_GEAR, GENESIS, SEGA_32X, MSX, PLAYSTATION, PC, PICO8,
   UNKNOWN
 };
 
@@ -62,6 +62,8 @@ const ConsoleInfo &console_info(Console console);
 ///   - "STAGE.DIR" / "*.mgs"          : Metal Gear Solid (the directory containing
 ///                                      the file holds the extracted disc files)
 ///   - "*.p8" / "*.p8.png"            : PICO-8 cart
+///   - "*.32x", or a Genesis rom ("*.md" / "*.gen") whose header
+///     names the 32X                  : Sega 32X
 std::vector<RomInfo> parse_metadata(const std::string &metadata_path);
 
 template <> struct fmt::formatter<Emulator> {
@@ -102,6 +104,8 @@ template <> struct fmt::formatter<Emulator> {
       return fmt::format_to(ctx.out(), "DOOM");
     case Emulator::SCUMMVM:
       return fmt::format_to(ctx.out(), "SCUMMVM");
+    case Emulator::SEGA_32X:
+      return fmt::format_to(ctx.out(), "SEGA_32X");
     default:
       return fmt::format_to(ctx.out(), "UNKNOWN");
     }

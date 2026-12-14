@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 
 #include "tab5-emu.hpp"
 
@@ -19,6 +20,17 @@ static bool endsWith(const std::string &s, const std::string &suffix) {
 static std::string lower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
   return s;
+}
+
+// A 32X cartridge names the console in its header's system field (0x100,
+// "SEGA 32X"), whatever its file is called
+[[maybe_unused]] static bool is_32x_rom(const std::string &path) {
+  std::ifstream f(path, std::ios::binary);
+  char system[16] = {};
+  if (!f.seekg(0x100) || !f.read(system, sizeof(system))) {
+    return false;
+  }
+  return std::string_view(system, sizeof(system)).find("32X") != std::string_view::npos;
 }
 
 std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
@@ -56,14 +68,21 @@ std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
 #if defined(ENABLE_DARKFORCES)
       platform = Emulator::DARK_FORCES;
 #endif
-    } else if (endsWith(lp, ".gen")) { // sega genesis
-#if defined(ENABLE_GENESIS)
-      platform = Emulator::SEGA_GENESIS;
+    } else if (endsWith(lp, ".32x")) { // sega 32x
+#if defined(ENABLE_32X)
+      platform = Emulator::SEGA_32X;
 #endif
-    } else if (endsWith(lp, ".md")) { // sega mega drive
-#if defined(ENABLE_GENESIS)
-      platform = Emulator::SEGA_MEGA_DRIVE;
+    } else if (endsWith(lp, ".gen") || endsWith(lp, ".md")) { // sega genesis / mega drive
+#if defined(ENABLE_32X)
+      if (is_32x_rom(fs_prefix + rom_path)) {
+        platform = Emulator::SEGA_32X;
+      } else
 #endif
+      {
+#if defined(ENABLE_GENESIS)
+        platform = endsWith(lp, ".gen") ? Emulator::SEGA_GENESIS : Emulator::SEGA_MEGA_DRIVE;
+#endif
+      }
     } else if (endsWith(lp, ".sfc") || endsWith(lp, ".smc")) { // snes
 #if defined(ENABLE_SNES)
       platform = Emulator::SNES;
@@ -147,6 +166,8 @@ Console console_of(Emulator platform) {
   case Emulator::SEGA_GENESIS:
   case Emulator::SEGA_MEGA_DRIVE:
     return Console::GENESIS;
+  case Emulator::SEGA_32X:
+    return Console::SEGA_32X;
   case Emulator::MGS:
   case Emulator::TPM:
     return Console::PLAYSTATION;
@@ -172,6 +193,7 @@ const ConsoleInfo &console_info(Console console) {
       {"Master System", "SMS", "sms"},
       {"Game Gear", "Game Gear", "gg"},
       {"Sega Genesis", "Genesis", "genesis"},
+      {"Sega 32X", "32X", "32x"},
       {"MSX", "MSX", "msx"},
       {"PlayStation", "PlayStation", "playstation"},
       {"PC", "PC", "pc"},

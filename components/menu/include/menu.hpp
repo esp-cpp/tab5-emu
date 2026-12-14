@@ -38,6 +38,8 @@ public:
     std::string console_key; ///< rom_info's ConsoleInfo::key: the background
     std::string rom_path;    ///< the game's (its own settings are kept by it)
     bool touch_sticks{false}; ///< the game's touch controls have sticks: offer their sensitivities
+    /// the game's own settings rows (after the shared ones)
+    std::vector<emu_ui::Row> game_settings{};
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::WARN};
   };
 

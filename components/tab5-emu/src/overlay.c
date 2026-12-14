@@ -55,6 +55,7 @@ TAB5_OVL_SYMBOLS(jk)
 TAB5_OVL_SYMBOLS(darkforces)
 TAB5_OVL_SYMBOLS(mgs)
 TAB5_OVL_SYMBOLS(scummvm)
+TAB5_OVL_SYMBOLS(picodrive)
 TAB5_OVL_SYMBOLS(tpm)
 
 typedef struct {
@@ -76,7 +77,7 @@ static int find(const char *core, member_t *out) {
       TAB5_OVL_MEMBER(gba),   TAB5_OVL_MEMBER(snes),  TAB5_OVL_MEMBER(genesis), TAB5_OVL_MEMBER(doom),
       TAB5_OVL_MEMBER(nes),   TAB5_OVL_MEMBER(gbc),   TAB5_OVL_MEMBER(sms),     TAB5_OVL_MEMBER(msx),
       TAB5_OVL_MEMBER(pico8), TAB5_OVL_MEMBER(jk),    TAB5_OVL_MEMBER(darkforces), TAB5_OVL_MEMBER(mgs),
-      TAB5_OVL_MEMBER(scummvm), TAB5_OVL_MEMBER(tpm),
+      TAB5_OVL_MEMBER(scummvm), TAB5_OVL_MEMBER(picodrive), TAB5_OVL_MEMBER(tpm),
   };
   _Static_assert(sizeof(members) / sizeof(members[0]) <= 8 * sizeof(s_constructed), "one bit per member");
   for (int i = 0; i < (int)(sizeof(members) / sizeof(members[0])); i++) {

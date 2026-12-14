@@ -61,6 +61,8 @@ Menu::Menu(const Config &config)
                         .note = note,
                         .symbol = LV_SYMBOL_REFRESH});
   }
+  for (const auto &row : config.game_settings)
+    settings.push_back(row);
   {
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     view_ = std::make_unique<emu_ui::PauseMenu>(emu_ui::PauseMenu::Config{

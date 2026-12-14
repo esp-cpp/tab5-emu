@@ -37,7 +37,7 @@ from array import array
 
 SHT_PROGBITS, SHT_NOBITS = 1, 8
 SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
-CORES = ("gba", "snes", "genesis", "doom", "nes", "gbc", "sms", "msx", "pico8", "jk", "darkforces", "mgs", "scummvm", "tpm")
+CORES = ("gba", "snes", "genesis", "doom", "nes", "gbc", "sms", "msx", "pico8", "jk", "darkforces", "mgs", "scummvm", "picodrive", "tpm")
 CART_FILES = ("libmain.a(main.cpp.obj)",)
 
 elf_path, map_path = sys.argv[1], sys.argv[2]
