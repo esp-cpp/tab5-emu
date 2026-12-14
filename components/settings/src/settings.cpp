@@ -102,11 +102,9 @@ bool AppSettings::game_flag(const std::string &rom_path, uint8_t flag) const {
 void AppSettings::set_game_flag(const std::string &rom_path, uint8_t flag, bool on) {
   modify([&](Settings &s) {
     // no flags is no entry
-    const uint8_t f = static_cast<uint8_t>(((s.game_flags.count(rom_path) ? s.game_flags[rom_path] : 0) & ~flag) |
-                                           (on ? flag : 0));
-    if (f) {
-      s.game_flags[rom_path] = f;
-    } else {
+    auto &f = s.game_flags[rom_path];
+    f = static_cast<uint8_t>((f & ~flag) | (on ? flag : 0));
+    if (!f) {
       s.game_flags.erase(rom_path);
     }
   });

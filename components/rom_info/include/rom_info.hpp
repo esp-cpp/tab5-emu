@@ -62,7 +62,7 @@ const ConsoleInfo &console_info(Console console);
 ///   - "STAGE.DIR" / "*.mgs"          : Metal Gear Solid (the directory containing
 ///                                      the file holds the extracted disc files)
 ///   - "*.p8" / "*.p8.png"            : PICO-8 cart
-///   - "*.32x", or a Genesis rom ("*.md" / "*.gen" / "*.bin") whose header
+///   - "*.32x", or a Genesis rom ("*.md" / "*.gen") whose header
 ///     names the 32X                  : Sega 32X
 std::vector<RomInfo> parse_metadata(const std::string &metadata_path);
 

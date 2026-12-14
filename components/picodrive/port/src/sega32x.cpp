@@ -701,6 +701,9 @@ void stop_md_task() {
   g_md_quit = true;
   xTaskNotifyGive(g_md_task);
   xSemaphoreTake(g_md_done, portMAX_DELAY);
+  // (it gives g_md_done just before it suspends itself, on the other core)
+  while (eTaskGetState(g_md_task) != eSuspended)
+    vTaskDelay(1);
   vTaskDeleteWithCaps(g_md_task);
   g_md_task = nullptr;
 }
@@ -755,15 +758,20 @@ void *plat_mmap(unsigned long addr, size_t size, int need_exec, int is_fixed) {
   return heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
+// (grown memory reads as zeros, as mremap() gives: past the end of a ROM)
 void *plat_mremap(void *ptr, size_t oldsize, size_t newsize) {
   if (ptr && ptr == g_rom_in_arena) {
     if (newsize <= Tab5Emu::get().rom_arena_size() && !g_tcache_in_arena) {
+      if (newsize > oldsize)
+        memset(g_rom_in_arena + oldsize, 0, newsize - oldsize);
       g_rom_bytes = newsize;
       return ptr;
     }
-    void *p = heap_caps_malloc(newsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    auto *p = static_cast<uint8_t *>(heap_caps_malloc(newsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (p) {
       memcpy(p, ptr, std::min(oldsize, newsize));
+      if (newsize > oldsize)
+        memset(p + oldsize, 0, newsize - oldsize);
       g_rom_in_arena = nullptr;
     }
     return p;
@@ -832,7 +840,11 @@ bool init_32x(const std::string &rom_path) {
     fmt::print("32x: no memory for the core\n");
     return false;
   }
-  if (pd_load(rom_path.c_str())) {
+  // the recompiler's code cache now, while a failure can still end the load
+  // (the core asks for it once the game turns the 32X on, and goes on with
+  // none: it would write code at address 0)
+  if (pd_load(rom_path.c_str()) || !plat_mem_get_for_drc(DRC_TCACHE_SIZE)) {
+    fmt::print("32x: can't start '{}'\n", rom_path);
     pd_deinit();
     return false;
   }
@@ -853,7 +865,11 @@ bool init_32x(const std::string &rom_path) {
   g_frames = 0;
   g_perf_log.clear();
   reset_frame_time();
-  if (!start_sh2_task() || !start_md_task())
+  // the md task without the sh2 task runs both on core 1; the sh2 task alone
+  // would leave the 68000 on the main task under it on core 0, waiting for it
+  if (start_sh2_task() && !start_md_task())
+    stop_sh2_task();
+  if (!g_sh2_task || !g_md_task)
     fmt::print("32x: one core (sh2 task {}, md task {})\n", g_sh2_task != nullptr, g_md_task != nullptr);
   g_initialized = true;
 #if PD_PROFILE

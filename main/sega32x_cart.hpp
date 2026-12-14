@@ -43,7 +43,7 @@ public:
   }
   void init() {
 #if defined(ENABLE_32X)
-    init_32x(get_rom_filename()); // the core reads the ROM file itself
+    started_ = init_32x(get_rom_filename()); // the core reads the ROM file itself
     set_32x_run_ahead(AppSettings::get().game_flag(get_rom_filename(), GAME_FLAG_32X_RUN_AHEAD));
 #endif
   }
@@ -54,6 +54,10 @@ public:
   }
   bool run() override {
 #if defined(ENABLE_32X)
+    if (!started_) { // (the reason is in the log): back to the launcher
+      running_ = false;
+      return false;
+    }
     run_32x_rom();
 #endif
     return Cart::run();
@@ -64,6 +68,7 @@ public:
 #endif
 
 protected:
+  bool started_ = false;
   static constexpr size_t WIDTH = 320;
   static constexpr size_t HEIGHT = 224;
   void set_original_video_setting() override { display_original(WIDTH, HEIGHT); }

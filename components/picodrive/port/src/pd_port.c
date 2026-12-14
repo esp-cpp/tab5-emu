@@ -6,7 +6,7 @@
 
 #include <pico/pico_int.h>
 
-static int pd_width = 320, pd_height = 224, pd_start_line = 8;
+static int pd_width = 320, pd_height = 224;
 static int16_t pd_sound[2 * 2048];
 static pd_audio_cb pd_audio;
 static int pd_loaded;
@@ -35,7 +35,6 @@ void ogg_stop_play(void) {}
 void ogg_update(s32 *buffer, int length, int stereo) {}
 
 void emu_video_mode_change(int start_line, int line_count, int start_col, int col_count) {
-  pd_start_line = start_line;
   pd_height = line_count;
   pd_width = col_count;
 }
@@ -43,8 +42,10 @@ void emu_video_mode_change(int start_line, int line_count, int start_col, int co
 void emu_32x_startup(void) {
   // the 32X renderer composes both layers into the RGB565 frame in one pass,
   // the MD layer kept as palette indices (PicoDrive's RGB mode converts every
-  // MD line to RGB first, then overlays the 32X layer: twice the pixel work)
-  PicoDrawSetOutFormat(PDF_8BIT, 0);
+  // MD line to RGB first, then overlays the 32X layer: twice the pixel work).
+  // Also called when the 32X turns off (Pico32xShutdown(): ADEN cleared, or a
+  // state from before the 32X started): the MD layer alone is RGB again then
+  PicoDrawSetOutFormat((PicoIn.AHW & PAHW_32X) ? PDF_8BIT : PDF_RGB555, 0);
 }
 
 static void pd_write_sound(int len) {
@@ -71,6 +72,8 @@ int pd_load(const char *path) {
   enum media_type_e type = PicoLoadMedia(path, NULL, 0, NULL, NULL, NULL, NULL);
   if (type != PM_MD_CART) {
     printf("pd: can't load %s (%d)\n", path, type);
+    if (type > 0) // inserted, as another system's media: pd_deinit() unloads it
+      pd_loaded = 1;
     return -1;
   }
   PicoDrawSetOutFormat(PDF_RGB555, 0);
@@ -89,8 +92,13 @@ int pd_is_pal(void) { return Pico.m.pal; }
 void pd_run_frame(uint16_t pad, uint16_t *frame) {
   PicoIn.pad[0] = pad;
   PicoIn.skipFrame = frame == NULL;
-  if (frame) // drawn lines land at the top of the frame
-    PicoDrawSetOutBuf(frame - pd_start_line * PD_MAX_WIDTH, PD_MAX_WIDTH * 2);
+  // drawn lines land at the top of the frame: PicoFrameStart() starts at line
+  // 8 of the buffer in 224-line mode, 0 in 240-line mode. Taken from the VDP
+  // as this frame will see it (emu_video_mode_change() reports a switch only
+  // from inside the frame: a stale offset draws the first frame after a 224
+  // -> 240 switch 8 lines above the buffer)
+  if (frame)
+    PicoDrawSetOutBuf(frame - ((Pico.video.reg[1] & 8) ? 0 : 8) * PD_MAX_WIDTH, PD_MAX_WIDTH * 2);
   PicoFrame();
 }
 
