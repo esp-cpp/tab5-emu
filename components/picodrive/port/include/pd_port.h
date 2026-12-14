@@ -53,6 +53,11 @@ void pd_par_stop(void);
 int pd_par_work(void);
 int pd_par_pending(void);
 void pd_par_kick(void);
+/// How far (scanlines) the SH-2 thread may run ahead of the 68000; 0 for the
+/// default (2 lines). More is faster where the 68000 side has long work at a
+/// time (the frame's end), but the 68000's writes and the vblank then reach
+/// the SH-2s up to that late: games with tight handshakes may misbehave.
+void pd_par_set_ahead(int lines);
 
 #ifdef __cplusplus
 }

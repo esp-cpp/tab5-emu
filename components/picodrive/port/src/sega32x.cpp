@@ -935,6 +935,13 @@ bool save_32x(std::string_view save_path) {
 
 uint32_t frames_32x() { return g_frames; }
 
+void set_32x_run_ahead(bool on) {
+  // (the 16000 m68k cycles measured: Star Wars Arcade 39 -> 43 fps)
+  constexpr int RUN_AHEAD_LINES = 33;
+  pd_par_set_ahead(on ? RUN_AHEAD_LINES : 0);
+  fmt::print("32x: run-ahead {}\n", on ? "on" : "off");
+}
+
 std::span<uint8_t> get_32x_video_buffer() {
   if (!g_initialized || !g_last_frame)
     return {};

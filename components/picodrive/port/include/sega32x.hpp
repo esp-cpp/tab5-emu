@@ -17,3 +17,6 @@ void deinit_32x();
 uint32_t frames_32x();
 /// The last presented frame (RGB565, 320 pixels per row)
 std::span<uint8_t> get_32x_video_buffer();
+/// Let the SH-2s run further ahead of the 68000 (faster, timing less exact;
+/// see pd_par_set_ahead); takes effect right away
+void set_32x_run_ahead(bool on);

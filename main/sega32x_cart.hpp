@@ -44,6 +44,7 @@ public:
   void init() {
 #if defined(ENABLE_32X)
     init_32x(get_rom_filename()); // the core reads the ROM file itself
+    set_32x_run_ahead(AppSettings::get().game_flag(get_rom_filename(), GAME_FLAG_32X_RUN_AHEAD));
 #endif
   }
   void deinit() {

@@ -52,8 +52,43 @@ struct SettingsV2 {
   }
 };
 
+/// Per-game options, bits of SettingsV3::game_flags
+enum GameFlag : uint8_t {
+  GAME_FLAG_32X_RUN_AHEAD = 1 << 0, ///< the 32X's SH-2s may run further ahead (faster, timing less exact)
+};
+
+/// Version 3: per-game option flags.
+struct SettingsV3 {
+  static constexpr uint32_t VERSION = 3;
+  uint8_t volume{60};
+  bool muted{false};
+  uint8_t brightness{80};
+  uint8_t video_setting{1};
+  bool resume_last_save{true};
+  std::string last_rom;
+  std::map<std::string, uint8_t> last_slot;
+  std::map<std::string, uint16_t> touch_move;
+  std::map<std::string, uint16_t> touch_look;
+  /// rom_path -> GameFlag bits (absent: none)
+  std::map<std::string, uint8_t> game_flags;
+
+  static SettingsV3 migrate(const SettingsV2 &v2) {
+    SettingsV3 s;
+    s.volume = v2.volume;
+    s.muted = v2.muted;
+    s.brightness = v2.brightness;
+    s.video_setting = v2.video_setting;
+    s.resume_last_save = v2.resume_last_save;
+    s.last_rom = v2.last_rom;
+    s.last_slot = v2.last_slot;
+    s.touch_move = v2.touch_move;
+    s.touch_look = v2.touch_look;
+    return s;
+  }
+};
+
 /// The current settings version.
-using Settings = SettingsV2;
+using Settings = SettingsV3;
 
 /// The settings file and an in-RAM copy of it. Changes are made in RAM
 /// (modify()) and written when save() is called; the launcher calls save()
@@ -107,11 +142,15 @@ public:
   std::pair<int, int> touch_sensitivity(const std::string &rom_path) const;
   void set_touch_sensitivity(const std::string &rom_path, int move_percent, int look_percent);
 
+  /// Whether `flag` (a GameFlag) is set for `rom_path`
+  bool game_flag(const std::string &rom_path, uint8_t flag) const;
+  void set_game_flag(const std::string &rom_path, uint8_t flag, bool on);
+
 protected:
   AppSettings() = default;
   static bool same(const Settings &a, const Settings &b);
 
-  using Store = espp::PersistentData<SettingsV2, SettingsV1>;
+  using Store = espp::PersistentData<SettingsV3, SettingsV2, SettingsV1>;
   mutable std::mutex mutex_;
   std::unique_ptr<Store> data_;
   Settings fallback_{}; ///< used when init() was not called (no SD card)

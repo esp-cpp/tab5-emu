@@ -21,6 +21,10 @@
 #include "tab5-emu.hpp"
 #include "touch_gamepads.hpp"
 
+#if defined(ENABLE_32X)
+#include "sega32x.hpp"
+#endif
+
 /// This class is the base class for all carts (games / emulator cores).
 /// It provides the following functionality:
 /// - in-game pause menu (resume / reset / save / load / quit)
@@ -71,6 +75,7 @@ public:
         .console_key = console_info(console_of(info_.platform)).key,
         .rom_path = get_rom_filename(),
         .touch_sticks = has_touch_sticks(info_.platform),
+        .game_settings = game_settings_for(info_),
         .log_level = espp::Logger::Verbosity::WARN});
 
     std::error_code ec;
@@ -347,6 +352,27 @@ protected:
   /// Whether the game's touch controls have sticks (the pause menu offers
   /// their sensitivities)
   static bool has_touch_sticks(Emulator platform) { return platform == Emulator::JEDI_KNIGHT; }
+
+  /// A console's own rows in the pause menu (kept per game)
+  static std::vector<emu_ui::Row> game_settings_for(const RomInfo &info) {
+    std::vector<emu_ui::Row> rows;
+#if defined(ENABLE_32X)
+    if (info.platform == Emulator::SEGA_32X) {
+      const std::string rom = info.rom_path;
+      rows.push_back({.label = "32X run-ahead",
+                      .kind = emu_ui::Row::Kind::TOGGLE,
+                      .get = [rom] { return AppSettings::get().game_flag(rom, GAME_FLAG_32X_RUN_AHEAD) ? 1 : 0; },
+                      .set =
+                          [rom](int v) {
+                            AppSettings::get().set_game_flag(rom, GAME_FLAG_32X_RUN_AHEAD, v != 0);
+                            set_32x_run_ahead(v != 0);
+                          },
+                      .note = [] { return std::string("Faster; less exact timing: off if the game misbehaves"); },
+                      .symbol = LV_SYMBOL_CHARGE});
+    }
+#endif
+    return rows;
+  }
 
   virtual std::string get_save_extension() const { return ".sav"; }
   std::string get_screenshot_extension() const { return ".bin"; }

@@ -115,6 +115,7 @@ void pd_par_start(void) { p32x_par_start(); }
 void pd_par_stop(void) { p32x_par_stop(); }
 int pd_par_work(void) { return p32x_par_work(); }
 int pd_par_pending(void) { return p32x_par_pending(); }
+void pd_par_set_ahead(int lines) { p32x_par_set_ahead(lines > 0 ? lines * 488 : 0); }
 void plat_sh2_thread_kick(void) { pd_par_kick(); }
 #else
 int pd_par_available(void) { return 0; }
@@ -122,6 +123,7 @@ void pd_par_start(void) {}
 void pd_par_stop(void) {}
 int pd_par_work(void) { return 0; }
 int pd_par_pending(void) { return 0; }
+void pd_par_set_ahead(int lines) { (void)lines; }
 #endif
 
 #ifdef PD_SH2_STATS
