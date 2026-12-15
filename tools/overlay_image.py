@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Store the game cores' code overlay in flash and check that nothing else
-uses it (builds that execute from flash; see components/tab5-emu/overlay.ld).
+"""Write the game cores' code overlay to core files for the SD card and check
+that nothing else uses it (builds that execute from flash; see
+components/tab5-emu/overlay.ld).
 
-usage: overlay_image.py <app.elf> <app.map> [--report]
+usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--report]
 
-1. Each overlay member .tab5_ovl.<core> (linked at the shared PSRAM address)
-   is copied into its slot in .flash.tab5_ovl_store (symbol
-   _tab5_ovl_<core>_lma) and changed to NOBITS, so elf2image leaves the PSRAM
-   sections out of the image; likewise .tab5_res (resident PSRAM code,
-   _tab5_res_lma). Running it again is harmless.
+1. Each overlay member .tab5_ovl.<core> (linked at the shared PSRAM address,
+   or TPM's own) is written to <dir>/<core>.bin and changed to NOBITS, so
+   elf2image leaves the PSRAM sections out of the image; .tab5_res (resident
+   PSRAM code) is copied into its slot in .flash.tab5_ovl_store
+   (_tab5_res_lma) instead. A core file is a 512-byte header (magic
+   TAB5CORE, format, header size, the ELF's SHA-256 -- the app's
+   app_elf_sha256, which elf2image takes from this script's output --, link
+   address, size, CRC-32 of the code, core name) and the linked bytes; it
+   fits only this link, and src/overlay.c refuses any other. <dir>/cores.json
+   lists them and the card folder they go in (cores/<first 8 hex digits of
+   the SHA-256>/). Running it again is harmless (it rewrites the same files).
 2. Checks, which fail the build: code that is not in the overlay must not
    reach into it, because only one core's code is there at a time (or none):
    - no boot-time constructor (.flash.init_array) points into the overlay;
@@ -28,7 +35,11 @@ usage: overlay_image.py <app.elf> <app.map> [--report]
    --report prints the allowed references too.
 """
 import bisect
+import hashlib
+import json
+import os
 import re
+import zlib
 import shutil
 import struct
 import subprocess
@@ -42,6 +53,9 @@ CART_FILES = ("libmain.a(main.cpp.obj)",)
 
 elf_path, map_path = sys.argv[1], sys.argv[2]
 report = "--report" in sys.argv[3:]
+cores_dir = next((a.split("=", 1)[1] for a in sys.argv[3:] if a.startswith("--cores=")), None)
+if not cores_dir:
+    sys.exit("overlay_image: --cores=<dir> is missing")
 elf = bytearray(open(elf_path, "rb").read())
 (shoff,) = struct.unpack_from("<I", elf, 0x20)
 shentsize, shnum, shstrndx = struct.unpack_from("<HHH", elf, 0x2E)
@@ -100,22 +114,32 @@ def slot_of(name):
     return "_tab5_res_lma" if name == ".tab5_res" else f"_tab5_ovl_{name[len('.tab5_ovl.'):]}_lma"
 
 
-stored = 0
+stored, changed = 0, False
+core_code = {}  # core -> (link address, linked bytes)
 for i, name in enumerate(names):
-    if not (name.startswith(".tab5_ovl.") or name == ".tab5_res") or secs[i][1] != SHT_PROGBITS:
+    if not (name.startswith(".tab5_ovl.") or name == ".tab5_res"):
         continue
-    core = name[len(".tab5_ovl.") :] if name != ".tab5_res" else "resident PSRAM code"
     size = secs[i][5]
-    if size:
+    if name != ".tab5_res":
+        # (a NOBITS member's bytes are still in the file: this script only
+        # changes the section type)
+        core_code[name[len(".tab5_ovl.") :]] = (secs[i][3], bytes(elf[secs[i][4] : secs[i][4] + size]))
+    if secs[i][1] != SHT_PROGBITS:
+        continue
+    if size and name == ".tab5_res":
         lma = sym(slot_of(name))
         hi, foff = holder(lma)
         if hi is None or names[hi] != ".flash.tab5_ovl_store" or lma + size > secs[hi][3] + secs[hi][5]:
-            sys.exit(f"overlay_image: the {core} slot at {lma:#x} is not inside .flash.tab5_ovl_store")
+            sys.exit(f"overlay_image: the resident PSRAM code's slot at {lma:#x} is not inside .flash.tab5_ovl_store")
         elf[foff : foff + size] = elf[secs[i][4] : secs[i][4] + size]
         stored += size
     struct.pack_into("<I", elf, shoff + i * shentsize + 4, SHT_NOBITS)
     secs[i][1] = SHT_NOBITS
+    changed = True
 res_i = names.index(".tab5_res") if ".tab5_res" in names else None
+unknown = [c for c in core_code if c not in CORES]
+if unknown:
+    sys.exit(f"overlay_image: overlay members {', '.join(unknown)} are not in CORES (this script)")
 
 
 def section_bytes(i):
@@ -130,11 +154,36 @@ def section_bytes(i):
     return None
 
 
-if stored:
+if changed:
     open(elf_path, "wb").write(elf)
-    print(f"overlay_image: {stored // 1024} KB of core code stored in flash; overlay {ovl_start:#x}-{ovl_end:#x} "
-          f"({(ovl_end - ovl_start) // 1024} KB of PSRAM); TPM {dyn_start:#x}-{dyn_end:#x} "
-          f"({(dyn_end - dyn_start) // 1024} KB, mapped while it runs)")
+
+# the core files: they fit only the firmware this ELF becomes, which
+# elf2image stamps with the ELF file's SHA-256 (esp_app_desc_t::app_elf_sha256)
+CORE_HEADER_SIZE = 512
+elf_sha256 = hashlib.sha256(bytes(elf)).digest()
+card_dir = f"cores/{elf_sha256[:4].hex()}"
+os.makedirs(cores_dir, exist_ok=True)
+for f in os.listdir(cores_dir):
+    if f.endswith(".bin") or f == "cores.json":
+        os.remove(os.path.join(cores_dir, f))
+listing = []
+for core in CORES:
+    # (an empty member may have no section: its file then holds no code)
+    address, code = core_code.get(core, (dyn_start if core == "tpm" else ovl_start, b""))
+    crc = zlib.crc32(code)
+    header = struct.pack("<8sII32sIII16s", b"TAB5CORE", 1, CORE_HEADER_SIZE, elf_sha256, address, len(code), crc,
+                         core.encode())
+    with open(os.path.join(cores_dir, f"{core}.bin"), "wb") as f:
+        f.write(header.ljust(CORE_HEADER_SIZE, b"\0") + code)
+    listing.append({"core": core, "file": f"{core}.bin", "address": f"{address:#x}", "size": len(code),
+                    "crc32": f"{crc:08x}"})
+json.dump({"elf_sha256": elf_sha256.hex(), "card_dir": card_dir, "files": listing},
+          open(os.path.join(cores_dir, "cores.json"), "w"), indent=2)
+total = sum(len(c) for _, c in core_code.values())
+print(f"overlay_image: {total // 1024} KB of core code in {len(CORES)} core files ({cores_dir} -> /sdcard/{card_dir}); "
+      f"{stored // 1024} KB of resident PSRAM code stored in flash; overlay {ovl_start:#x}-{ovl_end:#x} "
+      f"({(ovl_end - ovl_start) // 1024} KB of PSRAM); TPM {dyn_start:#x}-{dyn_end:#x} "
+      f"({(dyn_end - dyn_start) // 1024} KB, mapped while it runs)")
 
 # input sections from the map: (start, size, file, section name), and its
 # cross-reference table: demangled symbol -> the files that reference it

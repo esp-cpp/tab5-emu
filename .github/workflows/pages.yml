@@ -102,6 +102,16 @@ jobs:
           if struct.unpack_from("<I", desc, 0)[0] != 0xABCD5432:
               sys.exit(app["path"] + " has no app description")
           text = lambda o, n: desc[o:o + n].split(b"\0")[0].decode()
+          # the game cores' files the app loads from the SD card (cores/ in
+          # the artifact: tools/overlay_image.py), for the console to copy
+          cores = None
+          cores_json = os.path.join(fw, "cores", "cores.json")
+          if os.path.isfile(cores_json):
+              c = json.load(open(cores_json))
+              if desc[0x90:0x90 + 32].hex() != c["elf_sha256"]:
+                  sys.exit("cores/ is not the app's build")
+              cores = {"card_dir": c["card_dir"], "elf_sha256": c["elf_sha256"],
+                       "files": [{"path": "cores/" + f["file"], "size": f["size"]} for f in c["files"]]}
           manifest = {
               "version": text(16, 32),
               "project": text(48, 32),
@@ -112,13 +122,15 @@ jobs:
                       "recompiled from your own disc. Flash your own build's files to keep it.",
               "files": files,
           }
+          if cores:
+              manifest["cores"] = cores
           json.dump(manifest, open(os.path.join(fw, "manifest.json"), "w"), indent=2)
           print(json.dumps(manifest, indent=2))
           EOF
           # publish only the images the manifest names
           keep=$(python3 -c "import json,sys; print(' '.join(f['path'] for f in json.load(open(sys.argv[1]))['files']))" "$fw/manifest.json")
           for f in "$fw"/*; do
-            case " $keep manifest.json " in *" $(basename "$f") "*) ;; *) rm -f "$f" ;; esac
+            case " $keep manifest.json cores " in *" $(basename "$f") "*) ;; *) rm -rf "$f" ;; esac
           done
           ls -la "$fw"
       - uses: actions/configure-pages@v5

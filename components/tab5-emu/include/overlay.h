@@ -7,16 +7,19 @@ extern "C" {
 #endif
 
 /// Make a game core's code runnable: in builds that execute from flash, the
-/// cores share one PSRAM code overlay (overlay.ld) and this copies the named
-/// core's code into it (if it is not the one there already) and, on the
-/// core's first load, runs its static constructors. Call it before any of
+/// cores share one PSRAM code overlay (overlay.ld) and this reads the named
+/// core's code into it from its file on the SD card (if it is not the one
+/// there already) and, on the core's first load, runs its static
+/// constructors. The files are /sdcard/cores/<the first 8 hex digits of the
+/// app's ELF SHA-256>/<core>.bin, written by the build (build/cores/): one
+/// that is missing, damaged or made by another build fails the load (logged). Call it before any of
 /// the core's code runs (its cart's constructor) and only while no other
 /// core's code runs. With XIP from PSRAM every core is always there and this
 /// does nothing.
 ///
 /// `core` is the overlay member's name: gba, snes, genesis, doom, nes, gbc,
-/// sms, msx, pico8, jk, darkforces, mgs, scummvm or tpm. Returns false for
-/// any other name.
+/// sms, msx, pico8, jk, darkforces, mgs, scummvm, picodrive or tpm. Returns
+/// false for any other name.
 ///
 /// TPM's code (3 MB) has a range of its own instead (overlay.ld): loading it
 /// takes that much of the PSRAM heap and maps it there, until
@@ -27,6 +30,10 @@ bool tab5_overlay_load(const char *core);
 /// for the others, or when it is not loaded). Only while none of its code
 /// runs.
 void tab5_overlay_release(const char *core);
+
+/// Log how many of the core files this firmware needs are on the card (and
+/// what is wrong with the others). Nothing with XIP from PSRAM.
+void tab5_overlay_report(void);
 
 /// The core whose code is in the overlay now ("" for none; always "" with XIP
 /// from PSRAM).

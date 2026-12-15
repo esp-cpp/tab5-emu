@@ -111,13 +111,17 @@ extern "C" void app_main(void) {
     logger.warn("This may happen if the SD card is not inserted.");
   }
   internal_free_log("initialize_sdcard");
+  // the game cores' code is on the card (components/tab5-emu/src/overlay.c)
+  tab5_overlay_report();
 
 #if defined(ENABLE_SCUMMVM)
   // now, while the PSRAM heap is empty: its long-lived allocations sit at
   // the start instead of between the big blocks the games want
-  // (its code is part of the cores' overlay: load it for this)
-  tab5_overlay_load("scummvm");
-  scummvm_prepare();
+  // (its code is part of the cores' overlay: load it for this; without its
+  // core file a game's start does it)
+  if (tab5_overlay_load("scummvm")) {
+    scummvm_prepare();
+  }
 #endif
 
   if (!emu.initialize_audio()) {

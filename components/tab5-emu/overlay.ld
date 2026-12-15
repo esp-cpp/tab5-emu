@@ -2,9 +2,9 @@
  * CONFIG_SPIRAM_XIP_FROM_PSRAM): code from flash is slow, and a copy of all
  * of it in PSRAM (what XIP from PSRAM does) costs over 12 MB. Only one game
  * runs at a time, so every core's code is linked at the same PSRAM address
- * and the one a game needs is copied there when it launches
- * (src/overlay.c, tab5_overlay_load()); the PSRAM this costs is the largest
- * core's code.
+ * and the one a game needs is read there from its file on the SD card when
+ * it launches (src/overlay.c, tab5_overlay_load()); the PSRAM this costs is
+ * the largest core's code.
  *
  * tools/bss_to_psram.py --overlay=<core> renames a core archive's code
  * (.text*) to .tab5_ovl.<core>* and its static constructors (.init_array) to
@@ -12,12 +12,13 @@
  * boot. Shared template code stays in flash (see the script).
  *
  * Linked bytes: the bootloader can only load an image's flash and internal
- * RAM segments, so tools/overlay_image.py (after linking) copies each
- * overlay member's (and .tab5_res's) linked, relocated bytes into its slot of
- * .flash.tab5_ovl_store (below,
- * part of the image's rodata segment, so the boot-time SHA-256 covers it) and
- * marks the member NOBITS, and checks that nothing outside a core calls into
- * the overlay.
+ * RAM segments, so tools/overlay_image.py (after linking) writes each overlay
+ * member's linked, relocated bytes to a core file (build/cores/<core>.bin,
+ * which goes to /sdcard/cores/<the app's ELF SHA-256>/ on the card: it only
+ * fits this one link) and copies .tab5_res's into its slot of
+ * .flash.tab5_ovl_store (below, part of the image's rodata segment, so the
+ * boot-time SHA-256 covers it), marks those sections NOBITS, and checks that
+ * nothing outside a core calls into the overlay.
  *
  * NOCROSSREFS: a link error if one core's code references another's. The
  * OVERLAY must be the last allocated output section in ext_ram_seg (a
@@ -79,8 +80,9 @@ SECTIONS
     _tab5_dyn_end = ABSOLUTE(.);
   } > tab5_dyn_seg
 
-  /* Flash: each core's constructor table, then a slot per core for its code
-   * (filled after linking). Directly after .flash.tdata, in the same rodata
+  /* Flash: .tab5_res's slot (filled after linking), then each core's
+   * constructor table (the cores' code is on the SD card). Directly after
+   * .flash.tdata, in the same rodata
    * segment of the image (.flash.tbss does not advance the location). The
    * BYTE() makes the section PROGBITS; it must not be aligned itself (the
    * gap would break the assert below). */
@@ -119,21 +121,6 @@ SECTIONS
     KEEP(*(.tab5_ovl_ctors.picodrive .tab5_ovl_ctors.picodrive.*)) _tab5_ovl_ctors_picodrive_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_tpm_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.tpm .tab5_ovl_ctors.tpm.*)) _tab5_ovl_ctors_tpm_end = ABSOLUTE(.);
-    . = ALIGN(16); _tab5_ovl_gba_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.gba);
-    . = ALIGN(16); _tab5_ovl_snes_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.snes);
-    . = ALIGN(16); _tab5_ovl_genesis_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.genesis);
-    . = ALIGN(16); _tab5_ovl_doom_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.doom);
-    . = ALIGN(16); _tab5_ovl_nes_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.nes);
-    . = ALIGN(16); _tab5_ovl_gbc_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.gbc);
-    . = ALIGN(16); _tab5_ovl_sms_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.sms);
-    . = ALIGN(16); _tab5_ovl_msx_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.msx);
-    . = ALIGN(16); _tab5_ovl_pico8_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.pico8);
-    . = ALIGN(16); _tab5_ovl_jk_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.jk);
-    . = ALIGN(16); _tab5_ovl_darkforces_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.darkforces);
-    . = ALIGN(16); _tab5_ovl_mgs_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.mgs);
-    . = ALIGN(16); _tab5_ovl_scummvm_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.scummvm);
-    . = ALIGN(16); _tab5_ovl_picodrive_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.picodrive);
-    . = ALIGN(16); _tab5_ovl_tpm_lma = ABSOLUTE(.); . += SIZEOF(.tab5_ovl.tpm);
     . = ALIGN(16);
     _tab5_ovl_store_end = ABSOLUTE(.);
   } > flash_rodata_seg

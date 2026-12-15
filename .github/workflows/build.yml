@@ -45,6 +45,9 @@ jobs:
     - name: Zip up firmware binaries
       run: |
         zip -j -r firmware-binaries.zip build/tab5-emu.bin build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/ota_data_initial.bin build/updater/tab5-emu-updater.bin build/flash_args build/flasher_args.json
+        # and the game cores' files for the SD card (cores/: their code runs
+        # from the card, see components/tab5-emu/overlay.ld), as a folder
+        (cd build && zip -r ../firmware-binaries.zip cores)
 
     - name: Upload Build Outputs
       uses: actions/upload-artifact@v4
