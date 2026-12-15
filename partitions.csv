@@ -4,9 +4,10 @@
 # into: it takes the new emulator image over USB, writes ota_0 and boots it.
 # With rollback on, an emulator image that resets before marking itself valid
 # falls back to the updater.
-# Sizes: the emulator with every core and the TPM engine is ~13.8 MB; the
-# updater is ~0.5 MB, so 14M / 1M (changing them needs a serial flash: an OTA
-# update cannot move partitions).
+# Sizes: the emulator is ~3 MB since its game cores' code moved to the SD
+# card (it was ~13.8 MB with every core in it); the updater is ~0.5 MB. 14M /
+# 1M leaves room to grow (changing them needs a serial flash: an OTA update
+# cannot move partitions).
 nvs,      data, nvs,      0xa000,  0x6000
 otadata,  data, ota,      ,        0x2000
 phy_init, data, phy,      ,        0x1000

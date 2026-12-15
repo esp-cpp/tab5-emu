@@ -18,6 +18,15 @@ bool tab5_overlay_load(const char *core) {
 
 const char *tab5_overlay_loaded(void) { return ""; }
 
+const char *tab5_overlay_error(void) { return ""; }
+
+int tab5_overlay_core_files(char *dir, unsigned dir_size) {
+  if (dir_size) {
+    dir[0] = '\0';
+  }
+  return 0;
+}
+
 void tab5_overlay_release(const char *core) { (void)core; }
 
 void tab5_overlay_report(void) {}
@@ -25,6 +34,7 @@ void tab5_overlay_report(void) {}
 #else
 
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -37,6 +47,25 @@ void tab5_overlay_report(void) {}
 #include "esp_timer.h"
 
 static const char *TAG = "overlay";
+
+// why the last load failed, for the launcher and the USB link (logged too)
+static char s_error[256];
+
+static void fail(const char *core, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(s_error, sizeof s_error, fmt, ap);
+  va_end(ap);
+  ESP_LOGE(TAG, "%s: %s", core, s_error);
+}
+
+// a path on the card as the player sees it: from the card's root
+static const char *on_card(const char *path) {
+  return strncmp(path, "/sdcard/", 8) == 0 ? path + 8 : path;
+}
+
+// (what fixes a missing core file, or another build's)
+#define COPY_HINT " An update with emulink or the web console copies this firmware's core files there."
 
 typedef void (*ctor_fn)(void);
 
@@ -143,6 +172,8 @@ static void core_path(char *out, size_t n, const char *core) {
   snprintf(out, n, "%s/%s.bin", dir, core);
 }
 
+static const char k_other_build[] = "made for another firmware build";
+
 // why a header does not fit this firmware's member, or NULL
 static const char *header_problem(const core_header_t *h, const member_t *m) {
   if (memcmp(h->magic, CORE_MAGIC, sizeof h->magic) != 0) {
@@ -152,7 +183,7 @@ static const char *header_problem(const core_header_t *h, const member_t *m) {
     return "a core file of another format";
   }
   if (memcmp(h->elf_sha256, esp_app_get_description()->app_elf_sha256, sizeof h->elf_sha256) != 0) {
-    return "made for another firmware build";
+    return k_other_build;
   }
   if (strncmp(h->name, m->name, sizeof h->name) != 0) {
     return "another core's file";
@@ -169,12 +200,13 @@ static int open_core(const member_t *m, core_header_t *h, char *path, size_t pat
   core_path(path, path_size, m->name);
   const int fd = open(path, O_RDONLY);
   if (fd < 0) {
-    ESP_LOGE(TAG, "%s: no core file %s", m->name, path);
+    fail(m->name, "Its core file, %s, is not on the SD card." COPY_HINT, on_card(path));
     return -1;
   }
   const char *problem = read(fd, h, CORE_HEADER_SIZE) == CORE_HEADER_SIZE ? header_problem(h, m) : "too short";
   if (problem) {
-    ESP_LOGE(TAG, "%s: %s is %s", m->name, path, problem);
+    fail(m->name, "Its core file, %s, is %s.%s", on_card(path), problem,
+         problem == k_other_build ? COPY_HINT : "");
     close(fd);
     return -1;
   }
@@ -187,7 +219,7 @@ static bool read_core(const member_t *m, uint8_t *dst, size_t span, int64_t *rea
   char path[64];
   core_header_t *h = heap_caps_aligned_alloc(64, CORE_HEADER_SIZE, MALLOC_CAP_DMA);
   if (!h) {
-    ESP_LOGE(TAG, "%s: no memory for the core file's header", m->name);
+    fail(m->name, "No memory to read its core file.");
     return false;
   }
   const int fd = open_core(m, h, path, sizeof path);
@@ -218,14 +250,17 @@ static bool read_core(const member_t *m, uint8_t *dst, size_t span, int64_t *rea
                                  ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   const int64_t t1 = esp_timer_get_time();
   if (done != m->size) {
-    ESP_LOGE(TAG, "%s: %s: read %u of %u bytes", m->name, path, (unsigned)done, (unsigned)m->size);
+    fail(m->name, "Its core file, %s, could not be read (%u of %u bytes).", on_card(path), (unsigned)done,
+         (unsigned)m->size);
     return false;
   }
   const uint32_t crc = esp_rom_crc32_le(0, dst, m->size);
   const int64_t t2 = esp_timer_get_time();
   if (crc != crc_expected) {
-    ESP_LOGE(TAG, "%s: %s is damaged (CRC %08lx, its header says %08lx)", m->name, path, (unsigned long)crc,
-             (unsigned long)crc_expected);
+    fail(m->name,
+         "Its core file, %s, is damaged (CRC %08lx, its header says %08lx). Delete it and copy this firmware's "
+         "core files again (emulink or the web console).",
+         on_card(path), (unsigned long)crc, (unsigned long)crc_expected);
     return false;
   }
   *read_us = t1 - t0;
@@ -260,8 +295,8 @@ static bool dyn_load(const member_t *m, int i) {
   const size_t span = dyn_span();
   void *pages = heap_caps_aligned_alloc(DYN_PAGE, span, MALLOC_CAP_SPIRAM);
   if (!pages) {
-    ESP_LOGE(TAG, "%s: no %u KB of PSRAM for its code (largest block %u KB)", m->name, (unsigned)(span / 1024),
-             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    fail(m->name, "No %u KB of PSRAM for its code (the largest block is %u KB).", (unsigned)(span / 1024),
+         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     return false;
   }
   int64_t read_us = 0, crc_us = 0;
@@ -280,7 +315,7 @@ static bool dyn_load(const member_t *m, int i) {
                            MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT, 0, &at);
   }
   if (err != ESP_OK || at != _tab5_dyn_start) {
-    ESP_LOGE(TAG, "%s: could not map its code at %p: %s", m->name, _tab5_dyn_start, esp_err_to_name(err));
+    fail(m->name, "Its code could not be mapped at %p (%s).", _tab5_dyn_start, esp_err_to_name(err));
     if (err == ESP_OK) {
       esp_mmu_unmap(at);
     }
@@ -311,10 +346,11 @@ void tab5_overlay_release(const char *core) {
 }
 
 bool tab5_overlay_load(const char *core) {
+  s_error[0] = '\0';
   member_t m;
   const int i = find(core, &m);
   if (i < 0) {
-    ESP_LOGE(TAG, "no core '%s' in the overlay", core);
+    fail(core, "This firmware has no core '%s'.", core);
     return false;
   }
   if (is_tpm(&m)) {
@@ -325,7 +361,7 @@ bool tab5_overlay_load(const char *core) {
   }
   const size_t capacity = (size_t)(_tab5_ovl_end - _tab5_ovl_start);
   if (m.size > capacity) { // the linker makes the range the largest member's size
-    ESP_LOGE(TAG, "%s: %u bytes of code, more than the overlay's %u", core, (unsigned)m.size, (unsigned)capacity);
+    fail(core, "Its %u bytes of code are more than the overlay's %u.", (unsigned)m.size, (unsigned)capacity);
     return false;
   }
   s_loaded = -1;
@@ -347,6 +383,13 @@ bool tab5_overlay_load(const char *core) {
 
 const char *tab5_overlay_loaded(void) { return s_loaded_name; }
 
+const char *tab5_overlay_error(void) { return s_error; }
+
+int tab5_overlay_core_files(char *dir, unsigned dir_size) {
+  core_dir(dir, dir_size);
+  return N_MEMBERS;
+}
+
 void tab5_overlay_report(void) {
   core_header_t *h = heap_caps_aligned_alloc(64, CORE_HEADER_SIZE, MALLOC_CAP_DMA);
   if (!h) {
@@ -363,6 +406,7 @@ void tab5_overlay_report(void) {
     }
   }
   heap_caps_free(h);
+  s_error[0] = '\0';
   core_dir(path, sizeof path);
   ESP_LOGI(TAG, "%d of %d core files ready in %s", ok, N_MEMBERS, path);
 }

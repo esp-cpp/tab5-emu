@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "overlay.h"
 
@@ -62,7 +63,9 @@ inline const char *overlay_core(Emulator platform) {
   }
 }
 
-inline std::unique_ptr<Cart> make_cart(const RomInfo &info) {
+/// The cart that plays `info`'s game, or nullptr with `error` set to why it
+/// cannot start (a sentence or two for the player).
+inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) {
 #if defined(ENABLE_MGS)
   if (info.platform != Emulator::MGS) {
     mgs::release_arena(); // its 3.8 MB of PSRAM: Jedi Knight needs the room
@@ -81,6 +84,7 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info) {
 #endif
   // its core's code, before the cart's constructor runs any of it
   if (const char *core = overlay_core(info.platform); core && !tab5_overlay_load(core)) {
+    error = tab5_overlay_error();
     return nullptr;
   }
   switch (info.platform) {
@@ -133,6 +137,7 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info) {
     return std::make_unique<ScummvmCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
   default:
+    error = "This firmware has no emulator for it.";
     return nullptr;
   }
 }
