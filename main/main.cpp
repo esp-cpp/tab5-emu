@@ -111,13 +111,17 @@ extern "C" void app_main(void) {
     logger.warn("This may happen if the SD card is not inserted.");
   }
   internal_free_log("initialize_sdcard");
+  // the game cores' code is on the card (components/tab5-emu/src/overlay.c)
+  tab5_overlay_report();
 
 #if defined(ENABLE_SCUMMVM)
   // now, while the PSRAM heap is empty: its long-lived allocations sit at
   // the start instead of between the big blocks the games want
-  // (its code is part of the cores' overlay: load it for this)
-  tab5_overlay_load("scummvm");
-  scummvm_prepare();
+  // (its code is part of the cores' overlay: load it for this; without its
+  // core file a game's start does it)
+  if (tab5_overlay_load("scummvm")) {
+    scummvm_prepare();
+  }
 #endif
 
   if (!emu.initialize_audio()) {
@@ -188,6 +192,19 @@ extern "C" void app_main(void) {
   RemoteControl control(gui, main_queue);
   DevLink devlink({.device_name = "Tab5 Emu", .firmware = esp_app_get_description()->version});
   devlink.register_module(control);
+  {
+    // where this firmware's core files go and which it needs, for the link's
+    // hosts to check the card and copy them there
+    char dir[48];
+    std::vector<std::pair<std::string, uint32_t>> files;
+    const int n = tab5_overlay_core_files(dir, sizeof dir);
+    const char *core;
+    unsigned size;
+    for (int i = 0; i < n && tab5_overlay_core_file(i, &core, &size); i++) {
+      files.emplace_back(std::string(core) + ".bin", size);
+    }
+    control.set_core_files(dir, files);
+  }
   internal_free_log("devlink");
   // up and running: an update that got this far is good (else the bootloader
   // rolls back to the updater on the next reset)
@@ -218,6 +235,9 @@ extern "C" void app_main(void) {
     heap_trace_start(HEAP_TRACE_LEAKS);
   }
 #endif
+
+  // why the last game did not start, for the launcher
+  std::string launch_error;
 
   // main loop
   while (true) {
@@ -278,7 +298,8 @@ extern "C" void app_main(void) {
 
       // Cart handles platform specific code, state management, etc.
       {
-        std::unique_ptr<Cart> cart(make_cart(selected_rom));
+        std::string error;
+        std::unique_ptr<Cart> cart(make_cart(selected_rom, error));
         if (cart) {
           control.set_cart(cart.get());
           // start from the save state this game was last saved to / loaded from
@@ -322,7 +343,11 @@ extern "C" void app_main(void) {
 #endif
           control.set_cart(nullptr);
         } else {
-          logger.error("Failed to create cart!");
+          // shown once the launcher is back, and reported to the USB link
+          // (emulink launch fails with it instead of waiting for the game)
+          launch_error = fmt::format("{} did not start. {}", selected_rom.name, error);
+          logger.error("Failed to create cart! {}", launch_error);
+          control.set_launch_error(launch_error);
         }
       }
     } else {
@@ -382,5 +407,9 @@ extern "C" void app_main(void) {
 
     emu.clear_screen();
     gui.resume();
+    if (!launch_error.empty()) {
+      gui.show_notice(launch_error);
+      launch_error.clear();
+    }
   }
 }

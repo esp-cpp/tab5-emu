@@ -65,6 +65,9 @@
   updater app to roll back to. The web console's **Full flash** also writes
   the bootloader, partition table and updater from the browser, Android
   included.
+- 💾 **Game cores on the SD card**: each emulator's code loads from the card
+  when its game starts, so the firmware is 3 MB and the flash has room for
+  more ([Core files](#core-files-on-the-sd-card)).
 
 ## What it plays
 
@@ -247,7 +250,10 @@ server in between.
 - 🔧 **System**: chip, memory, ESP-IDF, OTA state and the services on the
   link; restart (or into download mode), and **Update firmware**, which
   restarts into the updater and opens the espp OTA console for
-  `build/tab5-emu.bin`.
+  `build/tab5-emu.bin`. **Core files** checks that the running firmware's
+  game core files are on the SD card, and copies them from the published
+  build or from a build's `cores` folder (the Dashboard says when some are
+  missing).
 - 🧰 **Full flash**: writes a whole build through the ROM download mode
   (esptool-js): bootloader, partition table, OTA data, the emulator and its
   updater. The images are the latest main build, which the Pages workflow
@@ -256,7 +262,8 @@ server in between.
   - A Tab5 that no longer starts can be flashed too, without a connection.
   - On Android the port is opened over WebUSB, since Android's Web Serial
     does not list it.
-  - The SD card and NVS are left alone.
+  - NVS is left alone, and so is the SD card, except that the published
+    build's game core files are copied to it once the Tab5 is back.
   - The published build has no Phantom Menace game code, since that is
     recompiled from your own disc: flash your own build to keep it.
 - 📜 **Console**: the log over Web Serial (pick the console's port),
@@ -298,6 +305,8 @@ runs the firmware as it comes.
    Edge, on a desktop or Android). A Tab5 without this firmware yet goes into
    download mode when you hold its BOOT button while resetting it. After the
    first flash, updates can go over USB from the web console or `emulink ota`.
+   Both also put the build's game core files on the SD card
+   ([Core files](#core-files-on-the-sd-card)).
 2. Put your games, their boxart and a `metadata.csv` on a microSD card
    ([SD card layout](#sd-card-layout)). The web console's **Library** tab can
    add games one at a time over USB.
@@ -308,6 +317,8 @@ runs the firmware as it comes.
 ```
 /sdcard/
   metadata.csv                # rom_path, boxart_path, name
+  cores/<build id>/*.bin      # the firmware's game core files (copied by
+                              # emulink ota / cores or the web console)
   boxart/*.jpg                # baseline JPEG, ~400x400
   boxart/consoles/<key>.jpg   # optional per-console art for the launcher
   jk/                         # your Jedi Knight install (copy from CD / GOG)
@@ -383,7 +394,15 @@ git submodule update --init --depth 1 components/scummvm/scummvm
 idf.py set-target esp32p4
 idf.py -C updater build   # once: the updater app, which goes in ota_1
 idf.py build flash monitor
+# the build's game core files, to the SD card (see below)
+(cd tools/emulink && python -m emulink cores ../../build)
 ```
+
+`idf.py flash` writes only the flash: the game cores' code is in
+`build/cores/`, and the firmware loads it from the SD card. `emulink cores`
+copies it there over USB (`emulink ota` does it as part of an update); so
+does the web console's System tab. See
+[Core files](#core-files-on-the-sd-card).
 
 The updater (`updater/`) is what over-USB updates (`tools/emulink`) reboot
 into, and what a bad update rolls back to; with it built first, `idf.py
@@ -515,8 +534,35 @@ docs/PLAN.md        the Jedi Knight plan and history
 `tools/emulink` drives the Tab5 over the USB link from a script: `status`,
 `roms`, `launch`, `press`, `tap`, `screenshot`, `save` / `load`, `ls` /
 `push` / `pull`, `add-rom`, `settings`, `filter`, `drive on|off`, `ota`,
-`coredump`. It needs pyusb (in the ESP-IDF Python environment). The
+`cores`, `coredump`. It needs pyusb (in the ESP-IDF Python environment). The
 screenshots in this README were taken with it.
+
+### Core files on the SD card
+
+Only one game runs at a time, so every emulator core's code is linked at the
+same PSRAM address and the one a game needs is read there when it starts
+([overlay.ld](components/tab5-emu/overlay.ld),
+[overlay.c](components/tab5-emu/src/overlay.c)). That code lives on the SD
+card, not in the firmware image: the image is about 3 MB instead of 14.6, and
+the 14 MB app partition has room for more cores and games.
+
+- **The files:** after linking, `tools/overlay_image.py` writes each core's
+  code to `build/cores/<core>.bin`, with a `cores.json` that lists them. The
+  code calls into the rest of the firmware at that link's addresses, so a
+  file only works with the firmware it was built with. Each file's header has
+  the firmware's ELF SHA-256 and a CRC-32 of the code.
+- **On the card:** `/sdcard/cores/<the first 8 hex digits of the ELF
+  SHA-256>/`. The firmware reads a core's file when one of its games starts
+  (about 14 MB/s: 50-110 ms for most cores, 0.3 s for The Phantom Menace's
+  3 MB) and checks it. A file that is missing, damaged or from another build
+  is refused: the launcher says why, and `emulink launch` fails with the same
+  message.
+- **Getting them there:** `emulink ota build/tab5-emu.bin` copies the files
+  before the update and deletes other builds' folders after it.
+  `emulink cores <build folder>` does the same for the firmware already
+  running (after `idf.py flash`). The web console's System tab, and its Full flash of the
+  published build, do it from the browser. By hand: copy `build/cores/*.bin`
+  to the folder that `emulink status` names as `cores.dir`.
 
 ### USB drive (file transfer)
 

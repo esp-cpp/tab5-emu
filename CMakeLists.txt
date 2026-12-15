@@ -137,11 +137,14 @@ if(NOT CONFIG_SPIRAM_XIP_FROM_PSRAM)
   idf_build_get_property(python PYTHON)
   add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
     COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/ext_ram_data_image.py $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
-    # likewise the game cores' code overlay (components/tab5-emu/overlay.ld),
-    # and check that only the carts reach into it
+    # likewise the resident PSRAM code; the game cores' code overlay
+    # (components/tab5-emu/overlay.ld) goes to core files for the SD card
+    # (build/cores, for /sdcard/cores/<ELF SHA-256 prefix>/; emulink ota
+    # copies them), and check that only the carts reach into it. (Last: the
+    # core files name the SHA-256 of the ELF as it leaves this step.)
     COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/overlay_image.py $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
-            ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map
-    COMMENT "Storing .ext_ram.data and the core code overlay in flash"
+            ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map --cores=${CMAKE_BINARY_DIR}/cores
+    COMMENT "Storing .ext_ram.data in flash, writing the core files"
     VERBATIM)
 endif()
 

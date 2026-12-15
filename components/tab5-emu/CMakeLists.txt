@@ -10,6 +10,7 @@ idf_component_register(
   "esp_psram"
   "esp_driver_ppa"
   "esp_mm"
+  "esp_app_format"
   "hal"
   "lvgl"
   "codec"
