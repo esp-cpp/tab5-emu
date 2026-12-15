@@ -31,8 +31,8 @@ bool tab5_overlay_load(const char *core);
 /// runs.
 void tab5_overlay_release(const char *core);
 
-/// Log how many of the core files this firmware needs are on the card (and
-/// what is wrong with the others). Nothing with XIP from PSRAM.
+/// Log how many of the core files this firmware needs are on the card at
+/// their size (one line; the others named). Nothing with XIP from PSRAM.
 void tab5_overlay_report(void);
 
 /// The core whose code is in the overlay now ("" for none; always "" with XIP
@@ -48,6 +48,10 @@ const char *tab5_overlay_error(void);
 /// hex digits of its ELF SHA-256>) into `dir`, and how many files it needs
 /// there; 0 (and "") with XIP from PSRAM.
 int tab5_overlay_core_files(char *dir, unsigned dir_size);
+
+/// The i-th file this firmware needs there (0 .. tab5_overlay_core_files() - 1):
+/// its core (the file is <core>.bin) and its size in bytes; false past the end.
+bool tab5_overlay_core_file(int i, const char **core, unsigned *file_size);
 
 #ifdef __cplusplus
 }

@@ -27,6 +27,13 @@ int tab5_overlay_core_files(char *dir, unsigned dir_size) {
   return 0;
 }
 
+bool tab5_overlay_core_file(int i, const char **core, unsigned *file_size) {
+  (void)i;
+  (void)core;
+  (void)file_size;
+  return false;
+}
+
 void tab5_overlay_release(const char *core) { (void)core; }
 
 void tab5_overlay_report(void) {}
@@ -36,6 +43,7 @@ void tab5_overlay_report(void) {}
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "esp_app_desc.h"
@@ -108,22 +116,18 @@ static uint16_t s_constructed; // bit per member: its constructors have run
 
 #define N_MEMBERS 15
 
-static member_t member(int i) {
-  const member_t members[N_MEMBERS] = {
-      TAB5_OVL_MEMBER(gba),   TAB5_OVL_MEMBER(snes),  TAB5_OVL_MEMBER(genesis), TAB5_OVL_MEMBER(doom),
-      TAB5_OVL_MEMBER(nes),   TAB5_OVL_MEMBER(gbc),   TAB5_OVL_MEMBER(sms),     TAB5_OVL_MEMBER(msx),
-      TAB5_OVL_MEMBER(pico8), TAB5_OVL_MEMBER(jk),    TAB5_OVL_MEMBER(darkforces), TAB5_OVL_MEMBER(mgs),
-      TAB5_OVL_MEMBER(scummvm), TAB5_OVL_MEMBER(picodrive), TAB5_OVL_MEMBER(tpm),
-  };
-  _Static_assert(N_MEMBERS <= 8 * sizeof(s_constructed), "one bit per member");
-  return members[i];
-}
+static const member_t s_members[N_MEMBERS] = {
+    TAB5_OVL_MEMBER(gba),   TAB5_OVL_MEMBER(snes),  TAB5_OVL_MEMBER(genesis), TAB5_OVL_MEMBER(doom),
+    TAB5_OVL_MEMBER(nes),   TAB5_OVL_MEMBER(gbc),   TAB5_OVL_MEMBER(sms),     TAB5_OVL_MEMBER(msx),
+    TAB5_OVL_MEMBER(pico8), TAB5_OVL_MEMBER(jk),    TAB5_OVL_MEMBER(darkforces), TAB5_OVL_MEMBER(mgs),
+    TAB5_OVL_MEMBER(scummvm), TAB5_OVL_MEMBER(picodrive), TAB5_OVL_MEMBER(tpm),
+};
+_Static_assert(N_MEMBERS <= 8 * sizeof(s_constructed), "one bit per member");
 
 static int find(const char *core, member_t *out) {
   for (int i = 0; i < N_MEMBERS; i++) {
-    const member_t m = member(i);
-    if (strcmp(core, m.name) == 0) {
-      *out = m;
+    if (strcmp(core, s_members[i].name) == 0) {
+      *out = s_members[i];
       return i;
     }
   }
@@ -390,25 +394,37 @@ int tab5_overlay_core_files(char *dir, unsigned dir_size) {
   return N_MEMBERS;
 }
 
-void tab5_overlay_report(void) {
-  core_header_t *h = heap_caps_aligned_alloc(64, CORE_HEADER_SIZE, MALLOC_CAP_DMA);
-  if (!h) {
-    return;
+bool tab5_overlay_core_file(int i, const char **core, unsigned *file_size) {
+  if (i < 0 || i >= N_MEMBERS) {
+    return false;
   }
-  char path[64];
+  *core = s_members[i].name;
+  *file_size = CORE_HEADER_SIZE + (unsigned)s_members[i].size;
+  return true;
+}
+
+void tab5_overlay_report(void) {
+  // one pass over the folder, names and sizes only (each file's header and
+  // CRC are checked when its core loads)
+  char dir[32], path[64], wrong[160] = "";
+  core_dir(dir, sizeof dir);
   int ok = 0;
   for (int i = 0; i < N_MEMBERS; i++) {
-    const member_t m = member(i);
-    const int fd = open_core(&m, h, path, sizeof path); // (logs what is wrong)
-    if (fd >= 0) {
-      close(fd);
+    struct stat st;
+    snprintf(path, sizeof path, "%s/%s.bin", dir, s_members[i].name);
+    if (stat(path, &st) == 0 && (size_t)st.st_size == CORE_HEADER_SIZE + s_members[i].size) {
       ok++;
+    } else if (strlen(wrong) + strlen(s_members[i].name) + 6 < sizeof wrong) {
+      strcat(wrong, " ");
+      strcat(wrong, s_members[i].name);
     }
   }
-  heap_caps_free(h);
-  s_error[0] = '\0';
-  core_dir(path, sizeof path);
-  ESP_LOGI(TAG, "%d of %d core files ready in %s", ok, N_MEMBERS, path);
+  if (ok == N_MEMBERS) {
+    ESP_LOGI(TAG, "all %d core files in %s", N_MEMBERS, dir);
+  } else {
+    ESP_LOGW(TAG, "%d of %d core files in %s (missing or another size:%s): their games cannot start", ok, N_MEMBERS,
+             dir, wrong);
+  }
 }
 
 #endif
