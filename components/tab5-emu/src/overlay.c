@@ -89,8 +89,6 @@ extern uint8_t _tab5_dyn_start[], _tab5_dyn_end[];
 TAB5_OVL_SYMBOLS(gba)
 TAB5_OVL_SYMBOLS(snes)
 TAB5_OVL_SYMBOLS(doom)
-TAB5_OVL_SYMBOLS(gbc)
-TAB5_OVL_SYMBOLS(sms)
 TAB5_OVL_SYMBOLS(msx)
 TAB5_OVL_SYMBOLS(pico8)
 TAB5_OVL_SYMBOLS(jk)
@@ -112,11 +110,11 @@ typedef struct {
 static int s_loaded = -1;
 static uint16_t s_constructed; // bit per member: its constructors have run
 
-#define N_MEMBERS 13
+#define N_MEMBERS 11
 
 static const member_t s_members[N_MEMBERS] = {
     TAB5_OVL_MEMBER(gba),     TAB5_OVL_MEMBER(snes),      TAB5_OVL_MEMBER(doom),
-    TAB5_OVL_MEMBER(gbc),     TAB5_OVL_MEMBER(sms),       TAB5_OVL_MEMBER(msx),     TAB5_OVL_MEMBER(pico8),
+    TAB5_OVL_MEMBER(msx),     TAB5_OVL_MEMBER(pico8),
     TAB5_OVL_MEMBER(jk),      TAB5_OVL_MEMBER(darkforces), TAB5_OVL_MEMBER(mgs),    TAB5_OVL_MEMBER(scummvm),
     TAB5_OVL_MEMBER(picodrive), TAB5_OVL_MEMBER(tpm),
 };
