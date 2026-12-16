@@ -18,6 +18,7 @@
 #include "menu.hpp"
 #include "rom_info.hpp"
 #include "settings.hpp"
+#include "sdk_settings.hpp"
 #include "tab5-emu.hpp"
 #include "touch_gamepads.hpp"
 
@@ -372,6 +373,10 @@ protected:
                       .symbol = LV_SYMBOL_CHARGE});
     }
 #endif
+    // an emulator-SDK core's own (open while its cart is made: carts.hpp)
+    for (auto &row : sdk_core_setting_rows()) {
+      rows.push_back(std::move(row));
+    }
     return rows;
   }
 
