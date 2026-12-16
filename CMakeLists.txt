@@ -17,8 +17,6 @@ idf_build_set_property(COMPILE_OPTIONS "-Wno-error=missing-field-initializers" A
 
 ### Jedi Knight: Dark Forces II (OpenJKDF2) ###
 set(JK_COMPONENTS "jk")
-### GENESIS (gwenesis, shared with esp-box-emu) ###
-set(GENESIS_COMPONENTS genesis shared_memory)
 ### Sega 32X (PicoDrive) ###
 set(SEGA32X_COMPONENTS picodrive)
 ### SNES (snes9x2005) ###
@@ -37,6 +35,9 @@ set(PICO8_COMPONENTS pico8)
 ### makes from components/nes/nofrendo/sdk and ships with its other core
 ### files (see the SDK cores below, components/emu-sdk, main/sdk_cart.hpp) ###
 set(NES_SDK_CORE ON)
+### Genesis / Mega Drive (gwenesis): likewise genesis.core, from
+### components/genesis/gwenesis/sdk ###
+set(GENESIS_SDK_CORE ON)
 ### Game Boy / Color (gnuboy) ###
 set(GBC_COMPONENTS gbc)
 ### Master System / Game Gear (SMS Plus) ###
@@ -53,7 +54,7 @@ set(SCUMMVM_COMPONENTS scummvm)
 if(JK_COMPONENTS)
   add_compile_definitions(ENABLE_JK)
 endif()
-if(GENESIS_COMPONENTS)
+if(GENESIS_SDK_CORE)
   add_compile_definitions(ENABLE_GENESIS)
 endif()
 if(SEGA32X_COMPONENTS)
@@ -99,7 +100,6 @@ endif()
 
 set(GAME_COMPONENTS
   ${JK_COMPONENTS}
-  ${GENESIS_COMPONENTS}
   ${SEGA32X_COMPONENTS}
   ${SNES_COMPONENTS}
   ${GBA_COMPONENTS}
@@ -117,7 +117,7 @@ set(GAME_COMPONENTS
 set(
   COMPONENTS
   main esptool_py esp_lcd esp_psram task format display display_drivers monitor timer
-  ${GAME_COMPONENTS} tab5-emu pool_allocator gui menu rom_info statistics settings emulink emu-sdk
+  ${GAME_COMPONENTS} tab5-emu pool_allocator shared_memory gui menu rom_info statistics settings emulink emu-sdk
   CACHE STRING
   "List of components to include"
   FORCE
@@ -130,16 +130,23 @@ project(tab5-emu)
 
 set(CMAKE_CXX_STANDARD 23)
 
-# The emulator-SDK cores this firmware ships (NES_SDK_CORE above), built with
+# The emulator-SDK cores this firmware ships (NES_SDK_CORE, GENESIS_SDK_CORE above), built with
 # it (components/emu-sdk/cmake/emu_host.cmake). Their files go to the card
 # with the code overlay's core files (tools/overlay_image.py --sdk-core); the
 # link learns their sizes (main/carts.hpp) and CRCs (so the ELF, which names
 # the core folder, changes whenever a core does: the hosts skip files already
 # there at their size)
 set(sdk_core_args)
+set(sdk_cores)
 if(NES_SDK_CORE)
+  list(APPEND sdk_cores nes ${CMAKE_CURRENT_LIST_DIR}/components/nes/nofrendo/sdk)
+endif()
+if(GENESIS_SDK_CORE)
+  list(APPEND sdk_cores genesis ${CMAKE_CURRENT_LIST_DIR}/components/genesis/gwenesis/sdk)
+endif()
+if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
-  emu_sdk_ship_cores(OUTPUT sdk_core_files CORES nes ${CMAKE_CURRENT_LIST_DIR}/components/nes/nofrendo/sdk)
+  emu_sdk_ship_cores(OUTPUT sdk_core_files CORES ${sdk_cores})
   list(TRANSFORM sdk_core_files PREPEND "--sdk-core=" OUTPUT_VARIABLE sdk_core_args)
 endif()
 
