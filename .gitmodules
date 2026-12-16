@@ -61,3 +61,7 @@
 	path = components/picodrive/picodrive
 	url = https://github.com/esp-cpp/picodrive.git
 	branch = esp32p4
+[submodule "components/emu-sdk"]
+	path = components/emu-sdk
+	url = https://github.com/esp-cpp/emu-sdk.git
+	branch = main
