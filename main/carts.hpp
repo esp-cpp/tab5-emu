@@ -11,11 +11,9 @@
 #include "overlay.h"
 
 #include "darkforces_cart.hpp"
-#include "doom_cart.hpp"
 #include "gba_cart.hpp"
 #include "jk_cart.hpp"
 #include "mgs_cart.hpp"
-#include "msx_cart.hpp"
 #include "pico8_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
@@ -40,10 +38,6 @@ inline const char *overlay_core(Emulator platform) {
     return "snes";
   case Emulator::PICO8:
     return "pico8";
-  case Emulator::MSX:
-    return "msx";
-  case Emulator::DOOM:
-    return "doom";
   case Emulator::DARK_FORCES:
     return "darkforces";
   case Emulator::SCUMMVM:
@@ -63,6 +57,8 @@ extern "C" const char emu_sdk_core_size_gb[];
 extern "C" const char emu_sdk_core_size_gbc[];
 extern "C" const char emu_sdk_core_size_sms[];
 extern "C" const char emu_sdk_core_size_gg[];
+extern "C" const char emu_sdk_core_size_msx[];
+extern "C" const char emu_sdk_core_size_doom[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -82,6 +78,12 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #if defined(ENABLE_SMS)
       {"sms", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_sms))},
       {"gg", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_gg))},
+#endif
+#if defined(ENABLE_MSX)
+      {"msx", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_msx))},
+#endif
+#if defined(ENABLE_DOOM)
+      {"doom", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_doom))},
 #endif
   };
 }
@@ -117,6 +119,13 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
   const emu::sdk::CoreInfo *info = emu::sdk::loader::load(path, why, sizeof why);
   if (!info) {
     error = why;
+    return nullptr;
+  }
+  // a game the firmware does not read into its buffer for game files: the
+  // buffer is the core's scratch block (SdkCart: LaunchInfo::scratch)
+  if (!config.copy_romdata && !Tab5Emu::get().reserve_romdata(kSdkScratchBytes)) {
+    emu::sdk::loader::unload();
+    error = "Not enough memory for the game's 4 MB buffer.";
     return nullptr;
   }
   // its settings (the pause menu's rows: sdk_settings.hpp), before the cart
@@ -195,11 +204,11 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
         .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
   }
   case Emulator::MSX:
-    return std::make_unique<MsxCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
   case Emulator::DOOM:
-    return std::make_unique<DoomCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (they read their own files: the 4 MB buffer for game files is the
+    // core's scratch block, LaunchInfo::scratch)
+    return make_sdk_cart(info.platform == Emulator::MSX ? "msx" : "doom", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::DARK_FORCES:
     return std::make_unique<DarkForcesCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});

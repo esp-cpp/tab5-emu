@@ -97,6 +97,7 @@ public:
 
   size_t copy_file_to_romdata(const std::string &filename);
   uint8_t *romdata() const { return romdata_; }
+  size_t romdata_size() const { return romdata_size_; }
   void free_romdata();
   /// Make romdata() an empty block of `bytes` (zeroed) instead of a copied
   /// file: the cores shared with esp-box-emu that run their own allocator in
