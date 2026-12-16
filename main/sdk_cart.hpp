@@ -4,6 +4,7 @@
 #include <string>
 
 #include "cart.hpp"
+#include "emu/core_settings.hpp"
 #include "emu/loader.hpp"
 #include "emu/sdk.hpp"
 
@@ -49,6 +50,8 @@ public:
     // nothing of the core's may stay in use: its palette, its audio rate
     emu.palette(nullptr, 0);
     emu.audio_sample_rate(48000);
+    // (its settings' labels and choices are the core's)
+    emu::sdk::core_settings::close();
     emu::sdk::loader::unload();
   }
 
@@ -102,6 +105,10 @@ protected:
 
   virtual void post_menu() override {
     Cart::post_menu();
+    // the player changed the core's settings (a 1.1 core has the call)
+    if (emu::sdk::core_settings::changed() && info_.sdk_version >= ((1u << 16) | 1)) {
+      core_.settings_changed();
+    }
     core_.paused(false);
   }
 
