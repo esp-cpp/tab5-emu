@@ -14,7 +14,6 @@
 #include "doom_cart.hpp"
 #include "gba_cart.hpp"
 #include "gbc_cart.hpp"
-#include "genesis_cart.hpp"
 #include "jk_cart.hpp"
 #include "mgs_cart.hpp"
 #include "msx_cart.hpp"
@@ -41,9 +40,6 @@ inline const char *overlay_core(Emulator platform) {
     return "gba";
   case Emulator::SNES:
     return "snes";
-  case Emulator::SEGA_GENESIS:
-  case Emulator::SEGA_MEGA_DRIVE:
-    return "genesis";
   case Emulator::PICO8:
     return "pico8";
   case Emulator::GAMEBOY:
@@ -70,6 +66,7 @@ inline const char *overlay_core(Emulator platform) {
 // The sizes of the emulator-SDK core files this firmware ships (absolute
 // symbols from the link: emu-sdk's emu_sdk_ship_cores)
 extern "C" const char emu_sdk_core_size_nes[];
+extern "C" const char emu_sdk_core_size_genesis[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. The
 /// build puts them in its folder of core files, with the code overlay's
@@ -78,6 +75,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
   return {
 #if defined(ENABLE_NES)
       {"nes", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_nes))},
+#endif
+#if defined(ENABLE_GENESIS)
+      {"genesis", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_genesis))},
 #endif
   };
 }
@@ -162,8 +162,8 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}); // loads into its ROM arena
   case Emulator::SEGA_GENESIS:
   case Emulator::SEGA_MEGA_DRIVE:
-    return std::make_unique<GenesisCart>(Cart::Config{
-        .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO});
+    return make_sdk_cart("genesis", Cart::Config{
+        .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::SEGA_32X:
     return std::make_unique<Sega32xCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}); // the core loads the ROM

@@ -79,7 +79,7 @@
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native | every level loads and plays, with sound, music and cutscenes |
 | Super Nintendo | snes9x2005 | full speed |
 | Game Boy Advance | gpSP | close to full speed; heavy scenes drop a few frames |
-| Genesis / Mega Drive | gwenesis ¹ | full speed |
+| Genesis / Mega Drive | gwenesis ¹ ² | full speed |
 | NES | nofrendo ¹ ² | full speed (~3 ms a frame) |
 | Game Boy / Color | gnuboy ¹ | full speed |
 | Master System / Game Gear | SMS Plus ¹ | full speed |
@@ -93,8 +93,8 @@
 core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
-² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file,
-`nes.core`, built apart from the firmware against a versioned API, which runs
+² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
+(`nes.core`, `genesis.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -563,18 +563,21 @@ the 14 MB app partition has room for more cores and games.
   3 MB) and checks it. A file that is missing, damaged or from another build
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
-- **Emulator-SDK cores:** NES is not in the firmware's link at all. Its core,
-  [`components/nes/nofrendo/sdk`](https://github.com/esp-cpp/nofrendo), is
-  built against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
-  (`components/emu-sdk`) into one file, `nes.core`, which calls the firmware
-  only through the SDK's versioned API: it runs on any firmware with that
-  API's version, whatever else changed. When a game starts, the firmware
-  reads the file into PSRAM, links its imports and maps it at its own
-  address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),
-  [`main/sdk_host.cpp`](main/sdk_host.cpp)); it gives the memory back when
-  the game ends. The build makes `nes.core` and ships it with its other core
-  files (`build/cores`, the same folder on the card), so the copying below
-  handles it too.
+- **Emulator-SDK cores:** NES and Genesis are not in the firmware's link at
+  all. Their cores, [`components/nes/nofrendo/sdk`](https://github.com/esp-cpp/nofrendo)
+  and [`components/genesis/gwenesis/sdk`](https://github.com/esp-cpp/gwenesis),
+  are built against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
+  (`components/emu-sdk`) into one file each, `nes.core` and `genesis.core`,
+  which call the firmware only through the SDK's versioned API: they run on
+  any firmware with that API's version, whatever else changed. When a game
+  starts, the firmware reads the file into PSRAM, links its imports and maps
+  it at its own address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),
+  [`main/sdk_host.cpp`](main/sdk_host.cpp)); a core's hot code and data go
+  to internal RAM while there is room. It gives the memory back when the
+  game ends. A core's own settings appear in the pause menu, and their values
+  are kept in `core_settings/<core>.txt` on the card. The build makes the
+  files and ships them with its other core files (`build/cores`, the same
+  folder on the card), so the copying below handles them too.
 - **Getting them there:** `emulink ota build/tab5-emu.bin` copies the files
   before the update and deletes other builds' folders after it.
   `emulink cores <build folder>` does the same for the firmware already
