@@ -20,7 +20,7 @@ usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--sdk-core=<file>...]
    components/emu-sdk) are copied there too and listed with them, so they
    travel with the build's files. They fit any firmware with the SDK; the
    build's folder holds them only so that the hosts' copying stays as it is
-   (tools/sdk_cores_ld.py).
+   (the link names their CRCs, so the folder changes with them).
 2. Checks, which fail the build: code that is not in the overlay must not
    reach into it, because only one core's code is there at a time (or none):
    - no boot-time constructor (.flash.init_array) points into the overlay;

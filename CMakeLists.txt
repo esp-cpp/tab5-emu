@@ -130,29 +130,16 @@ project(tab5-emu)
 
 set(CMAKE_CXX_STANDARD 23)
 
-# The emulator-SDK cores this firmware ships (NES_SDK_CORE above): built with
+# The emulator-SDK cores this firmware ships (NES_SDK_CORE above), built with
 # it (components/emu-sdk/cmake/emu_host.cmake). Their files go to the card
-# with the code overlay's core files (tools/overlay_image.py --sdk-core), and
-# the link learns their sizes, for the link's hosts (main.cpp), and their CRCs
-# (tools/sdk_cores_ld.py)
-set(sdk_core_files)
+# with the code overlay's core files (tools/overlay_image.py --sdk-core); the
+# link learns their sizes (main/carts.hpp) and CRCs (so the ELF, which names
+# the core folder, changes whenever a core does: the hosts skip files already
+# there at their size)
+set(sdk_core_args)
 if(NES_SDK_CORE)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
-  emu_sdk_build_core(nes SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/components/nes/nofrendo/sdk OUTPUT nes_core_file)
-  list(APPEND sdk_core_files ${nes_core_file})
-  list(APPEND sdk_core_targets nes_sdk_core)
-endif()
-if(sdk_core_files)
-  idf_build_get_property(python PYTHON)
-  set(sdk_cores_ld ${CMAKE_BINARY_DIR}/sdk_cores.ld)
-  add_custom_command(OUTPUT ${sdk_cores_ld}
-    COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/sdk_cores_ld.py ${sdk_cores_ld} ${sdk_core_files}
-    DEPENDS ${sdk_core_files} ${sdk_core_targets} ${CMAKE_CURRENT_LIST_DIR}/tools/sdk_cores_ld.py
-    VERBATIM)
-  add_custom_target(sdk_cores_ld DEPENDS ${sdk_cores_ld})
-  add_dependencies(${CMAKE_PROJECT_NAME}.elf sdk_cores_ld)
-  target_link_options(${CMAKE_PROJECT_NAME}.elf PRIVATE "-Wl,-T,${sdk_cores_ld}")
-  set_property(TARGET ${CMAKE_PROJECT_NAME}.elf APPEND PROPERTY LINK_DEPENDS ${sdk_cores_ld})
+  emu_sdk_ship_cores(OUTPUT sdk_core_files CORES nes ${CMAKE_CURRENT_LIST_DIR}/components/nes/nofrendo/sdk)
   list(TRANSFORM sdk_core_files PREPEND "--sdk-core=" OUTPUT_VARIABLE sdk_core_args)
 endif()
 

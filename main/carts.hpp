@@ -67,8 +67,8 @@ inline const char *overlay_core(Emulator platform) {
 }
 
 // The sizes of the emulator-SDK core files this firmware ships (absolute
-// symbols from the link: tools/sdk_cores_ld.py)
-extern "C" char tab5_sdk_core_size_nes[];
+// symbols from the link: emu-sdk's emu_sdk_ship_cores)
+extern "C" const char emu_sdk_core_size_nes[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. The
 /// build puts them in its folder of core files, with the code overlay's
@@ -76,7 +76,7 @@ extern "C" char tab5_sdk_core_size_nes[];
 inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
   return {
 #if defined(ENABLE_NES)
-      {"nes", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tab5_sdk_core_size_nes))},
+      {"nes", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_nes))},
 #endif
   };
 }
