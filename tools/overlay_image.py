@@ -17,10 +17,10 @@ usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--sdk-core=<file>...]
    lists them and the card folder they go in (cores/<first 8 hex digits of
    the SHA-256>/). Running it again is harmless (it rewrites the same files).
    The emulator-SDK core files the firmware ships (--sdk-core, built with it:
-   components/emu-sdk) are copied there too and listed with them, so they
-   travel with the build's files. They fit any firmware with the SDK; the
-   build's folder holds them only so that the hosts' copying stays as it is
-   (the link names their CRCs, so the folder changes with them).
+   components/emu-sdk) are copied there too and listed as shared_files: they
+   fit any firmware with the SDK, so on the card they go in the shared folder
+   (cores/, beside the builds' own folders), where the hosts copy them only
+   when the card's file differs (its size or its header's SHA-256).
 2. Checks, which fail the build: code that is not in the overlay must not
    reach into it, because only one core's code is there at a time (or none):
    - no boot-time constructor (.flash.init_array) points into the overlay;
@@ -183,19 +183,23 @@ for core in CORES:
         f.write(header.ljust(CORE_HEADER_SIZE, b"\0") + code)
     listing.append({"core": core, "file": f"{core}.bin", "address": f"{address:#x}", "size": len(code),
                     "crc32": f"{crc:08x}"})
+# the emulator-SDK core files: shared (any build with the SDK runs them), for
+# the card's shared folder (cores/, beside the builds' own folders), where the
+# hosts copy them unless the card has the same file (its size and the SHA-256
+# of its 512-byte header, which holds the CRCs of the rest)
+shared = []
 for path in sdk_cores:
-    # (components/emu-sdk/include/emu/core_file.h: its name, base, image size
-    # and CRC-32)
+    # (components/emu-sdk/include/emu/core_file.h: its name)
     data = open(path, "rb").read()
     if data[:8] != b"EMUCORE\0":
         sys.exit(f"overlay_image: {path} is not an emulator-SDK core file")
     name = data[32:48].split(b"\0")[0].decode()
-    base, image_size = struct.unpack_from("<II", data, 52)
-    (crc,) = struct.unpack_from("<I", data, 80)
     file = os.path.basename(path)
     shutil.copyfile(path, os.path.join(cores_dir, file))
-    listing.append({"core": name, "file": file, "address": f"{base:#x}", "size": image_size, "crc32": f"{crc:08x}"})
-json.dump({"elf_sha256": elf_sha256.hex(), "card_dir": card_dir, "files": listing},
+    shared.append({"core": name, "file": file, "size": len(data), "crc32": f"{zlib.crc32(data) & 0xFFFFFFFF:08x}",
+                   "header_sha256": hashlib.sha256(data[:512]).hexdigest()})
+json.dump({"elf_sha256": elf_sha256.hex(), "card_dir": card_dir, "files": listing,
+           "shared_dir": "cores", "shared_files": shared},
           open(os.path.join(cores_dir, "cores.json"), "w"), indent=2)
 total = sum(len(c) for _, c in core_code.values())
 print(f"overlay_image: {total // 1024} KB of core code in {len(CORES)} core files and {len(sdk_cores)} SDK core files "
