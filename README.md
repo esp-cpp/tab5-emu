@@ -80,7 +80,7 @@
 | Super Nintendo | snes9x2005 | full speed |
 | Game Boy Advance | gpSP | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ | full speed |
-| NES | nofrendo ¹ | full speed (~3 ms a frame) |
+| NES | nofrendo ¹ ² | full speed (~3 ms a frame) |
 | Game Boy / Color | gnuboy ¹ | full speed |
 | Master System / Game Gear | SMS Plus ¹ | full speed |
 | MSX | fMSX ¹ | runs (Metal Gear) |
@@ -92,6 +92,11 @@
 ¹ Shared with [esp-box-emu](https://github.com/esp-cpp/esp-box-emu): each
 core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
+
+² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file,
+`nes.core`, built apart from the firmware against a versioned API, which runs
+on any firmware build with that API's version (see
+[Core files on the SD card](#core-files-on-the-sd-card)).
 
 ## Native ports
 
@@ -389,7 +394,8 @@ git submodule update --init components/emulink \
     components/jk/OpenJKDF2 components/mgs/mgs_reversing components/mgs/psyz \
     components/tpm/tpm-decomp components/genesis/gwenesis components/pico8/femto8 \
     components/nes/nofrendo components/gbc/gnuboy components/msx/fmsx \
-    components/sms/smsplus components/doom/prboom components/darkforces/TheForceEngine
+    components/sms/smsplus components/doom/prboom components/darkforces/TheForceEngine \
+    components/emu-sdk
 git submodule update --init --depth 1 components/scummvm/scummvm
 idf.py set-target esp32p4
 idf.py -C updater build   # once: the updater app, which goes in ota_1
@@ -557,11 +563,23 @@ the 14 MB app partition has room for more cores and games.
   3 MB) and checks it. A file that is missing, damaged or from another build
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
+- **Emulator-SDK cores:** NES is not in the firmware's link at all. Its core,
+  [`components/nes/nofrendo/sdk`](https://github.com/esp-cpp/nofrendo), is
+  built against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
+  (`components/emu-sdk`) into one file, `nes.core`, which calls the firmware
+  only through the SDK's versioned API: it runs on any firmware with that
+  API's version, whatever else changed. When a game starts, the firmware
+  reads the file into PSRAM, links its imports and maps it at its own
+  address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),
+  [`main/sdk_host.cpp`](main/sdk_host.cpp)); it gives the memory back when
+  the game ends. The build makes `nes.core` and ships it with its other core
+  files (`build/cores`, the same folder on the card), so the copying below
+  handles it too.
 - **Getting them there:** `emulink ota build/tab5-emu.bin` copies the files
   before the update and deletes other builds' folders after it.
   `emulink cores <build folder>` does the same for the firmware already
   running (after `idf.py flash`). The web console's System tab, and its Full flash of the
-  published build, do it from the browser. By hand: copy `build/cores/*.bin`
+  published build, do it from the browser. By hand: copy `build/cores/*.bin` and `*.core`
   to the folder that `emulink status` names as `cores.dir`.
 
 ### USB drive (file transfer)

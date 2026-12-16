@@ -33,8 +33,10 @@ set(TPM_COMPONENTS tpm)
 set(PICO8_COMPONENTS pico8)
 
 ### Cores shared with esp-box-emu (each core + its port/ glue a submodule) ###
-### NES (nofrendo) ###
-set(NES_COMPONENTS nes)
+### NES (nofrendo): an emulator-SDK core file, nes.core, which the build
+### makes from components/nes/nofrendo/sdk and ships with its other core
+### files (see the SDK cores below, components/emu-sdk, main/sdk_cart.hpp) ###
+set(NES_SDK_CORE ON)
 ### Game Boy / Color (gnuboy) ###
 set(GBC_COMPONENTS gbc)
 ### Master System / Game Gear (SMS Plus) ###
@@ -73,7 +75,7 @@ if(PICO8_COMPONENTS)
   add_compile_definitions(ENABLE_PICO8)
 endif()
 
-if(NES_COMPONENTS)
+if(NES_SDK_CORE)
   add_compile_definitions(ENABLE_NES)
 endif()
 if(GBC_COMPONENTS)
@@ -104,7 +106,6 @@ set(GAME_COMPONENTS
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
   ${PICO8_COMPONENTS}
-  ${NES_COMPONENTS}
   ${GBC_COMPONENTS}
   ${SMS_COMPONENTS}
   ${MSX_COMPONENTS}
@@ -116,7 +117,7 @@ set(GAME_COMPONENTS
 set(
   COMPONENTS
   main esptool_py esp_lcd esp_psram task format display display_drivers monitor timer
-  ${GAME_COMPONENTS} tab5-emu pool_allocator gui menu rom_info statistics settings emulink
+  ${GAME_COMPONENTS} tab5-emu pool_allocator gui menu rom_info statistics settings emulink emu-sdk
   CACHE STRING
   "List of components to include"
   FORCE
@@ -128,6 +129,19 @@ idf_build_set_property(EMULINK_BOARD_COMPONENT tab5-emu)
 project(tab5-emu)
 
 set(CMAKE_CXX_STANDARD 23)
+
+# The emulator-SDK cores this firmware ships (NES_SDK_CORE above), built with
+# it (components/emu-sdk/cmake/emu_host.cmake). Their files go to the card
+# with the code overlay's core files (tools/overlay_image.py --sdk-core); the
+# link learns their sizes (main/carts.hpp) and CRCs (so the ELF, which names
+# the core folder, changes whenever a core does: the hosts skip files already
+# there at their size)
+set(sdk_core_args)
+if(NES_SDK_CORE)
+  include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
+  emu_sdk_ship_cores(OUTPUT sdk_core_files CORES nes ${CMAKE_CURRENT_LIST_DIR}/components/nes/nofrendo/sdk)
+  list(TRANSFORM sdk_core_files PREPEND "--sdk-core=" OUTPUT_VARIABLE sdk_core_args)
+endif()
 
 # Executing from flash, .ext_ram.data (components/tab5-emu/ext_ram_data.ld)
 # is PSRAM, which the image cannot hold: after linking, its bytes go into the
@@ -143,7 +157,7 @@ if(NOT CONFIG_SPIRAM_XIP_FROM_PSRAM)
     # copies them), and check that only the carts reach into it. (Last: the
     # core files name the SHA-256 of the ELF as it leaves this step.)
     COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/overlay_image.py $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
-            ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map --cores=${CMAKE_BINARY_DIR}/cores
+            ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map --cores=${CMAKE_BINARY_DIR}/cores ${sdk_core_args}
     COMMENT "Storing .ext_ram.data in flash, writing the core files"
     VERBATIM)
 endif()

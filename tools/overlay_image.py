@@ -3,7 +3,7 @@
 that nothing else uses it (builds that execute from flash; see
 components/tab5-emu/overlay.ld).
 
-usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--report]
+usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--sdk-core=<file>...] [--report]
 
 1. Each overlay member .tab5_ovl.<core> (linked at the shared PSRAM address,
    or TPM's own) is written to <dir>/<core>.bin and changed to NOBITS, so
@@ -16,6 +16,11 @@ usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--report]
    fits only this link, and src/overlay.c refuses any other. <dir>/cores.json
    lists them and the card folder they go in (cores/<first 8 hex digits of
    the SHA-256>/). Running it again is harmless (it rewrites the same files).
+   The emulator-SDK core files the firmware ships (--sdk-core, built with it:
+   components/emu-sdk) are copied there too and listed with them, so they
+   travel with the build's files. They fit any firmware with the SDK; the
+   build's folder holds them only so that the hosts' copying stays as it is
+   (the link names their CRCs, so the folder changes with them).
 2. Checks, which fail the build: code that is not in the overlay must not
    reach into it, because only one core's code is there at a time (or none):
    - no boot-time constructor (.flash.init_array) points into the overlay;
@@ -48,12 +53,13 @@ from array import array
 
 SHT_PROGBITS, SHT_NOBITS = 1, 8
 SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
-CORES = ("gba", "snes", "genesis", "doom", "nes", "gbc", "sms", "msx", "pico8", "jk", "darkforces", "mgs", "scummvm", "picodrive", "tpm")
+CORES = ("gba", "snes", "genesis", "doom", "gbc", "sms", "msx", "pico8", "jk", "darkforces", "mgs", "scummvm", "picodrive", "tpm")
 CART_FILES = ("libmain.a(main.cpp.obj)",)
 
 elf_path, map_path = sys.argv[1], sys.argv[2]
 report = "--report" in sys.argv[3:]
 cores_dir = next((a.split("=", 1)[1] for a in sys.argv[3:] if a.startswith("--cores=")), None)
+sdk_cores = [a.split("=", 1)[1] for a in sys.argv[3:] if a.startswith("--sdk-core=")]
 if not cores_dir:
     sys.exit("overlay_image: --cores=<dir> is missing")
 elf = bytearray(open(elf_path, "rb").read())
@@ -164,7 +170,7 @@ elf_sha256 = hashlib.sha256(bytes(elf)).digest()
 card_dir = f"cores/{elf_sha256[:4].hex()}"
 os.makedirs(cores_dir, exist_ok=True)
 for f in os.listdir(cores_dir):
-    if f.endswith(".bin") or f == "cores.json":
+    if f.endswith((".bin", ".core")) or f == "cores.json":
         os.remove(os.path.join(cores_dir, f))
 listing = []
 for core in CORES:
@@ -177,10 +183,23 @@ for core in CORES:
         f.write(header.ljust(CORE_HEADER_SIZE, b"\0") + code)
     listing.append({"core": core, "file": f"{core}.bin", "address": f"{address:#x}", "size": len(code),
                     "crc32": f"{crc:08x}"})
+for path in sdk_cores:
+    # (components/emu-sdk/include/emu/core_file.h: its name, base, image size
+    # and CRC-32)
+    data = open(path, "rb").read()
+    if data[:8] != b"EMUCORE\0":
+        sys.exit(f"overlay_image: {path} is not an emulator-SDK core file")
+    name = data[32:48].split(b"\0")[0].decode()
+    base, image_size = struct.unpack_from("<II", data, 52)
+    (crc,) = struct.unpack_from("<I", data, 80)
+    file = os.path.basename(path)
+    shutil.copyfile(path, os.path.join(cores_dir, file))
+    listing.append({"core": name, "file": file, "address": f"{base:#x}", "size": image_size, "crc32": f"{crc:08x}"})
 json.dump({"elf_sha256": elf_sha256.hex(), "card_dir": card_dir, "files": listing},
           open(os.path.join(cores_dir, "cores.json"), "w"), indent=2)
 total = sum(len(c) for _, c in core_code.values())
-print(f"overlay_image: {total // 1024} KB of core code in {len(CORES)} core files ({cores_dir} -> /sdcard/{card_dir}); "
+print(f"overlay_image: {total // 1024} KB of core code in {len(CORES)} core files and {len(sdk_cores)} SDK core files "
+      f"({cores_dir} -> /sdcard/{card_dir}); "
       f"{stored // 1024} KB of resident PSRAM code stored in flash; overlay {ovl_start:#x}-{ovl_end:#x} "
       f"({(ovl_end - ovl_start) // 1024} KB of PSRAM); TPM {dyn_start:#x}-{dyn_end:#x} "
       f"({(dyn_end - dyn_start) // 1024} KB, mapped while it runs)")

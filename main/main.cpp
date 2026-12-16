@@ -203,6 +203,13 @@ extern "C" void app_main(void) {
     for (int i = 0; i < n && tab5_overlay_core_file(i, &core, &size); i++) {
       files.emplace_back(std::string(core) + ".bin", size);
     }
+    // and the emulator-SDK core files it ships, which go there too (none
+    // without a folder: a build that executes from PSRAM)
+    if (n) {
+      for (const auto &[sdk_core, sdk_size] : sdk_core_files()) {
+        files.emplace_back(sdk_core + ".core", sdk_size);
+      }
+    }
     control.set_core_files(dir, files);
   }
   internal_free_log("devlink");
