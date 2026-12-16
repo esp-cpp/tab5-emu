@@ -86,6 +86,7 @@ public:
 
   virtual ~Cart() {
     logger_.info("Base dtor");
+    Tab5Emu::get().unlocked(false); // (the next game starts locked)
     Tab5Emu::get().release_video_buffers();
     Tab5Emu::get().free_romdata();
   }

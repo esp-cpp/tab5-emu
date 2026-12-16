@@ -278,7 +278,7 @@ size_t Tab5Emu::play_audio(const uint8_t *data, size_t size) {
     if (sent >= out_size) {
       break;
     }
-    if (audio_max_wait_ms_ == 0 || (esp_timer_get_time() - t0) / 1000 >= audio_max_wait_ms_) {
+    if (audio_max_wait_ms_ == 0 || unlocked_ || (esp_timer_get_time() - t0) / 1000 >= audio_max_wait_ms_) {
       break;
     }
     audio_waits_++;

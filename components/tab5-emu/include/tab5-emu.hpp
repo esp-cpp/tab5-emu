@@ -153,6 +153,11 @@ public:
   /// never wait, drop instead). Waiting paces a game that produces audio
   /// slightly faster than the DAC consumes it.
   void audio_max_wait_ms(uint32_t ms) { audio_max_wait_ms_ = ms; }
+  /// The game runs unlocked (as fast as it can: X in the emulators): then
+  /// play_audio() never waits, as it would pace the game. The cart sets it
+  /// back to false when the game ends.
+  void unlocked(bool unlocked) { unlocked_ = unlocked; }
+  bool unlocked() const { return unlocked_; }
 
   /////////////////////////////////////////////////////////////////////////////
   // Display / brightness
@@ -625,6 +630,7 @@ protected:
   // audio
   uint32_t audio_source_rate_{48000};
   uint32_t audio_max_wait_ms_{30};
+  std::atomic<bool> unlocked_{false};
   uint32_t audio_phase_{0}; ///< resampler phase (16.16)
   int16_t audio_last_[2]{0, 0}; ///< last source frame (resampler continuity)
   std::vector<uint8_t> audio_resample_buf_;
