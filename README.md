@@ -80,6 +80,7 @@
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
+| Sega 32X | [PicoDrive](https://github.com/notaz/picodrive) ² (its SH-2 recompiler) | ~40 fps (Star Wars Arcade); a run-ahead toggle per game |
 | NES | nofrendo ¹ ² | full speed (~3 ms a frame) |
 | Game Boy / Color | gnuboy ¹ ² | full speed |
 | Master System / Game Gear | SMS Plus ¹ ² | full speed |
@@ -94,7 +95,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -564,8 +565,8 @@ the 14 MB app partition has room for more cores and games.
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
 - **Emulator-SDK cores:** NES, Genesis, Game Boy / Color, Master System /
-  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance and SNES are not
-  in the firmware's link at all. Their
+  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES and 32X
+  are not in the firmware's link at all. Their
   cores (the `sdk/` folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
   [`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
   [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
@@ -574,13 +575,13 @@ the 14 MB app partition has room for more cores and games.
   [`components/doom/prboom`](https://github.com/esp-cpp/prboom),
   [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
   [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
-  `components/gba` and `components/snes`) are built
+  `components/gba`, `components/snes` and `components/picodrive`) are built
   against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
   (`components/emu-sdk`) into a file per console: `nes.core`, `genesis.core`,
   `gb.core`, `gbc.core`, `sms.core`, `gg.core`, `msx.core`, `doom.core`,
-  `pico8.core`, `darkforces.core`, `gba.core` and `snes.core` (the GBA's
-  RISC-V recompiler and the SuperFX's run their code from the SDK's code
-  memory),
+  `pico8.core`, `darkforces.core`, `gba.core`, `snes.core` and `32x.core`
+  (the GBA's RISC-V recompiler, the SuperFX's and the 32X's SH-2 one run
+  their code from the SDK's code memory),
   which call the firmware only through the SDK's versioned API: they run on
   any firmware with that API's version, whatever else changed. When a game
   starts, the firmware reads the file into PSRAM, links its imports and maps
@@ -588,7 +589,8 @@ the 14 MB app partition has room for more cores and games.
   [`main/sdk_host.cpp`](main/sdk_host.cpp)); a core's hot code and data go
   to internal RAM while there is room. It gives the memory back when the
   game ends. A core's own settings appear in the pause menu, and their values
-  are kept in `core_settings/<core>.txt` on the card. On the card they are
+  are kept in `core_settings/<core>.txt` on the card (a game's own ones,
+  such as the 32X's run-ahead, as `key@<ROM file>=value`). On the card they are
   shared: `/sdcard/cores/<core>.core`, beside the builds' folders, kept
   across updates. The build makes them and lists them in `cores.json` as
   `shared_files`; the copying below copies one only where the card's file

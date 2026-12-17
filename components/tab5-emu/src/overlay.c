@@ -89,7 +89,6 @@ extern uint8_t _tab5_dyn_start[], _tab5_dyn_end[];
 TAB5_OVL_SYMBOLS(jk)
 TAB5_OVL_SYMBOLS(mgs)
 TAB5_OVL_SYMBOLS(scummvm)
-TAB5_OVL_SYMBOLS(picodrive)
 TAB5_OVL_SYMBOLS(tpm)
 
 typedef struct {
@@ -104,11 +103,10 @@ typedef struct {
 static int s_loaded = -1;
 static uint16_t s_constructed; // bit per member: its constructors have run
 
-#define N_MEMBERS 5
+#define N_MEMBERS 4
 
 static const member_t s_members[N_MEMBERS] = {
-    TAB5_OVL_MEMBER(jk),        TAB5_OVL_MEMBER(mgs), TAB5_OVL_MEMBER(scummvm),
-    TAB5_OVL_MEMBER(picodrive), TAB5_OVL_MEMBER(tpm),
+    TAB5_OVL_MEMBER(jk), TAB5_OVL_MEMBER(mgs), TAB5_OVL_MEMBER(scummvm), TAB5_OVL_MEMBER(tpm),
 };
 _Static_assert(N_MEMBERS <= 8 * sizeof(s_constructed), "one bit per member");
 

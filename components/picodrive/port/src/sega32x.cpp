@@ -16,14 +16,25 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
-#include <freertos/idf_additions.h>
-#include <esp_task.h>
 #include <esp_cpu.h>
 #include <esp_rom_sys.h>
 #include <esp_timer.h>
+#if defined(EMU_SDK_CORE_BUILD)
+// An emulator-SDK core (../sdk): the SH-2 and MD tasks are the SDK's, their
+// wake-ups binary semaphores (task notifications collapse to one the same
+// way); the ROM in the core's scratch block; the recompiler's code in the
+// SDK's code memory
+#include "emu/sdk.hpp"
+#ifndef ESP_TASK_MAIN_PRIO
+#define ESP_TASK_MAIN_PRIO 1 // (ESP-IDF's: the bottom priority but the idle task's)
+#endif
+#else
+#include <freertos/idf_additions.h>
+#include <esp_task.h>
 #include <hal/cache_ll.h>
 #include <soc/cache_reg.h>
 #include <soc/soc.h>
+#endif
 
 #include "box-emu.hpp"
 #include "pd_port.h"
@@ -543,7 +554,72 @@ void prof_dump() {
 // whenever it touches 32X state (see P32X_SH2_THREAD in pico/32x/32x.c).
 /////////////////////////////////////////////////////////////////////////////
 namespace {
-TaskHandle_t g_sh2_task = nullptr;
+// A worker task and its wake-ups: FreeRTOS's task notifications, or (an SDK
+// core) the SDK's task and a binary semaphore
+struct Worker {
+#if defined(EMU_SDK_CORE_BUILD)
+  emu::sdk::task::Task *task = nullptr;
+  emu::sdk::sync::Semaphore *wake = nullptr;
+#else
+  TaskHandle_t task = nullptr;
+#endif
+  explicit operator bool() const { return task != nullptr; }
+};
+void notify(Worker &w) {
+#if defined(EMU_SDK_CORE_BUILD)
+  emu::sdk::sync::give(w.wake);
+#else
+  xTaskNotifyGive(w.task);
+#endif
+}
+// (on the worker's own task) true if woken before the timeout
+bool wait_notify(Worker &w, uint32_t ms) {
+#if defined(EMU_SDK_CORE_BUILD)
+  return emu::sdk::sync::take(w.wake, ms == UINT32_MAX ? emu::sdk::sync::kForever : ms * 1000);
+#else
+  return ulTaskNotifyTake(pdTRUE, ms == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(ms)) != 0;
+#endif
+}
+bool start_worker(Worker &w, void (*entry)(void *), const char *name, uint32_t stack, UBaseType_t priority, int cpu) {
+#if defined(EMU_SDK_CORE_BUILD)
+  w.wake = emu::sdk::sync::semaphore(1, 0);
+  if (!w.wake)
+    return false;
+  // (the SDK's priorities are relative to the caller's)
+  w.task = emu::sdk::task::start(name, entry, nullptr, stack, int32_t(priority) - int32_t(uxTaskPriorityGet(nullptr)), cpu,
+                                 emu::sdk::memory::Kind::Psram);
+  if (!w.task) {
+    emu::sdk::sync::destroy(w.wake);
+    w.wake = nullptr;
+  }
+  return w.task != nullptr;
+#else
+  return xTaskCreatePinnedToCoreWithCaps(entry, name, stack, nullptr, priority, &w.task, cpu,
+                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS ||
+         (w.task = nullptr, false);
+#endif
+}
+// the end of a worker's entry: a task whose stack was allocated with caps
+// cannot delete itself, so it parks; an SDK task returns (join frees it)
+void park_worker() {
+#if !defined(EMU_SDK_CORE_BUILD)
+  vTaskSuspend(nullptr);
+#endif
+}
+void join_worker(Worker &w) {
+#if defined(EMU_SDK_CORE_BUILD)
+  emu::sdk::task::join(w.task);
+  emu::sdk::sync::destroy(w.wake);
+  w.wake = nullptr;
+#else
+  while (eTaskGetState(w.task) != eSuspended)
+    vTaskDelay(1);
+  vTaskDeleteWithCaps(w.task);
+#endif
+  w.task = nullptr;
+}
+
+Worker g_sh2_task;
 UBaseType_t g_main_priority = ESP_TASK_MAIN_PRIO; // the main task's, while no 32X game runs
 std::atomic<bool> g_sh2_quit{false};
 std::atomic<bool> g_sh2_sleeping{false};
@@ -589,7 +665,7 @@ void sh2_task(void *) {
 #if PD_PROFILE
     g_sh2_sleeps++;
     const int64_t slept_us = esp_timer_get_time();
-    if (!pd_par_pending() && !g_sh2_quit.load() && !ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)))
+    if (!pd_par_pending() && !g_sh2_quit.load() && !wait_notify(g_sh2_task, 50))
       g_sh2_timeouts++;
     if (const int64_t k = g_kick_us.exchange(0)) {
       // (a kick from before this sleep, while it was still flagged asleep, left
@@ -602,7 +678,7 @@ void sh2_task(void *) {
     }
 #else
     if (!pd_par_pending() && !g_sh2_quit.load())
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+      wait_notify(g_sh2_task, 50);
 #endif
     g_sh2_sleeping.store(false, std::memory_order_relaxed);
 #if PD_PROFILE
@@ -610,12 +686,12 @@ void sh2_task(void *) {
 #endif
     idle = 0;
   }
-  vTaskSuspend(nullptr); // parked: stop_sh2_task() frees its TCB and stack
+  park_worker(); // (stop_sh2_task() frees it)
 }
 
 bool start_sh2_task() {
   if (!pd_par_available() || g_sh2_task)
-    return g_sh2_task != nullptr;
+    return bool(g_sh2_task);
   g_sh2_quit = false;
   // above the main task, which only waits for the frames meanwhile and runs
   // at the bottom while the game does (it blocks when it runs out of work, so
@@ -624,9 +700,7 @@ bool start_sh2_task() {
   // once another game has fragmented the HP SRAM (as the other cores' tasks)
   g_main_priority = uxTaskPriorityGet(nullptr);
   vTaskPrioritySet(nullptr, ESP_TASK_MAIN_PRIO);
-  if (xTaskCreatePinnedToCoreWithCaps(sh2_task, "sh2", 8 * 1024, nullptr, ESP_TASK_MAIN_PRIO + 1, &g_sh2_task, 0,
-                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-    g_sh2_task = nullptr;
+  if (!start_worker(g_sh2_task, sh2_task, "sh2", 8 * 1024, ESP_TASK_MAIN_PRIO + 1, 0)) {
     vTaskPrioritySet(nullptr, g_main_priority);
     return false;
   }
@@ -638,17 +712,13 @@ void stop_sh2_task() {
     return;
   pd_par_stop();
   g_sh2_quit = true;
-  xTaskNotifyGive(g_sh2_task);
-  while (eTaskGetState(g_sh2_task) != eSuspended)
-    vTaskDelay(1);
-  TaskHandle_t task = g_sh2_task;
-  g_sh2_task = nullptr;
-  vTaskDeleteWithCaps(task);
+  notify(g_sh2_task);
+  join_worker(g_sh2_task);
   vTaskPrioritySet(nullptr, g_main_priority);
 }
 
 // the emulation thread: one frame per request from run_32x_rom()
-TaskHandle_t g_md_task = nullptr;
+Worker g_md_task;
 SemaphoreHandle_t g_md_done = nullptr;
 std::atomic<bool> g_md_quit{false};
 uint16_t g_md_pad = 0;
@@ -656,7 +726,7 @@ uint16_t *g_md_frame = nullptr;
 
 void md_task(void *) {
   while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    wait_notify(g_md_task, UINT32_MAX);
     if (g_md_quit.load())
       break;
 #if PD_PROFILE
@@ -682,7 +752,7 @@ void md_task(void *) {
     xSemaphoreGive(g_md_done);
   }
   xSemaphoreGive(g_md_done);
-  vTaskSuspend(nullptr); // deleted by stop_md_task()
+  park_worker(); // (stop_md_task() frees it)
 }
 
 bool start_md_task() {
@@ -691,21 +761,22 @@ bool start_md_task() {
   g_md_quit = false;
   // core 1 below the video task (20), which preempts it to present a frame;
   // the stack in PSRAM (internal RAM is short; the core's state is there too)
-  return g_md_done && xTaskCreatePinnedToCoreWithCaps(md_task, "md", 16 * 1024, nullptr, 5, &g_md_task, 1,
-                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+  return g_md_done && start_worker(g_md_task, md_task, "md", 16 * 1024, 5, 1);
 }
 
 void stop_md_task() {
   if (!g_md_task)
     return;
   g_md_quit = true;
-  xTaskNotifyGive(g_md_task);
+  notify(g_md_task);
   xSemaphoreTake(g_md_done, portMAX_DELAY);
-  // (it gives g_md_done just before it suspends itself, on the other core)
-  while (eTaskGetState(g_md_task) != eSuspended)
-    vTaskDelay(1);
-  vTaskDeleteWithCaps(g_md_task);
-  g_md_task = nullptr;
+  // (it gives g_md_done just before it parks, on the other core)
+  join_worker(g_md_task);
+#if defined(EMU_SDK_CORE_BUILD)
+  // (a core leaves nothing of the firmware's behind: made again next game)
+  vSemaphoreDelete(g_md_done);
+  g_md_done = nullptr;
+#endif
 }
 
 void run_frame(uint16_t pad, uint16_t *frame) {
@@ -720,7 +791,7 @@ void run_frame(uint16_t pad, uint16_t *frame) {
 #if PD_PROFILE
   g_req_us = esp_timer_get_time();
 #endif
-  xTaskNotifyGive(g_md_task);
+  notify(g_md_task);
   xSemaphoreTake(g_md_done, portMAX_DELAY);
 #if PD_PROFILE
   const uint32_t lat = esp_timer_get_time() - g_done_us;
@@ -736,7 +807,7 @@ extern "C" void pd_par_kick(void) {
     int64_t none = 0;
     g_kick_us.compare_exchange_strong(none, esp_timer_get_time());
 #endif
-    xTaskNotifyGive(g_sh2_task);
+    notify(g_sh2_task);
   }
 }
 
@@ -745,11 +816,20 @@ extern "C" void pd_par_kick(void) {
 /////////////////////////////////////////////////////////////////////////////
 
 extern "C" {
+#if defined(EMU_SDK_CORE_BUILD)
+// the ROM arena: the core's scratch block (set_32x_arena(), from its start)
+static uint8_t *g_arena = nullptr;
+static size_t g_arena_size = 0;
+static uint8_t *rom_arena(size_t size) { return size <= g_arena_size ? g_arena : nullptr; }
+static size_t rom_arena_size() { return g_arena_size; }
+#else
+static uint8_t *rom_arena(size_t size) { return Tab5Emu::get().rom_arena(size); }
+static size_t rom_arena_size() { return Tab5Emu::rom_arena_size(); }
+#endif
 void *plat_mmap(unsigned long addr, size_t size, int need_exec, int is_fixed) {
-  auto &emu = Tab5Emu::get();
-  if (addr == 0x02000000 && !g_rom_in_arena && size <= emu.rom_arena_size()) {
+  if (addr == 0x02000000 && !g_rom_in_arena && size <= rom_arena_size()) {
     // the cartridge: into the ROM arena reserved at boot
-    if ((g_rom_in_arena = emu.rom_arena(size))) {
+    if ((g_rom_in_arena = rom_arena(size))) {
       g_rom_bytes = size;
       memset(g_rom_in_arena, 0, size);
       return g_rom_in_arena;
@@ -761,7 +841,7 @@ void *plat_mmap(unsigned long addr, size_t size, int need_exec, int is_fixed) {
 // (grown memory reads as zeros, as mremap() gives: past the end of a ROM)
 void *plat_mremap(void *ptr, size_t oldsize, size_t newsize) {
   if (ptr && ptr == g_rom_in_arena) {
-    if (newsize <= Tab5Emu::get().rom_arena_size() && !g_tcache_in_arena) {
+    if (newsize <= rom_arena_size() && !g_tcache_in_arena) {
       if (newsize > oldsize)
         memset(g_rom_in_arena + oldsize, 0, newsize - oldsize);
       g_rom_bytes = newsize;
@@ -794,9 +874,14 @@ void plat_munmap(void *ptr, size_t size) {
 void *plat_mem_get_for_drc(size_t size) {
   if (g_tcache)
     return g_tcache;
-  auto &emu = Tab5Emu::get();
+#if defined(EMU_SDK_CORE_BUILD)
+  // (the SDK's code memory: not the scratch block, which is not that)
+  g_tcache = emu::sdk::memory::alloc_code(size, 128);
+  fmt::print("32x: {} KB code cache at {}\n", size / 1024, g_tcache);
+  return g_tcache;
+#endif
   const size_t used = (g_rom_bytes + 4095) & ~size_t(4095);
-  if (g_rom_in_arena && used + size <= emu.rom_arena_size()) {
+  if (g_rom_in_arena && used + size <= rom_arena_size()) {
     g_tcache = g_rom_in_arena + used;
     g_tcache_in_arena = true;
   } else {
@@ -815,6 +900,10 @@ int plat_mem_set_exec(void *ptr, size_t size) { return 0; }
 // new code: from the (shared) L1 data cache to the unified L2, and out of
 // both cores' L1 instruction caches
 void cache_flush_d_inval_i(void *start, void *end) {
+#if defined(EMU_SDK_CORE_BUILD)
+  emu::sdk::memory::sync_code(start, static_cast<uint8_t *>(end) - static_cast<uint8_t *>(start));
+  return;
+#else
   const uint32_t a = reinterpret_cast<uint32_t>(start) & ~63u;
   const uint32_t size = ((reinterpret_cast<uint32_t>(end) + 63) & ~63u) - a;
   if (!size)
@@ -822,6 +911,7 @@ void cache_flush_d_inval_i(void *start, void *end) {
   cache_ll_l1_writeback_dcache_addr(CACHE_LL_ID_ALL, a, size);
   cache_ll_l1_invalidate_icache_addr(CACHE_LL_ID_ALL, a, size);
   asm volatile("fence.i" ::: "memory");
+#endif
 }
 } // extern "C"
 
@@ -854,7 +944,9 @@ bool init_32x(const std::string &rom_path) {
   g_audio_last_us = 0;
   emu.palette(nullptr);
   emu.audio_sample_rate(SOUND_RATE);
+#if !defined(EMU_SDK_CORE_BUILD)
   emu.audio_max_wait_ms(30);
+#endif
   emu.native_size(W, 224, W);
   g_width = 320;
   g_height = 224;
@@ -870,11 +962,11 @@ bool init_32x(const std::string &rom_path) {
   if (start_sh2_task() && !start_md_task())
     stop_sh2_task();
   if (!g_sh2_task || !g_md_task)
-    fmt::print("32x: one core (sh2 task {}, md task {})\n", g_sh2_task != nullptr, g_md_task != nullptr);
+    fmt::print("32x: one core (sh2 task {}, md task {})\n", bool(g_sh2_task), bool(g_md_task));
   g_initialized = true;
 #if PD_PROFILE
-  g_prof_task[0] = g_sh2_task ? g_sh2_task : xTaskGetCurrentTaskHandle();
-  g_prof_task[1] = g_md_task;
+  g_prof_task[0] = g_sh2_task ? g_sh2_task.task : xTaskGetCurrentTaskHandle();
+  g_prof_task[1] = g_md_task.task;
   prof_start();
 #endif
   fmt::print("32x: '{}' loaded ({}), psram free {}, internal free {}\n", rom_path, pd_is_pal() ? "PAL" : "NTSC",
@@ -951,6 +1043,15 @@ bool save_32x(std::string_view save_path) {
 
 uint32_t frames_32x() { return g_frames; }
 
+bool running_32x() { return g_initialized; }
+
+#if defined(EMU_SDK_CORE_BUILD)
+void set_32x_arena(uint8_t *arena, size_t bytes) {
+  g_arena = arena;
+  g_arena_size = bytes;
+}
+#endif
+
 void set_32x_run_ahead(bool on) {
   // (the 16000 m68k cycles measured: Star Wars Arcade 39 -> 43 fps)
   constexpr int RUN_AHEAD_LINES = 33;
@@ -968,10 +1069,12 @@ void deinit_32x() {
   if (!g_initialized)
     return;
   g_initialized = false;
+#if !defined(EMU_SDK_CORE_BUILD) // (a core does not write into the firmware's saves folder)
   if (FILE *f = fopen("/sdcard/saves/32x_perf.txt", "w")) {
     fputs(g_perf_log.c_str(), f);
     fclose(f);
   }
+#endif
   std::string().swap(g_perf_log); // (its buffer too: it would split the PSRAM heap)
   stop_sh2_task();
   stop_md_task();
@@ -979,8 +1082,12 @@ void deinit_32x() {
   prof_dump(); // (with the cores' tasks gone: it walks the recompiler's tables)
 #endif
   pd_deinit();
+#if defined(EMU_SDK_CORE_BUILD)
+  emu::sdk::memory::free(g_tcache);
+#else
   if (!g_tcache_in_arena)
     heap_caps_free(g_tcache);
+#endif
   g_tcache = nullptr;
   g_tcache_in_arena = false;
   BoxEmu::get().audio_sample_rate(48000);
