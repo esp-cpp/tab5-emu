@@ -54,7 +54,6 @@ SECTIONS
   OVERLAY ALIGN(128) : NOCROSSREFS
   {
     .tab5_ovl.jk         { *(.tab5_ovl.jk.*)         . = ALIGN(128); }
-    .tab5_ovl.mgs        { *(.tab5_ovl.mgs.*)        . = ALIGN(128); }
   } > ext_ram_seg
   _tab5_ovl_start = ADDR(.tab5_ovl.jk);
   /* after an OVERLAY, . is its start plus its largest member */
@@ -81,8 +80,6 @@ SECTIONS
     . = ALIGN(16); _tab5_res_lma = ABSOLUTE(.); . += SIZEOF(.tab5_res);
     . = ALIGN(4); _tab5_ovl_ctors_jk_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.jk .tab5_ovl_ctors.jk.*)) _tab5_ovl_ctors_jk_end = ABSOLUTE(.);
-    . = ALIGN(4); _tab5_ovl_ctors_mgs_start = ABSOLUTE(.);
-    KEEP(*(.tab5_ovl_ctors.mgs .tab5_ovl_ctors.mgs.*)) _tab5_ovl_ctors_mgs_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_tpm_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.tpm .tab5_ovl_ctors.tpm.*)) _tab5_ovl_ctors_tpm_end = ABSOLUTE(.);
     . = ALIGN(16);
@@ -92,7 +89,6 @@ SECTIONS
          "the overlay store must directly follow .flash.tdata (one rodata segment)")
 }
 _tab5_ovl_jk_size = SIZEOF(.tab5_ovl.jk);
-_tab5_ovl_mgs_size = SIZEOF(.tab5_ovl.mgs);
 _tab5_ovl_tpm_size = SIZEOF(.tab5_ovl.tpm);
 /* the MMU driver keeps the virtual addresses up to here (the store's) */
 _rodata_reserved_end = _tab5_ovl_store_end;

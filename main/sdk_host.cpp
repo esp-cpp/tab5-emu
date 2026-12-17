@@ -28,6 +28,12 @@ namespace emu::sdk {
 inline namespace v1 {
 
 namespace video {
+// (1.9) a rectangle filled on the PPA (its clients set up on first use)
+bool fill16(void *base, uint32_t stride, uint32_t rows, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+            uint16_t color) noexcept {
+  auto &emu = Tab5Emu::get();
+  return emu.fill16_ready() && emu.fill16(base, stride, rows, x, y, w, h, color);
+}
 uint8_t *frame_buffer(uint32_t index) noexcept {
   auto &emu = Tab5Emu::get();
   return index == 0 ? emu.frame_buffer0() : index == 1 ? emu.frame_buffer1() : nullptr;

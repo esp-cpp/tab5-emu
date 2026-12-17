@@ -42,6 +42,8 @@ public:
         .rom_size = static_cast<uint32_t>(rom_size_bytes_),
         .scratch = reads_own_files_ ? emu.romdata() : nullptr,
         .scratch_size = reads_own_files_ && emu.romdata() ? static_cast<uint32_t>(emu.romdata_size()) : 0,
+        // (1.9) the folder for a game's own files (a memory card)
+        .save_dir = savedir_.c_str(),
     };
     g_sdk_core_frames.store(0, std::memory_order_relaxed);
     status_ = core_.start(game);

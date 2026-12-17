@@ -17,9 +17,8 @@ extern "C" {
 /// runs (its cart's constructor) and only while no other core's code runs.
 /// With XIP from PSRAM every core is always there and this does nothing.
 ///
-/// `core` is the overlay member's name: jk,
-/// mgs or tpm. Returns
-/// false for any other name.
+/// `core` is the overlay member's name: jk or tpm. Returns false for any
+/// other name.
 ///
 /// TPM's code (3 MB) has a range of its own instead (overlay.ld): loading it
 /// takes that much of the PSRAM heap and maps it there, until
