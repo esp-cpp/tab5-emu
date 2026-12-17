@@ -1,5 +1,5 @@
-// The Tab5's API, as much of it as the MGS glue (../src) uses, for its
-// emulator-SDK core build: compat's BoxEmu (emu-sdk's compat layer), the
+// The Tab5's API, as much of it as the PlayStation games' glue uses (MGS's
+// ../src, TPM's ../../tpm/src), for their emulator-SDK core builds: compat's BoxEmu (emu-sdk's compat layer), the
 // game's arena in the core's scratch block, and fills on the board's 2D
 // engine (emu::sdk::video::fill16).
 #pragma once
@@ -66,6 +66,8 @@ public:
   void native_size(size_t w, size_t h, int pitch = -1) { BoxEmu::get().native_size(w, h, pitch); }
   void push_frame(const void *frame) { BoxEmu::get().push_frame(frame); }
   GamepadState gamepad_state() const { return BoxEmu::get().gamepad_state(); }
+  bool usb_gamepad_present() const { return emu::sdk::input::devices() & emu::sdk::input::kSticks; }
+  BoxEmu::GamepadAxes gamepad_axes() const { return BoxEmu::get().gamepad_axes(); }
 
 private:
   uint8_t *scratch_{nullptr};

@@ -34,8 +34,6 @@ bool tab5_overlay_core_file(int i, const char **core, unsigned *file_size) {
   return false;
 }
 
-void tab5_overlay_release(const char *core) { (void)core; }
-
 void tab5_overlay_report(void) {}
 
 #else
@@ -50,7 +48,6 @@ void tab5_overlay_report(void) {}
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_mmu_map.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
 
@@ -80,14 +77,10 @@ typedef void (*ctor_fn)(void);
 // linker symbols (overlay.ld): the shared PSRAM range, and per core its code
 // size (the symbol's value) and its constructor table
 extern uint8_t _tab5_ovl_start[], _tab5_ovl_end[];
-// TPM's own range (overlay.ld): virtual addresses above the heap's, mapped
-// onto heap pages while it is loaded
-extern uint8_t _tab5_dyn_start[], _tab5_dyn_end[];
 #define TAB5_OVL_SYMBOLS(name)                                                                                        \
   extern const char _tab5_ovl_##name##_size[];                                                                         \
   extern const ctor_fn _tab5_ovl_ctors_##name##_start[], _tab5_ovl_ctors_##name##_end[];
 TAB5_OVL_SYMBOLS(jk)
-TAB5_OVL_SYMBOLS(tpm)
 
 typedef struct {
   const char *name;
@@ -101,10 +94,10 @@ typedef struct {
 static int s_loaded = -1;
 static uint16_t s_constructed; // bit per member: its constructors have run
 
-#define N_MEMBERS 2
+#define N_MEMBERS 1
 
 static const member_t s_members[N_MEMBERS] = {
-    TAB5_OVL_MEMBER(jk), TAB5_OVL_MEMBER(tpm),
+    TAB5_OVL_MEMBER(jk),
 };
 _Static_assert(N_MEMBERS <= 8 * sizeof(s_constructed), "one bit per member");
 
@@ -118,11 +111,10 @@ static int find(const char *core, member_t *out) {
   return -1;
 }
 
-static bool is_tpm(const member_t *m) { return strcmp(m->name, "tpm") == 0; }
-
-// where a core's code runs: the shared range, or TPM's own
+// where a core's code runs: the shared range
 static uintptr_t link_address(const member_t *m) {
-  return is_tpm(m) ? (uintptr_t)_tab5_dyn_start : (uintptr_t)_tab5_ovl_start;
+  (void)m;
+  return (uintptr_t)_tab5_ovl_start;
 }
 
 // -- the core files (tools/overlay_image.py writes them) ------------------------
@@ -201,8 +193,8 @@ static int open_core(const member_t *m, core_header_t *h, char *path, size_t pat
   return fd;
 }
 
-// a member's code from its file into dst (its range, or for TPM the heap
-// pages mapped there), checked against the file's CRC
+// a member's code from its file into dst (its range), checked against the
+// file's CRC
 static bool read_core(const member_t *m, uint8_t *dst, size_t span, int64_t *read_us, int64_t *crc_us) {
   char path[64];
   core_header_t *h = heap_caps_aligned_alloc(64, CORE_HEADER_SIZE, MALLOC_CAP_DMA);
@@ -268,71 +260,6 @@ static void construct(const member_t *m, int i) {
 
 static const char *s_loaded_name = "";
 
-#define DYN_PAGE (64 * 1024) // the MMU's page
-static void *s_dyn_pages;    // the heap block mapped at _tab5_dyn_start, or NULL
-static size_t s_dyn_span;
-
-static size_t dyn_span(void) { return ((size_t)(_tab5_dyn_end - _tab5_dyn_start) + DYN_PAGE - 1) & ~(size_t)(DYN_PAGE - 1); }
-
-// TPM: a heap block (physically contiguous: the heap maps PSRAM linearly),
-// mapped a second time at the code's linked address, filled from its file
-static bool dyn_load(const member_t *m, int i) {
-  if (s_dyn_pages) {
-    return true;
-  }
-  const size_t span = dyn_span();
-  void *pages = heap_caps_aligned_alloc(DYN_PAGE, span, MALLOC_CAP_SPIRAM);
-  if (!pages) {
-    fail(m->name, "No %u KB of PSRAM for its code (the largest block is %u KB).", (unsigned)(span / 1024),
-         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-    return false;
-  }
-  int64_t read_us = 0, crc_us = 0;
-  if (!read_core(m, pages, span, &read_us, &crc_us)) {
-    heap_caps_free(pages);
-    return false;
-  }
-  esp_paddr_t paddr = 0;
-  mmu_target_t target;
-  void *at = NULL;
-  esp_err_t err = esp_mmu_vaddr_to_paddr(pages, &paddr, &target);
-  if (err == ESP_OK) {
-    err = esp_mmu_map_virt((esp_vaddr_t)(uintptr_t)_tab5_dyn_start, paddr, span, MMU_TARGET_PSRAM0,
-                           // (the driver's bookkeeping: an executable block may not say 8-bit; the
-                           // MMU entry itself has no such bits, and the code's tables read fine)
-                           MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT, 0, &at);
-  }
-  if (err != ESP_OK || at != _tab5_dyn_start) {
-    fail(m->name, "Its code could not be mapped at %p (%s).", _tab5_dyn_start, esp_err_to_name(err));
-    if (err == ESP_OK) {
-      esp_mmu_unmap(at);
-    }
-    heap_caps_free(pages);
-    return false;
-  }
-  // nothing stale cached for the code's addresses (both cores' instruction
-  // caches included)
-  esp_cache_msync(_tab5_dyn_start, span, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-  __asm__ volatile("fence.i" ::: "memory");
-  s_dyn_pages = pages;
-  s_dyn_span = span;
-  construct(m, i);
-  ESP_LOGI(TAG, "%s: %u KB of code read in %lld ms (+%lld ms CRC) and mapped (%u constructors)", m->name,
-           (unsigned)(m->size / 1024), read_us / 1000, crc_us / 1000, (unsigned)(m->ctors_end - m->ctors));
-  return true;
-}
-
-void tab5_overlay_release(const char *core) {
-  if (strcmp(core, "tpm") != 0 || !s_dyn_pages) {
-    return;
-  }
-  esp_cache_msync(_tab5_dyn_start, s_dyn_span, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-  esp_mmu_unmap(_tab5_dyn_start);
-  heap_caps_free(s_dyn_pages);
-  s_dyn_pages = NULL;
-  ESP_LOGI(TAG, "%s: %u KB of code unmapped", core, (unsigned)(s_dyn_span / 1024));
-}
-
 bool tab5_overlay_load(const char *core) {
   s_error[0] = '\0';
   member_t m;
@@ -340,9 +267,6 @@ bool tab5_overlay_load(const char *core) {
   if (i < 0) {
     fail(core, "This firmware has no core '%s'.", core);
     return false;
-  }
-  if (is_tpm(&m)) {
-    return dyn_load(&m, i);
   }
   if (i == s_loaded) {
     return true;

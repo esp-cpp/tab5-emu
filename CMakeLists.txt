@@ -29,8 +29,11 @@ set(GBA_SDK_CORE ON)
 ### Metal Gear Solid (mgs_reversing decompilation on psyz, native): mgs.core,
 ### from components/mgs/sdk ###
 set(MGS_SDK_CORE ON)
-### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native) ###
-set(TPM_COMPONENTS tpm)
+### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native):
+### tpm.core, from components/tpm/sdk, made from YOUR disc (components/tpm's
+### Kconfig: its path) ###
+set(TPM_SDK_CORE ON)
+set(TPM_COMPONENTS tpm) # (its Kconfig only)
 ### PICO-8 (femto8, shared with esp-box-emu): pico8.core, from
 ### components/pico8/femto8/sdk ###
 set(PICO8_SDK_CORE ON)
@@ -171,6 +174,27 @@ if(SEGA32X_SDK_CORE)
 endif()
 if(SCUMMVM_SDK_CORE)
   list(APPEND sdk_cores scummvm ${CMAKE_CURRENT_LIST_DIR}/components/scummvm/sdk)
+endif()
+if(TPM_SDK_CORE)
+  # (your disc image and the other menuconfig choices: components/tpm/Kconfig's
+  # CONFIG_TPM_*, the core project's settings of the same names less CONFIG_)
+  set(EMU_SDK_CORE_ARGS_tpm)
+  foreach(v ENGINE DISC_PATH EXE_PATH GPU_BENCH_FILE MOVIES SLIDE_SECONDS GPU_WORKERS PPA_FILL FRAMESKIP
+          TEST_STATE TEST_PAUSE_VBLANK AUTOPRESS SERIAL_SCREENSHOT_SECONDS SERIAL_FULL_SHOT_VBLANK
+          GPU_TRACE_VBLANK PROFILE_VBLANK BENCH_FROM BENCH_TO)
+    set(x "${CONFIG_TPM_${v}}")
+    if(v MATCHES "_PATH$|_FILE$")
+      if(x AND NOT IS_ABSOLUTE "${x}")
+        set(x "${CMAKE_CURRENT_LIST_DIR}/${x}")
+      endif()
+    elseif(x STREQUAL "y")
+      set(x 1)
+    elseif(x STREQUAL "" AND NOT v MATCHES "^(TEST_STATE|AUTOPRESS)$")
+      set(x 0) # (an option whose dependency is off)
+    endif()
+    list(APPEND EMU_SDK_CORE_ARGS_tpm "-DTPM_${v}=${x}")
+  endforeach()
+  list(APPEND sdk_cores tpm ${CMAKE_CURRENT_LIST_DIR}/components/tpm/sdk)
 endif()
 if(MGS_SDK_CORE)
   list(APPEND sdk_cores mgs ${CMAKE_CURRENT_LIST_DIR}/components/mgs/sdk)

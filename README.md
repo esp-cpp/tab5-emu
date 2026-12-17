@@ -74,7 +74,7 @@
 | System | Core | Status |
 |---|---|---|
 | Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native ² | ~28 fps against the game's 30 fps cap |
-| Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled | ~27 fps in game, movies at their full 15 fps |
+| Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled ² | ~27 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native | every level loads and plays, with sound, music and cutscenes |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
@@ -95,7 +95,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -429,8 +429,9 @@ dependencies (this is the list CI checks out).
 The Phantom Menace is recompiled from your own disc at build time: set
 `CONFIG_TPM_DISC_PATH` to your USA Rev 1 disc image (the `.bin` of a bin/cue
 rip) in `idf.py menuconfig`, under "Star Wars Episode I: The Phantom
-Menace", before building. Without it the build succeeds with a warning and
-the TPM cart only shows the game's load screens. See
+Menace", before building: the build makes `tpm.core` from it (only for your
+card: don't share it). Without it the build succeeds with a warning and
+the core only shows the game's load screens. See
 [components/tpm/README.md](components/tpm/README.md#building).
 
 ## Controls
@@ -560,13 +561,13 @@ the 14 MB app partition has room for more cores and games.
   the firmware's ELF SHA-256 and a CRC-32 of the code.
 - **On the card:** `/sdcard/cores/<the first 8 hex digits of the ELF
   SHA-256>/`. The firmware reads a core's file when one of its games starts
-  (about 14 MB/s: 50-110 ms for most cores, 0.3 s for The Phantom Menace's
-  3 MB) and checks it. A file that is missing, damaged or from another build
+  (about 14 MB/s: 50-110 ms) and checks it. A file that is missing, damaged or from another build
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
 - **Emulator-SDK cores:** NES, Genesis, Game Boy / Color, Master System /
   Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES, 32X,
-  ScummVM and Metal Gear Solid are not in the firmware's link at all. Their
+  ScummVM, Metal Gear Solid and The Phantom Menace are not in the
+  firmware's link at all. Their
   cores (the `sdk/` folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
   [`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
   [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
@@ -576,16 +577,18 @@ the 14 MB app partition has room for more cores and games.
   [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
   [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
   `components/gba`, `components/snes`, `components/picodrive`,
-  `components/scummvm` and `components/mgs`) are built
+  `components/scummvm`, `components/mgs` and `components/tpm`) are built
   against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
   (`components/emu-sdk`) into a file per console: `nes.core`, `genesis.core`,
   `gb.core`, `gbc.core`, `sms.core`, `gg.core`, `msx.core`, `doom.core`,
   `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`,
-  `scummvm.core` and `mgs.core` (the GBA's RISC-V recompiler, the SuperFX's
-  and the 32X's SH-2 one run their code from the SDK's code memory;
-  ScummVM's games keep what they allocate in an arena, and MGS its PSX's
-  RAM and VRAM, in the core's scratch block; MGS's VRAM fills run on the
-  PPA through the SDK; its memory card is the firmware's file for it),
+  `scummvm.core`, `mgs.core` and `tpm.core` (the GBA's RISC-V recompiler,
+  the SuperFX's and the 32X's SH-2 one run their code from the SDK's code
+  memory; ScummVM's games keep what they allocate in an arena, and MGS and
+  TPM their PSX's RAM and VRAM, in the core's scratch block; their VRAM
+  fills run on the PPA through the SDK; their memory cards are the
+  firmware's files for them; TPM's is made at build time from your disc:
+  its recompiled executable),
   which call the firmware only through the SDK's versioned API: they run on
   any firmware with that API's version, whatever else changed. When a game
   starts, the firmware reads the file into PSRAM, links its imports and maps

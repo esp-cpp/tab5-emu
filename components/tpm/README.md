@@ -6,7 +6,10 @@ The PlayStation game (Big Ape Productions / LucasArts, 1999), USA Rev 1
 its static recompiler turns the game's executable into C at build time, and
 its runtime is the PlayStation around that C (BIOS, interrupts, DMA, CD-ROM,
 GPU ports) on psyz's software rasterizer, GTE and SPU, the same pieces the
-Metal Gear Solid port in `components/mgs` uses.
+Metal Gear Solid port in `components/mgs` uses. It is an
+[emulator SDK](https://github.com/esp-cpp/emu-sdk) core: `tpm.core`, made
+from your disc by the firmware's build (`sdk/`), which the firmware loads
+from the card when the game starts.
 
 ## Recompiled, not (yet) decompiled
 
@@ -54,9 +57,12 @@ idf.py menuconfig   # or put it in sdkconfig:
 idf.py build
 ```
 
-That is the only setting. At configure time CMake extracts the executable
-(`SLUS_008.84`) from the image into `build/esp-idf/tpm/disc/` (again only
-when the image changes), checks that it is USA Rev 1 by its SHA-1, and
+That is the only setting. The firmware's build passes it and the other
+"Star Wars Episode I" settings to the core's project (`sdk/CMakeLists.txt`,
+by the same names less `CONFIG_`), which makes `tpm.core` and ships it with
+the other core files: it is yours alone, so don't share it. At configure time
+that project extracts the executable (`SLUS_008.84`) from the image into its
+build directory (again only when the image changes), checks that it is USA Rev 1 by its SHA-1, and
 recompiles it along with the movie player overlay (`FMV.CPE`), so the movies
 play natively (tpm-decomp's `rt_movie.c`; Start or Cross skips one).
 `CONFIG_TPM_MOVIES` turns them off; builds with `CONFIG_TPM_AUTOPRESS` skip
@@ -69,12 +75,17 @@ used when the file exists; without a disc image the movies are skipped.
 CMake runs `tools/recomp.py` when it configures (and again whenever the
 executable or the recompiler changes); the C lands in the build directory.
 Without the game (or with another revision) the build still succeeds, with
-a warning saying what is missing, and the cart falls back to the
+a warning saying what is missing, and the core falls back to the
 load-screen viewer below.
 
-`components/mgs` links its own psyz under the same names, so the game, the
-runtime and their psyz pieces are linked into one relocatable object and
-everything but the runtime's API (`tpm_rt.keep`) is made local.
+The core can be built on its own too:
+
+```sh
+cmake -S sdk -B build-sdk -G Ninja -DEMU_SDK_DIR=<emu-sdk> -DEMU_SDK_ESPP_DIR=<espp> \
+      -DTPM_DISC_PATH=<your disc image> \
+      -DCMAKE_TOOLCHAIN_FILE=<emu-sdk>/cmake/toolchain-esp32p4.cmake
+cmake --build build-sdk   # -> build-sdk/tpm.core, for /sdcard/cores/
+```
 
 ## On the SD card
 
@@ -114,17 +125,16 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
   when it clears that table again, a vblank later, or a transfer would
   write the pages of packets not walked yet); RGB565 conversion and the
   audio output there too.
-- Code: the recompiled game and the runtime (3 MB) run from PSRAM, not
-  flash: linked at their own PSRAM address above the heap
-  (`components/tab5-emu/overlay.ld`), mapped onto heap pages when TPM
-  launches (~0.1 s) and given back when another game launches. From flash
-  the game's thread was ~27% slower.
+- Code: the recompiled game and the runtime (3 MB) are the core's: read
+  from the card into PSRAM when TPM launches and given back when it quits
+  (from flash, in the firmware, the game's thread was ~27% slower).
 - Time: emulated time advances with the work done and never runs ahead of
   the wall clock; when the board is slower the game runs slower (jumping the
   clock made libetc's VSync time out).
-- Memory: the runtime's statics are in PSRAM (`tpm_rt.ld`) and put back
-  before every launch; guest RAM, VRAM, the SPU and the GPU queue come from
-  the shared-memory pool and go back to it when the cart quits. Internal RAM
+- Memory: the runtime's statics (between `sdk/tpm_statics_begin.c` and
+  `_end.c` in the link) are put back before every launch; guest RAM, VRAM,
+  the SPU and the GPU queue come from the core's scratch block (the
+  firmware's ROM buffer) and go back to it when the game quits. Internal RAM
   holds only the guest register file and the game task's stack.
 - Disc reads go through a 32-sector read-ahead.
 - Pads: the HAL's merged gamepad, face buttons by position (the HAL's B is
@@ -134,16 +144,16 @@ menu (3.6 MB each; save 1.5 s, load 0.6 s).
 - Memory card: the game's own saves (pause menu: Save Game; title: Load
   Game) go to `/sdcard/saves/tpm_card1.mcd`, a raw 128 KB card image as PC
   emulators use (DuckStation, ePSXe, ...), made the first time the game
-  looks. Unlike save states they load into any firmware build.
+  looks. Unlike save states they load into any build of the core.
 - Frameskip (`CONFIG_TPM_FRAMESKIP`, default 2): when the game is ahead of
   the GPU, the worker leaves up to that many frames in a row undrawn, so
   the game keeps its pace instead of running in slow motion.
 - The pause menu pauses the game at its next loop back-edge. Save states
   hold guest RAM, VRAM, the SPU, the CPU / GTE / hardware state and the
-  runtime's live statics, and load only into the firmware build that wrote
-  them (the memory card is for keeping progress across updates); without
-  enough free PSRAM for the game's arena (after another big cart) the game
-  still runs, without save states.
+  runtime's live statics, and load only into the build of the core that
+  wrote them (the memory card is for keeping progress across updates);
+  without room for the game's arena (a scratch block too small, and no
+  PSRAM block that big) the game still runs, without save states.
 
 Where the time goes (in game): the game's thread is the limit (the GPU's
 frameskip keeps the drawing from holding it). Over the conference cutscene
@@ -181,7 +191,7 @@ game's drawing code and the rasterizer's spans.
 - A status line every 5 s: vblanks, frames presented, the game's frame rate,
   and the game thread's time split.
 
-Without the engine (or without a `.bin` on the card) the cart shows the
+Without the engine (or without a `.bin` on the card) the core shows the
 game's 44 load screens from extracted disc files (`FILE.000` and
 `SLUS_008.84` in `/sdcard/tpm/`), every `CONFIG_TPM_SLIDE_SECONDS` or on
 left / right.

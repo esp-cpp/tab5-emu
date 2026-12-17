@@ -5,8 +5,8 @@ components/tab5-emu/overlay.ld).
 
 usage: overlay_image.py <app.elf> <app.map> --cores=<dir> [--sdk-core=<file>...] [--report]
 
-1. Each overlay member .tab5_ovl.<core> (linked at the shared PSRAM address,
-   or TPM's own) is written to <dir>/<core>.bin and changed to NOBITS, so
+1. Each overlay member .tab5_ovl.<core> (linked at the shared PSRAM address)
+   is written to <dir>/<core>.bin and changed to NOBITS, so
    elf2image leaves the PSRAM sections out of the image; .tab5_res (resident
    PSRAM code) is copied into its slot in .flash.tab5_ovl_store
    (_tab5_res_lma) instead. A core file is a 512-byte header (magic
@@ -53,7 +53,7 @@ from array import array
 
 SHT_PROGBITS, SHT_NOBITS = 1, 8
 SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
-CORES = ("jk", "tpm")
+CORES = ("jk",)
 CART_FILES = ("libmain.a(main.cpp.obj)",)
 
 elf_path, map_path = sys.argv[1], sys.argv[2]
@@ -105,12 +105,10 @@ def holder(addr):
 
 
 ovl_start, ovl_end = sym("_tab5_ovl_start"), sym("_tab5_ovl_end")
-# TPM's code: its own range, mapped while it runs (overlay.ld)
-dyn_start, dyn_end = sym("_tab5_dyn_start"), sym("_tab5_dyn_end")
 
 
 def in_ovl(a):
-    return ovl_start <= a < ovl_end or dyn_start <= a < dyn_end
+    return ovl_start <= a < ovl_end
 
 
 ovl_objects = [v for v in objects if in_ovl(v)]
@@ -175,7 +173,7 @@ for f in os.listdir(cores_dir):
 listing = []
 for core in CORES:
     # (an empty member may have no section: its file then holds no code)
-    address, code = core_code.get(core, (dyn_start if core == "tpm" else ovl_start, b""))
+    address, code = core_code.get(core, (ovl_start, b""))
     crc = zlib.crc32(code)
     header = struct.pack("<8sII32sIII16s", b"TAB5CORE", 1, CORE_HEADER_SIZE, elf_sha256, address, len(code), crc,
                          core.encode())
@@ -205,8 +203,7 @@ total = sum(len(c) for _, c in core_code.values())
 print(f"overlay_image: {total // 1024} KB of core code in {len(CORES)} core files and {len(sdk_cores)} SDK core files "
       f"({cores_dir} -> /sdcard/{card_dir}); "
       f"{stored // 1024} KB of resident PSRAM code stored in flash; overlay {ovl_start:#x}-{ovl_end:#x} "
-      f"({(ovl_end - ovl_start) // 1024} KB of PSRAM); TPM {dyn_start:#x}-{dyn_end:#x} "
-      f"({(dyn_end - dyn_start) // 1024} KB, mapped while it runs)")
+      f"({(ovl_end - ovl_start) // 1024} KB of PSRAM)")
 
 # input sections from the map: (start, size, file, section name), and its
 # cross-reference table: demangled symbol -> the files that reference it
@@ -278,8 +275,6 @@ def overlay_names(addr):
 
 
 def core_of(file):
-    if "tpm_rt_bundle.o" in file:  # TPM's runtime + recompiled game: one ld -r object
-        return "tpm"
     for c in CORES:
         if f"/lib{c}.a(" in file or file.startswith(f"lib{c}.a("):
             return c

@@ -23,19 +23,6 @@
  * NOCROSSREFS: a link error if one core's code references another's. The
  * OVERLAY must be the last allocated output section in ext_ram_seg (a
  * section after it would get its load address moved past the members). */
-/* TPM's code (3 MB of recompiled game, against the other cores' ~1 MB at
- * most) does not share the overlay: it would make the range -- kept out of the
- * heap for good -- three times bigger. It is linked at its own PSRAM virtual
- * address instead, above the 32 MB the heap maps, where nothing is mapped:
- * src/overlay.c maps heap pages there when TPM launches and gives them back
- * when another game launches (tab5_overlay_release). */
-MEMORY
-{
-  /* (not 0x4B000000: that word is also the float 2^23, which the data
-   * check in tools/overlay_image.py would take for a pointer into it) */
-  tab5_dyn_seg (RX) : org = 0x4B140000, len = 12M
-}
-
 SECTIONS
 {
   /* Code that is not a game core's but needs PSRAM's speed (LVGL and the
@@ -59,14 +46,6 @@ SECTIONS
   /* after an OVERLAY, . is its start plus its largest member */
   _tab5_ovl_end = ALIGN(., 128);
 
-  .tab5_ovl.tpm :
-  {
-    _tab5_dyn_start = ABSOLUTE(.);
-    *(.tab5_ovl.tpm.*)
-    . = ALIGN(128);
-    _tab5_dyn_end = ABSOLUTE(.);
-  } > tab5_dyn_seg
-
   /* Flash: .tab5_res's slot (filled after linking), then each core's
    * constructor table (the cores' code is on the SD card). Directly after
    * .flash.tdata, in the same rodata
@@ -80,8 +59,6 @@ SECTIONS
     . = ALIGN(16); _tab5_res_lma = ABSOLUTE(.); . += SIZEOF(.tab5_res);
     . = ALIGN(4); _tab5_ovl_ctors_jk_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.jk .tab5_ovl_ctors.jk.*)) _tab5_ovl_ctors_jk_end = ABSOLUTE(.);
-    . = ALIGN(4); _tab5_ovl_ctors_tpm_start = ABSOLUTE(.);
-    KEEP(*(.tab5_ovl_ctors.tpm .tab5_ovl_ctors.tpm.*)) _tab5_ovl_ctors_tpm_end = ABSOLUTE(.);
     . = ALIGN(16);
     _tab5_ovl_store_end = ABSOLUTE(.);
   } > flash_rodata_seg
@@ -89,7 +66,6 @@ SECTIONS
          "the overlay store must directly follow .flash.tdata (one rodata segment)")
 }
 _tab5_ovl_jk_size = SIZEOF(.tab5_ovl.jk);
-_tab5_ovl_tpm_size = SIZEOF(.tab5_ovl.tpm);
 /* the MMU driver keeps the virtual addresses up to here (the store's) */
 _rodata_reserved_end = _tab5_ovl_store_end;
 /* keep [PSRAM bss start, overlay end) out of the PSRAM heap (esp_psram.c; a
