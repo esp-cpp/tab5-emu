@@ -73,7 +73,7 @@
 
 | System | Core | Status |
 |---|---|---|
-| Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native | ~28 fps against the game's 30 fps cap |
+| Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native ² | ~28 fps against the game's 30 fps cap |
 | Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled | ~27 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native | every level loads and plays, with sound, music and cutscenes |
@@ -95,7 +95,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -565,8 +565,8 @@ the 14 MB app partition has room for more cores and games.
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
 - **Emulator-SDK cores:** NES, Genesis, Game Boy / Color, Master System /
-  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES, 32X and
-  ScummVM are not in the firmware's link at all. Their
+  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES, 32X,
+  ScummVM and Metal Gear Solid are not in the firmware's link at all. Their
   cores (the `sdk/` folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
   [`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
   [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
@@ -575,15 +575,17 @@ the 14 MB app partition has room for more cores and games.
   [`components/doom/prboom`](https://github.com/esp-cpp/prboom),
   [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
   [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
-  `components/gba`, `components/snes`, `components/picodrive` and
-  `components/scummvm`) are built
+  `components/gba`, `components/snes`, `components/picodrive`,
+  `components/scummvm` and `components/mgs`) are built
   against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
   (`components/emu-sdk`) into a file per console: `nes.core`, `genesis.core`,
   `gb.core`, `gbc.core`, `sms.core`, `gg.core`, `msx.core`, `doom.core`,
-  `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core` and
-  `scummvm.core` (the GBA's RISC-V recompiler, the SuperFX's and the 32X's
-  SH-2 one run their code from the SDK's code memory; ScummVM's games keep
-  what they allocate in an arena, the core's scratch block),
+  `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`,
+  `scummvm.core` and `mgs.core` (the GBA's RISC-V recompiler, the SuperFX's
+  and the 32X's SH-2 one run their code from the SDK's code memory;
+  ScummVM's games keep what they allocate in an arena, and MGS its PSX's
+  RAM and VRAM, in the core's scratch block; MGS's VRAM fills run on the
+  PPA through the SDK; its memory card is the firmware's file for it),
   which call the firmware only through the SDK's versioned API: they run on
   any firmware with that API's version, whatever else changed. When a game
   starts, the firmware reads the file into PSRAM, links its imports and maps

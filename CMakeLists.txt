@@ -26,8 +26,9 @@ set(SNES_SDK_CORE ON)
 ### GBA (gpSP): gba.core, from components/gba/sdk (the RISC-V recompiler
 ### included) ###
 set(GBA_SDK_CORE ON)
-### Metal Gear Solid (mgs_reversing decompilation on psyz, native) ###
-set(MGS_COMPONENTS mgs)
+### Metal Gear Solid (mgs_reversing decompilation on psyz, native): mgs.core,
+### from components/mgs/sdk ###
+set(MGS_SDK_CORE ON)
 ### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native) ###
 set(TPM_COMPONENTS tpm)
 ### PICO-8 (femto8, shared with esp-box-emu): pico8.core, from
@@ -74,7 +75,7 @@ endif()
 if(GBA_SDK_CORE)
   add_compile_definitions(ENABLE_GBA)
 endif()
-if(MGS_COMPONENTS)
+if(MGS_SDK_CORE)
   add_compile_definitions(ENABLE_MGS)
 endif()
 if(TPM_COMPONENTS)
@@ -108,7 +109,6 @@ endif()
 
 set(GAME_COMPONENTS
   ${JK_COMPONENTS}
-  ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
   )
 
@@ -171,6 +171,9 @@ if(SEGA32X_SDK_CORE)
 endif()
 if(SCUMMVM_SDK_CORE)
   list(APPEND sdk_cores scummvm ${CMAKE_CURRENT_LIST_DIR}/components/scummvm/sdk)
+endif()
+if(MGS_SDK_CORE)
+  list(APPEND sdk_cores mgs ${CMAKE_CURRENT_LIST_DIR}/components/mgs/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)

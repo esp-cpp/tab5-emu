@@ -5,7 +5,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
+#include <sys/stat.h>
 
 #include "esp_app_desc.h"
 #include "esp_attr.h"
@@ -44,8 +44,23 @@ TaskHandle_t g_main_task{nullptr};
 // The main game task's stack at a fixed address, so a save state can hold
 // its context (the mts "system" thread parks on this stack).
 constexpr size_t kMainStackBytes = 16 * 1024;
+#if defined(EMU_SDK_CORE_BUILD)
+// (FreeRTOS takes a task's stack only in memory it maps itself, not an
+// emulator-SDK core's statics: from the heap)
+StackType_t *g_main_stack{nullptr};
+#define G_MAIN_STACK_BYTES kMainStackBytes
+#else
 EXT_RAM_BSS_ATTR StackType_t g_main_stack[kMainStackBytes / sizeof(StackType_t)];
+#define G_MAIN_STACK_BYTES (sizeof g_main_stack)
+#endif
+#if defined(EMU_SDK_CORE_BUILD)
+// (an emulator-SDK core's statics are PSRAM: the control block, which must be
+// internal RAM, comes from the heap)
+StaticTask_t *g_main_tcb_p{nullptr};
+#define g_main_tcb (*g_main_tcb_p)
+#else
 StaticTask_t g_main_tcb;
+#endif
 // addresses inside the game regions that belong to this run, not to a state
 std::vector<std::pair<void *, size_t>> g_preserve;
 int g_report_after_resume{0};
@@ -114,6 +129,17 @@ int Mgs_ThreadSample(int i, unsigned *pc, unsigned *ra, unsigned *sp);
 int Mgs_ThreadStackScan(int i, unsigned *out, int max);
 extern const char *mgs_where;
 // linker.lf SURROUND symbols for libmgs.a's statics
+#if defined(EMU_SDK_CORE_BUILD)
+// (an emulator-SDK core: the game's statics lie in .data, .sdata and .bss
+// between sdk/mgs_statics_*.c's markers; the firmware build's other ranges
+// are empty there)
+#define _mgs_common_start _mgs_bss_end
+#define _mgs_common_end _mgs_bss_end
+#define _mgs_xbss_start _mgs_bss_end
+#define _mgs_xbss_end _mgs_bss_end
+#define _mgs_sbss_start _mgs_bss_end
+#define _mgs_sbss_end _mgs_bss_end
+#endif
 extern char _mgs_bss_start[], _mgs_bss_end[];
 extern char _mgs_common_start[], _mgs_common_end[];
 extern char _mgs_xbss_start[], _mgs_xbss_end[];
@@ -292,10 +318,12 @@ bool init(const Config &config) {
     return false;
   }
   g_config = config;
-  std::error_code ec;
-  const auto stage_dir = std::filesystem::path(config.data_dir) / "STAGE.DIR";
-  if (!std::filesystem::exists(stage_dir, ec)) {
-    logger.error("no {}: extract the disc with port/extract_disc.py first", stage_dir.string());
+  // (stat(), not std::filesystem: whose library code an emulator-SDK core
+  // cannot link)
+  const std::string stage_dir = config.data_dir + "/STAGE.DIR";
+  struct stat st;
+  if (stat(stage_dir.c_str(), &st) != 0) {
+    logger.error("no {}: extract the disc with port/extract_disc.py first", stage_dir);
     return false;
   }
 #if defined(CONFIG_MGS_ENGINE)
@@ -339,7 +367,7 @@ bool init(const Config &config) {
   // The game opens "cdrom:\MGS\NAME;1"; the translator maps that onto
   // <root>/MGS/NAME, so the root is the directory *above* the data dir, and
   // the directory must be called MGS (FAT is case-insensitive about it).
-  const auto root = std::filesystem::path(config.data_dir).parent_path().string();
+  const std::string root = config.data_dir.substr(0, config.data_dir.find_last_of('/'));
   Mgs_SetDataRoot(root.c_str());
   Mcd_SetPath(0, config.memory_card.c_str()); // the "bu00:" device (psyz/mcd.h)
   mgs_platform_init(config.data_dir.c_str());
@@ -365,6 +393,21 @@ bool init(const Config &config) {
   // why they must share a core); the scanout and the HAL's video task are
   // on core 1. Priority 5, the mts threads' own: the cart's poll loop runs
   // on this core at the main task's priority and must not starve it.
+#if defined(EMU_SDK_CORE_BUILD)
+  if (!g_main_tcb_p) {
+    g_main_tcb_p = static_cast<StaticTask_t *>(heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL));
+  }
+  if (!g_main_stack) {
+    g_main_stack = static_cast<StackType_t *>(heap_caps_malloc(kMainStackBytes, MALLOC_CAP_SPIRAM));
+  }
+  if (!g_main_tcb_p || !g_main_stack) {
+    logger.error("no memory for the game task's stack and control block");
+    Mgs_StopVblank();
+    mgs_platform_audio_stop();
+    Mgs_CdDeinit();
+    return false;
+  }
+#endif
   g_main_task = xTaskCreateStaticPinnedToCore(
       [](void *) {
         logger.info("entering the game's main()");
@@ -396,7 +439,7 @@ bool running() { return g_initialized && !g_main_returned.load(); }
 extern "C" void Mgs_SnapshotPreserve(void *p, size_t n) { g_preserve.emplace_back(p, n); }
 extern "C" void Mgs_MainTaskStack(void **base, size_t *size) {
   *base = g_main_stack;
-  *size = sizeof g_main_stack;
+  *size = G_MAIN_STACK_BYTES;
 }
 
 namespace {
@@ -456,7 +499,7 @@ std::vector<SnapRegion> snapshot_regions() {
       {reinterpret_cast<uint32_t>(_mgs_data_start), static_cast<uint32_t>(_mgs_data_end - _mgs_data_start)},
       {reinterpret_cast<uint32_t>(_mgs_sbss_start), static_cast<uint32_t>(_mgs_sbss_end - _mgs_sbss_start)},
       {reinterpret_cast<uint32_t>(_mgs_sdata_start), static_cast<uint32_t>(_mgs_sdata_end - _mgs_sdata_start)},
-      {reinterpret_cast<uint32_t>(g_main_stack), static_cast<uint32_t>(sizeof g_main_stack)},
+      {reinterpret_cast<uint32_t>(g_main_stack), static_cast<uint32_t>(G_MAIN_STACK_BYTES)},
       {reinterpret_cast<uint32_t>(Mgs_ArenaBase(&arena_size)), static_cast<uint32_t>(arena_size)},
   };
 }
@@ -701,6 +744,12 @@ void deinit() {
   if (g_main_task) {
     vTaskDelete(g_main_task);
     g_main_task = nullptr;
+#if defined(EMU_SDK_CORE_BUILD)
+    heap_caps_free(g_main_tcb_p); // (the task is gone: compat stopped it first)
+    g_main_tcb_p = nullptr;
+    heap_caps_free(g_main_stack);
+    g_main_stack = nullptr;
+#endif
   }
   // let the scheduler retire the deleted tasks before their memory goes away
   vTaskDelay(pdMS_TO_TICKS(5));
@@ -709,8 +758,15 @@ void deinit() {
   Mgs_CdDeinit();
   Mgs_LogShutdown();
   Mgs_TextShutdown();
+#if defined(EMU_SDK_CORE_BUILD)
+  // (an emulator-SDK core goes away with its game, and its next load starts
+  // from the core file: no statics to put back, and no copy of them to keep)
+  heap_caps_free(g_data_snapshot);
+  g_data_snapshot = nullptr;
+#else
   // the game is gone: its statics can be put back for the next launch
   reset_statics();
+#endif
   Mgs_HeapCheck("deinit: done");
   logger.info("stopped; internal free {} B, PSRAM free {} B", heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
               heap_caps_get_free_size(MALLOC_CAP_SPIRAM));

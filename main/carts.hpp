@@ -11,7 +11,6 @@
 #include "overlay.h"
 
 #include "jk_cart.hpp"
-#include "mgs_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
 #include "tpm_cart.hpp"
@@ -22,8 +21,6 @@ inline const char *overlay_core(Emulator platform) {
   switch (platform) {
   case Emulator::JEDI_KNIGHT:
     return "jk";
-  case Emulator::MGS:
-    return "mgs";
   case Emulator::TPM:
     return "tpm";
   default:
@@ -47,6 +44,7 @@ extern "C" const char emu_sdk_core_size_gba[];
 extern "C" const char emu_sdk_core_size_snes[];
 extern "C" const char emu_sdk_core_size_32x[];
 extern "C" const char emu_sdk_core_size_scummvm[];
+extern "C" const char emu_sdk_core_size_mgs[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -90,6 +88,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_SCUMMVM)
       {"scummvm", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_scummvm))},
+#endif
+#if defined(ENABLE_MGS)
+      {"mgs", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_mgs))},
 #endif
   };
 }
@@ -163,11 +164,6 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
 /// The cart that plays `info`'s game, or nullptr with `error` set to why it
 /// cannot start (a sentence or two for the player).
 inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) {
-#if defined(ENABLE_MGS)
-  if (info.platform != Emulator::MGS) {
-    mgs::release_arena(); // its 3.8 MB of PSRAM: Jedi Knight needs the room
-  }
-#endif
 #if defined(ENABLE_TPM)
   if (info.platform != Emulator::TPM) {
     tpm::release_arena(); // its ~5 MB, likewise
@@ -189,8 +185,10 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return std::make_unique<JkCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
   case Emulator::MGS:
-    return std::make_unique<MgsCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (the ROM is the disc files' STAGE.DIR: the game reads its folder; the
+    // scratch block is its arena, the PSX's RAM, VRAM, ...)
+    return make_sdk_cart("mgs", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::TPM:
     return std::make_unique<TpmCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
