@@ -22,9 +22,6 @@
 #include "tab5-emu.hpp"
 #include "touch_gamepads.hpp"
 
-#if defined(ENABLE_32X)
-#include "sega32x.hpp"
-#endif
 
 /// This class is the base class for all carts (games / emulator cores).
 /// It provides the following functionality:
@@ -358,21 +355,7 @@ protected:
   /// A console's own rows in the pause menu (kept per game)
   static std::vector<emu_ui::Row> game_settings_for(const RomInfo &info) {
     std::vector<emu_ui::Row> rows;
-#if defined(ENABLE_32X)
-    if (info.platform == Emulator::SEGA_32X) {
-      const std::string rom = info.rom_path;
-      rows.push_back({.label = "32X run-ahead",
-                      .kind = emu_ui::Row::Kind::TOGGLE,
-                      .get = [rom] { return AppSettings::get().game_flag(rom, GAME_FLAG_32X_RUN_AHEAD) ? 1 : 0; },
-                      .set =
-                          [rom](int v) {
-                            AppSettings::get().set_game_flag(rom, GAME_FLAG_32X_RUN_AHEAD, v != 0);
-                            set_32x_run_ahead(v != 0);
-                          },
-                      .note = [] { return std::string("Faster; less exact timing: off if the game misbehaves"); },
-                      .symbol = LV_SYMBOL_CHARGE});
-    }
-#endif
+    // (the 32X's run-ahead is its SDK core's own per-game setting now, 1.7)
     // an emulator-SDK core's own (open while its cart is made: carts.hpp)
     for (auto &row : sdk_core_setting_rows()) {
       rows.push_back(std::move(row));

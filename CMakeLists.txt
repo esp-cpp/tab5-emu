@@ -17,8 +17,9 @@ idf_build_set_property(COMPILE_OPTIONS "-Wno-error=missing-field-initializers" A
 
 ### Jedi Knight: Dark Forces II (OpenJKDF2) ###
 set(JK_COMPONENTS "jk")
-### Sega 32X (PicoDrive) ###
-set(SEGA32X_COMPONENTS picodrive)
+### Sega 32X (PicoDrive): 32x.core, from components/picodrive/sdk (the SH-2
+### recompiler included) ###
+set(SEGA32X_SDK_CORE ON)
 ### SNES (snes9x2005): snes.core, from components/snes/sdk (the SuperFX
 ### recompiler included) ###
 set(SNES_SDK_CORE ON)
@@ -63,7 +64,7 @@ endif()
 if(GENESIS_SDK_CORE)
   add_compile_definitions(ENABLE_GENESIS)
 endif()
-if(SEGA32X_COMPONENTS)
+if(SEGA32X_SDK_CORE)
   add_compile_definitions(ENABLE_32X)
 endif()
 if(SNES_SDK_CORE)
@@ -106,7 +107,6 @@ endif()
 
 set(GAME_COMPONENTS
   ${JK_COMPONENTS}
-  ${SEGA32X_COMPONENTS}
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
   ${SCUMMVM_COMPONENTS}
@@ -165,6 +165,9 @@ if(GBA_SDK_CORE)
 endif()
 if(SNES_SDK_CORE)
   list(APPEND sdk_cores snes ${CMAKE_CURRENT_LIST_DIR}/components/snes/sdk)
+endif()
+if(SEGA32X_SDK_CORE)
+  list(APPEND sdk_cores 32x ${CMAKE_CURRENT_LIST_DIR}/components/picodrive/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)

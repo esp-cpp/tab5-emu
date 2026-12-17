@@ -20,3 +20,9 @@ std::span<uint8_t> get_32x_video_buffer();
 /// Let the SH-2s run further ahead of the 68000 (faster, timing less exact;
 /// see pd_par_set_ahead); takes effect right away
 void set_32x_run_ahead(bool on);
+/// Whether init_32x() got the game going
+bool running_32x();
+#if defined(EMU_SDK_CORE_BUILD)
+/// The ROM's arena: the core's scratch block (before init_32x)
+void set_32x_arena(uint8_t *arena, size_t bytes);
+#endif

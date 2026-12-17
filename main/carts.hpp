@@ -15,7 +15,6 @@
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
 #include "scummvm_cart.hpp"
-#include "sega32x_cart.hpp"
 #include "tpm_cart.hpp"
 
 // The member of the game cores' code overlay a platform's cart runs (see
@@ -30,8 +29,6 @@ inline const char *overlay_core(Emulator platform) {
     return "tpm";
   case Emulator::SCUMMVM:
     return "scummvm";
-  case Emulator::SEGA_32X:
-    return "picodrive";
   default:
     return nullptr;
   }
@@ -51,6 +48,7 @@ extern "C" const char emu_sdk_core_size_pico8[];
 extern "C" const char emu_sdk_core_size_darkforces[];
 extern "C" const char emu_sdk_core_size_gba[];
 extern "C" const char emu_sdk_core_size_snes[];
+extern "C" const char emu_sdk_core_size_32x[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -88,6 +86,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_SNES)
       {"snes", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_snes))},
+#endif
+#if defined(ENABLE_32X)
+      {"32x", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_32x))},
 #endif
   };
 }
@@ -140,7 +141,16 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
   }
   // its settings (the pause menu's rows: sdk_settings.hpp), before the cart
   // makes its menu
-  emu::sdk::core_settings::open(*info, core_settings_path(info->name).c_str());
+  // (1.7: a core's per-game settings are the game's, by its ROM file's name)
+  const std::string rom_path = config.info.rom_path;
+  const std::string game = rom_path.substr(rom_path.rfind('/') + 1);
+  emu::sdk::core_settings::open(*info, core_settings_path(info->name).c_str(), game.c_str());
+  // (the 32X's run-ahead was the firmware's own per-game flag: carried over
+  // the first time)
+  if (!strcmp(info->name, "32x") && emu::sdk::core_settings::count() > 0 && !emu::sdk::core_settings::stored(0) &&
+      AppSettings::get().game_flag(rom_path, GAME_FLAG_32X_RUN_AHEAD)) {
+    emu::sdk::core_settings::set(0, 1);
+  }
   auto cart = std::make_unique<SdkCart>(config, *info);
   if (!cart->started()) {
     error = cart->start_error();
@@ -197,8 +207,9 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return make_sdk_cart("genesis", Cart::Config{
         .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::SEGA_32X:
-    return std::make_unique<Sega32xCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}); // the core loads the ROM
+    // (PicoDrive reads the ROM itself, into its scratch block)
+    return make_sdk_cart("32x", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::PICO8:
     // (femto8 reads the cart itself; its cart data in the game's folder)
     return make_sdk_cart("pico8", Cart::Config{

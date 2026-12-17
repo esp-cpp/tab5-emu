@@ -1,9 +1,0 @@
-crc32 picodrive_crc32
-crc32_combine picodrive_crc32_combine
-get_crc_table picodrive_get_crc_table
-lprintf picodrive_lprintf
-mappers picodrive_mappers
-ym2612 picodrive_ym2612
-z80_exit picodrive_z80_exit
-z80_init picodrive_z80_init
-z80_reset picodrive_z80_reset
