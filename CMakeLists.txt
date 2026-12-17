@@ -27,8 +27,9 @@ set(GBA_COMPONENTS gba)
 set(MGS_COMPONENTS mgs)
 ### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native) ###
 set(TPM_COMPONENTS tpm)
-### PICO-8 (femto8, shared with esp-box-emu) ###
-set(PICO8_COMPONENTS pico8)
+### PICO-8 (femto8, shared with esp-box-emu): pico8.core, from
+### components/pico8/femto8/sdk ###
+set(PICO8_SDK_CORE ON)
 
 ### Cores shared with esp-box-emu (each core + its port/ glue a submodule) ###
 ### NES (nofrendo): an emulator-SDK core file, nes.core, which the build
@@ -74,7 +75,7 @@ endif()
 if(TPM_COMPONENTS)
   add_compile_definitions(ENABLE_TPM)
 endif()
-if(PICO8_COMPONENTS)
+if(PICO8_SDK_CORE)
   add_compile_definitions(ENABLE_PICO8)
 endif()
 
@@ -107,7 +108,6 @@ set(GAME_COMPONENTS
   ${GBA_COMPONENTS}
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
-  ${PICO8_COMPONENTS}
   ${DARK_FORCES_COMPONENTS}
   ${SCUMMVM_COMPONENTS}
   )
@@ -153,6 +153,9 @@ if(MSX_SDK_CORE)
 endif()
 if(DOOM_SDK_CORE)
   list(APPEND sdk_cores doom ${CMAKE_CURRENT_LIST_DIR}/components/doom/prboom/sdk)
+endif()
+if(PICO8_SDK_CORE)
+  list(APPEND sdk_cores pico8 ${CMAKE_CURRENT_LIST_DIR}/components/pico8/femto8/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
