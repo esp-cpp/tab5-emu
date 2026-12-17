@@ -23,14 +23,14 @@
 timer_type timer[4];
 
 u32 frame_counter = 0;
-u32 cpu_ticks = 0;
+u32 cpu_ticks GBA_FAST = 0;
 u32 execute_cycles = 0;
 s32 video_count = 0;
 
 u32 last_frame = 0;
 u32 flush_ram_count = 0;
 u32 gbc_update_count = 0;
-u32 oam_update_count = 0;
+u32 oam_update_count GBA_FAST = 0;
 
 char main_path[512];
 

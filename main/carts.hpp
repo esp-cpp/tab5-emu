@@ -10,14 +10,12 @@
 
 #include "overlay.h"
 
-#include "gba_cart.hpp"
 #include "jk_cart.hpp"
 #include "mgs_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
 #include "scummvm_cart.hpp"
 #include "sega32x_cart.hpp"
-#include "snes_cart.hpp"
 #include "tpm_cart.hpp"
 
 // The member of the game cores' code overlay a platform's cart runs (see
@@ -30,10 +28,6 @@ inline const char *overlay_core(Emulator platform) {
     return "mgs";
   case Emulator::TPM:
     return "tpm";
-  case Emulator::GBA:
-    return "gba";
-  case Emulator::SNES:
-    return "snes";
   case Emulator::SCUMMVM:
     return "scummvm";
   case Emulator::SEGA_32X:
@@ -55,6 +49,8 @@ extern "C" const char emu_sdk_core_size_msx[];
 extern "C" const char emu_sdk_core_size_doom[];
 extern "C" const char emu_sdk_core_size_pico8[];
 extern "C" const char emu_sdk_core_size_darkforces[];
+extern "C" const char emu_sdk_core_size_gba[];
+extern "C" const char emu_sdk_core_size_snes[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -86,6 +82,12 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_DARKFORCES)
       {"darkforces", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_darkforces))},
+#endif
+#if defined(ENABLE_GBA)
+      {"gba", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_gba))},
+#endif
+#if defined(ENABLE_SNES)
+      {"snes", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_snes))},
 #endif
   };
 }
@@ -124,11 +126,17 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
     return nullptr;
   }
   // a game the firmware does not read into its buffer for game files: the
-  // buffer is the core's scratch block (SdkCart: LaunchInfo::scratch)
-  if (!config.copy_romdata && !Tab5Emu::get().reserve_romdata(kSdkScratchBytes)) {
-    emu::sdk::loader::unload();
-    error = "Not enough memory for the game's 4 MB buffer.";
-    return nullptr;
+  // buffer is the core's scratch block (SdkCart: LaunchInfo::scratch), the
+  // size the core asks for (1.6) if there is room for it, the ROM arena first
+  if (!config.copy_romdata) {
+    auto &emu = Tab5Emu::get();
+    const bool asks = info->size >= offsetof(emu::sdk::CoreInfo, scratch_bytes) + sizeof(info->scratch_bytes) &&
+                      info->scratch_bytes > kSdkScratchBytes;
+    if (!(asks && emu.reserve_romdata(info->scratch_bytes, true)) && !emu.reserve_romdata(kSdkScratchBytes, true)) {
+      emu::sdk::loader::unload();
+      error = "Not enough memory for the game's 4 MB buffer.";
+      return nullptr;
+    }
   }
   // its settings (the pause menu's rows: sdk_settings.hpp), before the cart
   // makes its menu
@@ -176,11 +184,14 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return std::make_unique<TpmCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
   case Emulator::GBA:
-    return std::make_unique<GbaCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (gpSP pages the ROM from the card itself, into a cache in its scratch
+    // block)
+    return make_sdk_cart("gba", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::SNES:
-    return std::make_unique<SnesCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}); // loads into its ROM arena
+    // (it reads the ROM itself, into its scratch block: the ROM arena)
+    return make_sdk_cart("snes", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::SEGA_GENESIS:
   case Emulator::SEGA_MEGA_DRIVE:
     return make_sdk_cart("genesis", Cart::Config{

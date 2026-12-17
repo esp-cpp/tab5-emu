@@ -6,12 +6,17 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <mutex>
 #include <thread>
 #include <vector>
 
+#if defined(EMU_SDK_CORE_BUILD)
+// (an emulator-SDK core, ../sdk: the ROM in the core's scratch block, the
+// tasks and their signals the SDK's, the SuperFX's code in its code memory)
+#include "emu/sdk.hpp"
+#else
 #include <esp_cache.h>
+#endif
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -72,10 +77,23 @@ extern "C" uint32_t snes_host_read_joypad(int port) {
 }
 
 static void *g_rom_heap_buffer = nullptr; // when the arena was not available
+#if defined(EMU_SDK_CORE_BUILD)
+static uint8_t *g_arena = nullptr; // the core's scratch block (snes_set_arena)
+static size_t g_arena_size = 0;
+void snes_set_arena(uint8_t *arena, size_t bytes) {
+  g_arena = arena;
+  g_arena_size = bytes;
+}
+static uint8_t *rom_arena(size_t size) { return size <= g_arena_size ? g_arena : nullptr; }
+static size_t rom_arena_size() { return g_arena_size; }
+#else
+static uint8_t *rom_arena(size_t size) { return BoxEmu::get().rom_arena(size); }
+static size_t rom_arena_size() { return BoxEmu::get().rom_arena_size(); }
+#endif
 extern "C" void *snes_host_rom_alloc(size_t size) {
-  auto *p = BoxEmu::get().rom_arena(size);
+  auto *p = rom_arena(size);
   if (!p) {
-    fmt::print("snes: no ROM arena ({} bytes needed, {} reserved); trying the heap\n", size, BoxEmu::get().rom_arena_size());
+    fmt::print("snes: no ROM arena ({} bytes needed, {} reserved); trying the heap\n", size, rom_arena_size());
     g_rom_heap_buffer = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     p = static_cast<uint8_t *>(g_rom_heap_buffer);
   }
@@ -99,6 +117,17 @@ extern "C" void snes_host_rom_free(void *p) {
 // about 8x slower (it spills to its stack constantly), the S-CPU then waited
 // on it all frame, and every game ran at a few fps. In PSRAM (cached) it is
 // as fast as in HP SRAM.
+#if defined(EMU_SDK_CORE_BUILD)
+// (the SDK's: a task that returns, join() frees; its wake-ups a binary
+// semaphore, as the notifications collapse to one; priorities relative to
+// the game's task, which the firmware build has at 20)
+namespace {
+emu::sdk::task::Task *g_apu_task = nullptr;
+emu::sdk::sync::Semaphore *g_apu_wake = nullptr;
+int32_t relative_priority(int32_t absolute) { return absolute - int32_t(uxTaskPriorityGet(nullptr)); }
+void apu_task(void *) { S9xAPUAsyncWorker(); }
+} // namespace
+#else
 namespace {
 TaskHandle_t g_apu_task = nullptr;
 SemaphoreHandle_t g_apu_done = nullptr;
@@ -108,6 +137,7 @@ void apu_task(void *) {
   vTaskSuspend(nullptr); // parked: the joiner frees its TCB and stack
 }
 } // namespace
+#endif
 extern "C" int snes_host_apu_mode(void) {
 #if CONFIG_TAB5_EMU_SNES_APU_CORE1
   return APU_ASYNC_THREAD;
@@ -115,6 +145,29 @@ extern "C" int snes_host_apu_mode(void) {
   return APU_ASYNC_OFF;
 #endif
 }
+#if defined(EMU_SDK_CORE_BUILD)
+extern "C" bool snes_host_apu_thread_start(void) {
+  if (!g_apu_wake) g_apu_wake = emu::sdk::sync::semaphore(1, 0);
+  if (!g_apu_wake) return false;
+  g_apu_task = emu::sdk::task::start("snes_apu", apu_task, nullptr, 12 * 1024, relative_priority(19), 1,
+                                     emu::sdk::memory::Kind::Psram);
+  if (!g_apu_task) {
+    fmt::print("snes: no APU task: the APU runs inline\n");
+    return false;
+  }
+  return true;
+}
+extern "C" void snes_host_apu_block(void) { emu::sdk::sync::take(g_apu_wake, 5000); }
+extern "C" void snes_host_apu_wake(void) {
+  if (g_apu_task) emu::sdk::sync::give(g_apu_wake);
+}
+extern "C" void snes_host_apu_thread_join(void) {
+  emu::sdk::task::join(g_apu_task);
+  g_apu_task = nullptr;
+  emu::sdk::sync::destroy(g_apu_wake);
+  g_apu_wake = nullptr;
+}
+#else
 extern "C" bool snes_host_apu_thread_start(void) {
   if (!g_apu_done) g_apu_done = xSemaphoreCreateBinary();
   if (!g_apu_done) return false;
@@ -140,12 +193,48 @@ extern "C" void snes_host_apu_thread_join(void) {
   vTaskDeleteWithCaps(g_apu_task);
   g_apu_task = nullptr;
 }
+#endif
 
 // The drawing on both cores (snes_r1.h): the S-CPU records what the PPU
 // draws the first lines of each frame from, and a second instance of the
 // renderer draws them here meanwhile, showing the frames it completes.
 // Below the APU (the S-CPU waits for it) and the video task; its stack in
 // PSRAM, as the APU's (see above).
+#if defined(EMU_SDK_CORE_BUILD)
+namespace {
+emu::sdk::task::Task *g_r1_task = nullptr;
+emu::sdk::sync::Semaphore *g_r1_work = nullptr; // records queued (the drawing waits on it)
+// whoever draws holds it: a mutex, so the S-CPU waiting for it lifts the
+// drawing task over the APU until it lets go (priority inheritance)
+emu::sdk::sync::Mutex *g_r1_lock = nullptr;
+void r1_task(void *) { snes_r1_worker_run(); }
+} // namespace
+extern "C" int snes_host_r1_mode(void) { return 2; }
+extern "C" bool snes_host_r1_thread_start(void) {
+  if (!g_r1_work) g_r1_work = emu::sdk::sync::semaphore(1, 0);
+  if (!g_r1_lock) g_r1_lock = emu::sdk::sync::mutex();
+  if (!g_r1_work || !g_r1_lock) return false;
+  g_r1_task = emu::sdk::task::start("snes_r1", r1_task, nullptr, 16 * 1024, relative_priority(5), 1,
+                                    emu::sdk::memory::Kind::Psram);
+  if (!g_r1_task) {
+    fmt::print("snes: no drawing task: the S-CPU's thread draws the whole frame\n");
+    return false;
+  }
+  return true;
+}
+extern "C" void snes_host_r1_wake(void) { emu::sdk::sync::give(g_r1_work); }
+extern "C" void snes_host_r1_wait(void) { emu::sdk::sync::take(g_r1_work, 1000); }
+extern "C" void snes_host_r1_lock(void) { emu::sdk::sync::lock(g_r1_lock, emu::sdk::sync::kForever); }
+extern "C" void snes_host_r1_unlock(void) { emu::sdk::sync::unlock(g_r1_lock); }
+extern "C" void snes_host_r1_thread_join(void) {
+  emu::sdk::task::join(g_r1_task);
+  g_r1_task = nullptr;
+  emu::sdk::sync::destroy(g_r1_work);
+  g_r1_work = nullptr;
+  emu::sdk::sync::destroy(g_r1_lock);
+  g_r1_lock = nullptr;
+}
+#else
 namespace {
 TaskHandle_t g_r1_task = nullptr;
 SemaphoreHandle_t g_r1_done = nullptr;
@@ -191,6 +280,7 @@ extern "C" void snes_host_r1_thread_join(void) {
   vTaskDeleteWithCaps(g_r1_task);
   g_r1_task = nullptr;
 }
+#endif
 extern "C" uint64_t snes_host_r1_time_us(void) { return esp_timer_get_time(); }
 extern "C" void *snes_host_r1_alloc(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 // the strip's depth buffers: HP SRAM, as the S-CPU's (see snes_glue.c)
@@ -244,10 +334,18 @@ extern "C" void snes_host_r1_present(const uint8_t *screen, int width, int heigh
 // written back from the data cache and dropped from the instruction caches
 // before it runs (as components/tab5-emu/src/overlay.c does)
 extern "C" void *snes_host_fx_code_alloc(size_t bytes) {
+#if defined(EMU_SDK_CORE_BUILD)
+  void *p = emu::sdk::memory::alloc_code(bytes, 64); // (SDK 1.6)
+#else
   void *p = heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
   if (!p) fmt::print("snes: no PSRAM for the SuperFX's {} KB of code: its blocks run as calls\n", bytes / 1024);
   return p;
 }
+#if defined(EMU_SDK_CORE_BUILD)
+extern "C" void snes_host_fx_code_free(void *p) { emu::sdk::memory::free(p); }
+extern "C" void snes_host_fx_code_sync(void *p, size_t bytes) { emu::sdk::memory::sync_code(p, bytes); }
+#else
 extern "C" void snes_host_fx_code_free(void *p) { heap_caps_free(p); }
 extern "C" void snes_host_fx_code_sync(void *p, size_t bytes) {
   if (bytes) {
@@ -255,6 +353,7 @@ extern "C" void snes_host_fx_code_sync(void *p, size_t bytes) {
   }
   __asm__ volatile("fence.i" ::: "memory");
 }
+#endif
 
 extern "C" void snes_host_audio(const int16_t *stereo, size_t frames) {
   if (BoxEmu::get().is_muted()) return;
@@ -277,7 +376,9 @@ static void init_snes_common(bool ok) {
   auto &emu = BoxEmu::get();
   emu.palette(nullptr);
   emu.audio_sample_rate(snes_glue_audio_rate());
+#if !defined(EMU_SDK_CORE_BUILD)
   emu.audio_max_wait_ms(30);
+#endif
   emu.native_size(256, 224, snes_glue_pitch() / 2);
   {
     std::lock_guard<std::mutex> lk(g_shown_mutex);
@@ -348,9 +449,16 @@ void run_snes_rom() {
 
 bool load_snes(std::string_view save_path) {
   if (!g_initialized || save_path.empty()) return false;
-  std::ifstream f(save_path.data(), std::ios::binary);
+  // (stdio: in a core, std::ifstream would bring libstdc++'s streams along)
+  FILE *f = fopen(std::string(save_path).c_str(), "rb");
   if (!f) return false;
-  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  fseek(f, 0, SEEK_END);
+  const long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  std::vector<uint8_t> buf(size > 0 ? static_cast<size_t>(size) : 0);
+  const bool read_all = size > 0 && fread(buf.data(), 1, buf.size(), f) == buf.size();
+  fclose(f);
+  if (!read_all) return false;
   if (!snes_glue_state_load(buf.data(), buf.size())) {
     fmt::print("snes: state load failed ({} bytes, expected {})\n", buf.size(), snes_glue_state_size());
     return false;
@@ -372,6 +480,8 @@ bool save_snes(std::string_view save_path) {
   }
   return true;
 }
+
+bool snes_running() { return g_initialized; }
 
 std::pair<size_t, size_t> get_snes_video_size() {
   std::lock_guard<std::mutex> lk(g_shown_mutex);

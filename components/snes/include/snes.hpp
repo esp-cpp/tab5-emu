@@ -19,3 +19,9 @@ void deinit_snes();
 /// Size of the last rendered frame (256 or 512 wide, 224/239/448/478 tall)
 std::pair<size_t, size_t> get_snes_video_size();
 std::span<uint8_t> get_snes_video_buffer();
+/// Whether init_snes() got the game going
+bool snes_running();
+#if defined(EMU_SDK_CORE_BUILD)
+/// The ROM's arena: the core's scratch block (before init_snes)
+void snes_set_arena(uint8_t *arena, size_t bytes);
+#endif

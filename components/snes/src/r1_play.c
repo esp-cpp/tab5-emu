@@ -17,8 +17,8 @@
 #include "snes_r1_rec.h"
 
 /* the instance's state (globals.c has the emulation's) */
-SPPU PPU;
-InternalPPU IPPU;
+SPPU PPU SNES_FAST;
+InternalPPU IPPU SNES_FAST;
 SGFX GFX;
 SBG BG;
 SCPUState CPU; /* (its S9xEndScreenRefresh, which is never called, writes one field) */
