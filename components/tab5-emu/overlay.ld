@@ -56,8 +56,6 @@ SECTIONS
     .tab5_ovl.gba        { *(.tab5_ovl.gba.*)        . = ALIGN(128); }
     .tab5_ovl.snes       { *(.tab5_ovl.snes.*)       . = ALIGN(128); }
     .tab5_ovl.doom       { *(.tab5_ovl.doom.*)       . = ALIGN(128); }
-    .tab5_ovl.gbc        { *(.tab5_ovl.gbc.*)        . = ALIGN(128); }
-    .tab5_ovl.sms        { *(.tab5_ovl.sms.*)        . = ALIGN(128); }
     .tab5_ovl.msx        { *(.tab5_ovl.msx.*)        . = ALIGN(128); }
     .tab5_ovl.pico8      { *(.tab5_ovl.pico8.*)      . = ALIGN(128); }
     .tab5_ovl.jk         { *(.tab5_ovl.jk.*)         . = ALIGN(128); }
@@ -95,10 +93,6 @@ SECTIONS
     KEEP(*(.tab5_ovl_ctors.snes .tab5_ovl_ctors.snes.*)) _tab5_ovl_ctors_snes_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_doom_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.doom .tab5_ovl_ctors.doom.*)) _tab5_ovl_ctors_doom_end = ABSOLUTE(.);
-    . = ALIGN(4); _tab5_ovl_ctors_gbc_start = ABSOLUTE(.);
-    KEEP(*(.tab5_ovl_ctors.gbc .tab5_ovl_ctors.gbc.*)) _tab5_ovl_ctors_gbc_end = ABSOLUTE(.);
-    . = ALIGN(4); _tab5_ovl_ctors_sms_start = ABSOLUTE(.);
-    KEEP(*(.tab5_ovl_ctors.sms .tab5_ovl_ctors.sms.*)) _tab5_ovl_ctors_sms_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_msx_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.msx .tab5_ovl_ctors.msx.*)) _tab5_ovl_ctors_msx_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_pico8_start = ABSOLUTE(.);
@@ -124,8 +118,6 @@ SECTIONS
 _tab5_ovl_gba_size = SIZEOF(.tab5_ovl.gba);
 _tab5_ovl_snes_size = SIZEOF(.tab5_ovl.snes);
 _tab5_ovl_doom_size = SIZEOF(.tab5_ovl.doom);
-_tab5_ovl_gbc_size = SIZEOF(.tab5_ovl.gbc);
-_tab5_ovl_sms_size = SIZEOF(.tab5_ovl.sms);
 _tab5_ovl_msx_size = SIZEOF(.tab5_ovl.msx);
 _tab5_ovl_pico8_size = SIZEOF(.tab5_ovl.pico8);
 _tab5_ovl_jk_size = SIZEOF(.tab5_ovl.jk);
