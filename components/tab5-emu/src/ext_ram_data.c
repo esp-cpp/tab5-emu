@@ -31,7 +31,7 @@ __attribute__((constructor(101), used)) void tab5_ext_ram_data_init(void) {
   __asm__ volatile("" : "+r"(src));
   memcpy(_ext_ram_data_start, src, (size_t)(_ext_ram_data_end - _ext_ram_data_start));
   // and the code that runs from PSRAM for good (.tab5_res: LVGL, the GUI;
-  // components/tab5-emu/overlay.ld), from its slot in the overlay store. It
+  // components/tab5-emu/psram_code.ld), from its slot in flash. It
   // was written through the data cache: write it back and drop every cached
   // line of it, so instruction fetches (either core) see it.
   const size_t res = (size_t)(_tab5_res_end - _tab5_res_start);

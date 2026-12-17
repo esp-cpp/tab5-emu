@@ -11,6 +11,9 @@
 /// The frames the running core has run (sdk_host.cpp: one per
 /// stats::frame_time)
 extern std::atomic<uint32_t> g_sdk_core_frames;
+// (1.11, main/sdk_host.cpp) the display size the core asked for, and its touch layout
+extern std::atomic<uint32_t> g_sdk_display_size;
+extern std::atomic<bool> g_sdk_touch_layout;
 
 /// The scratch block a core gets when the firmware does not read its game
 /// (LaunchInfo::scratch): the buffer for game files, as the linked-in MSX,
@@ -46,6 +49,8 @@ public:
         .save_dir = savedir_.c_str(),
     };
     g_sdk_core_frames.store(0, std::memory_order_relaxed);
+    g_sdk_display_size.store(0);
+    g_sdk_touch_layout.store(false);
     status_ = core_.start(game);
     if (status_ != emu::sdk::Status::Ok) {
       logger_.error("the {} core did not start the game ({})", info_.name, static_cast<int>(status_));
@@ -63,8 +68,14 @@ public:
     // nothing of the core's may stay in use: its palette, its audio rate, its
     // touch mode (1.5)
     emu.palette(nullptr, 0);
+    emu.overlay_size(0, 0); // (1.11: its HUD layer)
     emu.audio_sample_rate(48000);
     emu.set_touch_controls_mode(TouchControls::Mode::GAMEPAD);
+    // (1.11: its touch layout, whose labels were the core's)
+    if (g_sdk_touch_layout.exchange(false)) {
+      emu.set_touch_gamepad(VirtualGamepad{});
+    }
+    g_sdk_display_size.store(0);
     // (its settings' labels and choices are the core's)
     emu::sdk::core_settings::close();
     emu::sdk::loader::unload();
@@ -109,6 +120,11 @@ public:
 
   virtual bool run() override {
     core_.run();
+    // (1.11: frames of another shape, which the display settings scale)
+    if (const uint32_t size = g_sdk_display_size.load(); size != display_size_) {
+      display_size_ = size;
+      handle_video_setting();
+    }
     // (1.4: a game that ended on its own, a PICO-8 cart that ran to its end:
     // back to the game list)
     if (emu::sdk::loader::game_ended()) {
@@ -155,14 +171,18 @@ protected:
     return {reinterpret_cast<uint8_t *>(const_cast<uint16_t *>(f.pixels)), size_t{f.width} * f.height * 2};
   }
 
-  virtual void set_original_video_setting() override { display_original(info_.display_width, info_.display_height); }
-  virtual void set_fit_video_setting() override { display_fit(info_.display_width, info_.display_height); }
+  // (the size the core last asked for, 1.11, or its CoreInfo's)
+  size_t display_width() const { return display_size_ ? display_size_ >> 16 : info_.display_width; }
+  size_t display_height() const { return display_size_ ? display_size_ & 0xFFFF : info_.display_height; }
+  virtual void set_original_video_setting() override { display_original(display_width(), display_height()); }
+  virtual void set_fit_video_setting() override { display_fit(display_width(), display_height()); }
   virtual void set_fill_video_setting() override { display_fill(); }
 
   virtual std::string get_save_extension() const override { return info_.save_extension; }
 
   const emu::sdk::CoreInfo &info_;
   emu::sdk::Core &core_;
+  uint32_t display_size_{0};
   emu::sdk::Status status_{emu::sdk::Status::Error};
   bool reads_own_files_{false};
 };
