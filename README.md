@@ -83,9 +83,9 @@
 | NES | nofrendo ¹ ² | full speed (~3 ms a frame) |
 | Game Boy / Color | gnuboy ¹ ² | full speed |
 | Master System / Game Gear | SMS Plus ¹ ² | full speed |
-| MSX | fMSX ¹ | runs (Metal Gear) |
+| MSX | fMSX ¹ ² | runs (Metal Gear) |
 | PICO-8 | femto8 ¹ | `.p8` and `.p8.png` carts |
-| Doom | PrBoom ¹ | ~35 fps (shareware demo) |
+| Doom | PrBoom ¹ ² | ~35 fps (shareware demo) |
 | Dark Forces | The Force Engine ¹ | ~50 fps in the first level |
 | Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) | intro, bridge, briefings, saves |
 
@@ -94,7 +94,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -563,15 +563,18 @@ the 14 MB app partition has room for more cores and games.
   3 MB) and checks it. A file that is missing, damaged or from another build
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
-- **Emulator-SDK cores:** NES, Genesis, Game Boy / Color and Master System /
-  Game Gear are not in the firmware's link at all. Their cores (the `sdk/`
-  folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
+- **Emulator-SDK cores:** NES, Genesis, Game Boy / Color, Master System /
+  Game Gear, MSX and Doom are not in the firmware's link at all. Their cores
+  (the `sdk/` folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
   [`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
-  [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy) and
-  [`components/sms/smsplus`](https://github.com/esp-cpp/smsplus)) are built
+  [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
+  [`components/sms/smsplus`](https://github.com/esp-cpp/smsplus),
+  [`components/msx/fmsx`](https://github.com/esp-cpp/fmsx) and
+  [`components/doom/prboom`](https://github.com/esp-cpp/prboom)) are built
   against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
   (`components/emu-sdk`) into a file per console: `nes.core`, `genesis.core`,
-  `gb.core`, `gbc.core`, `sms.core` and `gg.core`, which call the firmware only through the SDK's versioned API: they run on
+  `gb.core`, `gbc.core`, `sms.core`, `gg.core`, `msx.core` and `doom.core`,
+  which call the firmware only through the SDK's versioned API: they run on
   any firmware with that API's version, whatever else changed. When a game
   starts, the firmware reads the file into PSRAM, links its imports and maps
   it at its own address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),

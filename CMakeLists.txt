@@ -44,10 +44,10 @@ set(GBC_SDK_CORE ON)
 ### Master System / Game Gear (SMS Plus): likewise sms.core and gg.core, from
 ### components/sms/smsplus/sdk ###
 set(SMS_SDK_CORE ON)
-### MSX (fMSX) ###
-set(MSX_COMPONENTS msx)
-### Doom (PrBoom) ###
-set(DOOM_COMPONENTS doom)
+### MSX (fMSX): likewise msx.core, from components/msx/fmsx/sdk ###
+set(MSX_SDK_CORE ON)
+### Doom (PrBoom): likewise doom.core, from components/doom/prboom/sdk ###
+set(DOOM_SDK_CORE ON)
 ### Dark Forces (The Force Engine) ###
 set(DARK_FORCES_COMPONENTS darkforces)
 ### ScummVM (esp-cpp/scummvm: Star Trek: 25th Anniversary / Judgment Rites) ###
@@ -87,10 +87,10 @@ endif()
 if(SMS_SDK_CORE)
   add_compile_definitions(ENABLE_SMS)
 endif()
-if(MSX_COMPONENTS)
+if(MSX_SDK_CORE)
   add_compile_definitions(ENABLE_MSX)
 endif()
-if(DOOM_COMPONENTS)
+if(DOOM_SDK_CORE)
   add_compile_definitions(ENABLE_DOOM)
 endif()
 if(DARK_FORCES_COMPONENTS)
@@ -108,8 +108,6 @@ set(GAME_COMPONENTS
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
   ${PICO8_COMPONENTS}
-  ${MSX_COMPONENTS}
-  ${DOOM_COMPONENTS}
   ${DARK_FORCES_COMPONENTS}
   ${SCUMMVM_COMPONENTS}
   )
@@ -149,6 +147,12 @@ if(GBC_SDK_CORE)
 endif()
 if(SMS_SDK_CORE)
   list(APPEND sdk_cores sms,gg ${CMAKE_CURRENT_LIST_DIR}/components/sms/smsplus/sdk)
+endif()
+if(MSX_SDK_CORE)
+  list(APPEND sdk_cores msx ${CMAKE_CURRENT_LIST_DIR}/components/msx/fmsx/sdk)
+endif()
+if(DOOM_SDK_CORE)
+  list(APPEND sdk_cores doom ${CMAKE_CURRENT_LIST_DIR}/components/doom/prboom/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
