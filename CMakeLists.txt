@@ -19,10 +19,12 @@ idf_build_set_property(COMPILE_OPTIONS "-Wno-error=missing-field-initializers" A
 set(JK_COMPONENTS "jk")
 ### Sega 32X (PicoDrive) ###
 set(SEGA32X_COMPONENTS picodrive)
-### SNES (snes9x2005) ###
-set(SNES_COMPONENTS snes)
-### GBA (gpSP) ###
-set(GBA_COMPONENTS gba)
+### SNES (snes9x2005): snes.core, from components/snes/sdk (the SuperFX
+### recompiler included) ###
+set(SNES_SDK_CORE ON)
+### GBA (gpSP): gba.core, from components/gba/sdk (the RISC-V recompiler
+### included) ###
+set(GBA_SDK_CORE ON)
 ### Metal Gear Solid (mgs_reversing decompilation on psyz, native) ###
 set(MGS_COMPONENTS mgs)
 ### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native) ###
@@ -64,10 +66,10 @@ endif()
 if(SEGA32X_COMPONENTS)
   add_compile_definitions(ENABLE_32X)
 endif()
-if(SNES_COMPONENTS)
+if(SNES_SDK_CORE)
   add_compile_definitions(ENABLE_SNES)
 endif()
-if(GBA_COMPONENTS)
+if(GBA_SDK_CORE)
   add_compile_definitions(ENABLE_GBA)
 endif()
 if(MGS_COMPONENTS)
@@ -105,8 +107,6 @@ endif()
 set(GAME_COMPONENTS
   ${JK_COMPONENTS}
   ${SEGA32X_COMPONENTS}
-  ${SNES_COMPONENTS}
-  ${GBA_COMPONENTS}
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
   ${SCUMMVM_COMPONENTS}
@@ -159,6 +159,12 @@ if(PICO8_SDK_CORE)
 endif()
 if(DARKFORCES_SDK_CORE)
   list(APPEND sdk_cores darkforces ${CMAKE_CURRENT_LIST_DIR}/components/darkforces/TheForceEngine/sdk)
+endif()
+if(GBA_SDK_CORE)
+  list(APPEND sdk_cores gba ${CMAKE_CURRENT_LIST_DIR}/components/gba/sdk)
+endif()
+if(SNES_SDK_CORE)
+  list(APPEND sdk_cores snes ${CMAKE_CURRENT_LIST_DIR}/components/snes/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)

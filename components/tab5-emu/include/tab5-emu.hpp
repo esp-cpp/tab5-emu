@@ -103,7 +103,9 @@ public:
   /// file: the cores shared with esp-box-emu that run their own allocator in
   /// the box's fixed 4 MB ROM block (MSX, Doom, Dark Forces) use it that way.
   /// Freed with the cart like a ROM. Returns false if there is no room.
-  bool reserve_romdata(size_t bytes);
+  /// `arena_first`: the ROM arena when it is big enough, the heap otherwise
+  /// (an emulator-SDK core's scratch block: the arena is idle then).
+  bool reserve_romdata(size_t bytes, bool arena_first = false);
   /// A permanent PSRAM block reserved at boot for cores that need one big
   /// contiguous ROM buffer (the SNES core wants 6 MB); the general heap gets
   /// too fragmented by GUI allocations to guarantee that later. Returns

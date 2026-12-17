@@ -1,4 +1,7 @@
-// GBA core glue: a minimal libretro host for gpSP's front end.
+// GBA core glue: a minimal libretro host for gpSP's front end. Built into
+// the firmware, or as an emulator-SDK core (EMU_SDK_CORE_BUILD: ../sdk), where
+// the ROM cache's arena is the core's scratch block and the recompiler's code
+// memory is the SDK's (memory::alloc_code / sync_code).
 #include "shared_memory.h"
 #include "gba.hpp"
 
@@ -6,12 +9,15 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#if defined(EMU_SDK_CORE_BUILD)
+#include "emu/sdk.hpp"
+#else
 #include <esp_cache.h>
+#endif
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -195,15 +201,31 @@ size_t gpsp_obj_priority_bytes(void);
 namespace {
 uint32_t g_arena_slices = 0; // bit i: slice i of the ROM arena is a cache block
 constexpr size_t PSRAM_RESERVE = 2 * 1024 * 1024;
+#if defined(EMU_SDK_CORE_BUILD)
+// the arena: the core's scratch block (gba_set_arena(), from the core's start)
+uint8_t *g_arena = nullptr;
+size_t g_arena_size = 0;
+uint8_t *arena() { return g_arena; }
+size_t arena_size() { return g_arena_size; }
+#else
+uint8_t *arena() { return Tab5Emu::get().rom_arena(Tab5Emu::rom_arena_size()); }
+size_t arena_size() { return Tab5Emu::rom_arena_size(); }
+#endif
 }
+#if defined(EMU_SDK_CORE_BUILD)
+void gba_set_arena(uint8_t *arena, size_t bytes) {
+  g_arena = arena;
+  g_arena_size = bytes;
+  g_arena_slices = 0;
+}
+#endif
 extern "C" void *gpsp_rom_block_alloc(size_t bytes) {
-  auto &emu = Tab5Emu::get();
-  if (auto *arena = emu.rom_arena(emu.rom_arena_size())) {
-    const size_t n = std::min<size_t>(emu.rom_arena_size() / bytes, 32);
+  if (auto *arena_start = arena()) {
+    const size_t n = std::min<size_t>(arena_size() / bytes, 32);
     for (size_t i = 0; i < n; i++) {
       if (!(g_arena_slices & (1u << i))) {
         g_arena_slices |= 1u << i;
-        return arena + i * bytes;
+        return arena_start + i * bytes;
       }
     }
   }
@@ -213,11 +235,10 @@ extern "C" void *gpsp_rom_block_alloc(size_t bytes) {
   return malloc(bytes);
 }
 extern "C" void gpsp_rom_block_free(void *p) {
-  auto &emu = Tab5Emu::get();
-  const auto *arena = emu.rom_arena(emu.rom_arena_size());
+  const auto *arena_start = arena();
   const auto *b = static_cast<const uint8_t *>(p);
-  if (arena && b >= arena && b < arena + emu.rom_arena_size()) {
-    g_arena_slices &= ~(1u << ((b - arena) / (1024 * 1024)));
+  if (arena_start && b >= arena_start && b < arena_start + arena_size()) {
+    g_arena_slices &= ~(1u << ((b - arena_start) / (1024 * 1024)));
     return;
   }
   free(p);
@@ -228,21 +249,33 @@ extern "C" void gpsp_rom_block_free(void *p) {
 // sdkconfig.defaults), allocated at retro_init, before the ROM cache takes
 // what is left, and freed at retro_deinit.
 extern "C" void *gpsp_jit_block_alloc(unsigned size) {
+#if defined(EMU_SDK_CORE_BUILD)
+  void *p = emu::sdk::memory::alloc_code(size, 64); // (SDK 1.6)
+#else
   void *p = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
   if (!p) fmt::print("gba: no PSRAM for the recompiler's {} KB cache: interpreter\n", size / 1024);
   return p;
 }
+#if defined(EMU_SDK_CORE_BUILD)
+extern "C" void gpsp_jit_block_free(void *p) { emu::sdk::memory::free(p); }
+#else
 extern "C" void gpsp_jit_block_free(void *p) { heap_caps_free(p); }
+#endif
 // New code was written through the data cache: write it back and drop the
 // range from the caches (the instruction caches included) before it runs,
 // as the overlay loader does (components/tab5-emu/src/overlay.c)
 extern "C" void gpsp_riscv_cache_sync(void *start, void *end) {
   const size_t n = static_cast<uint8_t *>(end) - static_cast<uint8_t *>(start);
+#if defined(EMU_SDK_CORE_BUILD)
+  emu::sdk::memory::sync_code(start, n);
+#else
   if (n) {
     esp_cache_msync(start, n,
                     ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   }
   __asm__ volatile("fence.i" ::: "memory");
+#endif
 }
 #endif
 
@@ -311,7 +344,9 @@ void init_gba(const std::string &rom_path) {
   emu.palette(nullptr);
   g_audio_rate = static_cast<uint32_t>(av.timing.sample_rate);
   emu.audio_sample_rate(g_audio_rate);
+#if !defined(EMU_SDK_CORE_BUILD)
   emu.audio_max_wait_ms(30);
+#endif
   emu.native_size(GBA_W, GBA_H, GBA_W);
   g_frame_index = 0;
   g_last_elapsed = 0;
@@ -383,9 +418,16 @@ void run_gba_rom() {
 
 bool load_gba(std::string_view save_path) {
   if (!g_initialized || save_path.empty()) return false;
-  std::ifstream f(save_path.data(), std::ios::binary);
+  // (stdio: in a core, std::ifstream would bring libstdc++'s streams along)
+  FILE *f = fopen(std::string(save_path).c_str(), "rb");
   if (!f) return false;
-  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  fseek(f, 0, SEEK_END);
+  const long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  std::vector<uint8_t> buf(size > 0 ? static_cast<size_t>(size) : 0);
+  const bool read_all = size > 0 && fread(buf.data(), 1, buf.size(), f) == buf.size();
+  fclose(f);
+  if (!read_all) return false;
   if (!retro_unserialize(buf.data(), buf.size())) {
     fmt::print("gba: state load failed ({} bytes, expected {})\n", buf.size(), retro_serialize_size());
     return false;
@@ -407,6 +449,8 @@ bool save_gba(std::string_view save_path) {
   }
   return true;
 }
+
+bool gba_running() { return g_initialized; }
 
 std::span<uint8_t> get_gba_video_buffer() {
   if (!g_initialized || !g_last_frame) return {};

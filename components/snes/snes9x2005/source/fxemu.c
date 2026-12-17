@@ -10,7 +10,7 @@
 #include <retro_inline.h>
 
 /* The FxChip Emulator's internal variables */
-FxRegs_s GSU; /* This will be initialized when loading a ROM */
+FxRegs_s GSU SNES_FAST; /* This will be initialized when loading a ROM */
 
 void FxFlushCache(void)
 {

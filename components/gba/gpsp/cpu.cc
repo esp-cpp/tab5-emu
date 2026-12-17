@@ -1510,18 +1510,18 @@ cpu_alert_type flag_interrupt(irq_type irq_raised)
 
 // When switching modes set spsr[new_mode] to cpsr. Modifying PC as the
 // target of a data proc instruction will set cpsr to spsr[cpu_mode].
-u32 reg[64];
-u32 spsr[6];
-u32 reg_mode[7][7];
+u32 reg[64] GBA_FAST;
+u32 spsr[6] GBA_FAST;
+u32 reg_mode[7][7] GBA_FAST;
 
 u8 *memory_map_read [8 * 1024];
-u16 oam_ram[512];
-u16 palette_ram[512];
-u16 palette_ram_converted[512];
+u16 oam_ram[512] GBA_FAST;
+u16 palette_ram[512] GBA_FAST;
+u16 palette_ram_converted[512] GBA_FAST;
 u8 *ewram; /* shared-memory allocations, see gba_memory.h */
 u8 *iwram;
 u8 *vram;
-u16 io_registers[512];
+u16 io_registers[512] GBA_FAST;
 #endif
 
 #ifdef GBA_CPU_IN_IRAM

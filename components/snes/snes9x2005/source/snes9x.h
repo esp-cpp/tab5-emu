@@ -3,6 +3,17 @@
 #ifndef _SNES9X_H_
 #define _SNES9X_H_
 
+/* (tab5-emu) The CPU, PPU and SuperFX state in internal RAM: as an
+ * emulator-SDK core (EMU_SDK_CORE_BUILD, components/snes/sdk) a fast section
+ * of the core's; the firmware build moves the rest of the .bss to PSRAM and
+ * keeps these by name instead (components/snes/CMakeLists.txt --keep). */
+#if defined(EMU_SDK_CORE_BUILD)
+#include "emu/fast.h"
+#define SNES_FAST EMU_SDK_FAST_BSS
+#else
+#define SNES_FAST
+#endif
+
 #include <stdlib.h>
 #include <stdint.h>
 

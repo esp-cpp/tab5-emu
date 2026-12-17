@@ -159,11 +159,16 @@ size_t Tab5Emu::copy_file_to_romdata(const std::string &filename) {
   return size;
 }
 
-bool Tab5Emu::reserve_romdata(size_t bytes) {
+bool Tab5Emu::reserve_romdata(size_t bytes, bool arena_first) {
   free_romdata();
-  romdata_ = static_cast<uint8_t *>(heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!romdata_ && rom_arena_ && bytes <= ROM_ARENA_BYTES) {
-    logger_.warn("No contiguous PSRAM block of {} bytes; using the ROM arena", bytes);
+  const bool arena_fits = rom_arena_ && bytes <= ROM_ARENA_BYTES;
+  if (!(arena_first && arena_fits)) {
+    romdata_ = static_cast<uint8_t *>(heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  if (!romdata_ && arena_fits) {
+    if (!arena_first) {
+      logger_.warn("No contiguous PSRAM block of {} bytes; using the ROM arena", bytes);
+    }
     romdata_ = rom_arena_;
     romdata_in_arena_ = true;
     memset(romdata_, 0, bytes);

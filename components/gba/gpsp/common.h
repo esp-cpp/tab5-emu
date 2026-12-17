@@ -20,6 +20,17 @@
 #ifndef COMMON_H
 #define COMMON_H
 
+/* (tab5-emu) The CPU's hottest state in internal RAM: as an emulator-SDK core
+ * (EMU_SDK_CORE_BUILD, ../sdk) a fast section of the core's; the firmware
+ * build moves the rest of the .bss to PSRAM and keeps these by name instead
+ * (components/gba/CMakeLists.txt --keep). */
+#if defined(EMU_SDK_CORE_BUILD)
+#include "emu/fast.h"
+#define GBA_FAST EMU_SDK_FAST_BSS
+#else
+#define GBA_FAST
+#endif
+
 /* Endianness: gpSP uses MSB_FIRST as the single source of truth for big-
  * endian targets. Toolchain-specific macros are mapped onto MSB_FIRST here
  * so that the rest of the codebase can use one consistent token. Define

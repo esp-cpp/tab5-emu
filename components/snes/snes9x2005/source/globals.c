@@ -16,8 +16,8 @@
 
 char String[513];
 
-SICPU ICPU;
-SCPUState CPU;
+SICPU ICPU SNES_FAST;
+SCPUState CPU SNES_FAST;
 
 #ifndef USE_BLARGG_APU
 SAPU APU;
@@ -25,7 +25,7 @@ SIAPU IAPU;
 SSoundData SoundData;
 #endif
 
-SSettings Settings;
+SSettings Settings SNES_FAST;
 SDSP1 DSP1;
 SSA1 SA1;
 
@@ -41,8 +41,8 @@ uint8_t OpenBus = 0;
 
 FxInit_s SuperFX;
 
-SPPU PPU;
-InternalPPU IPPU;
+SPPU PPU SNES_FAST;
+InternalPPU IPPU SNES_FAST;
 
 SDMA DMA[8];
 

@@ -53,14 +53,12 @@ SECTIONS
 
   OVERLAY ALIGN(128) : NOCROSSREFS
   {
-    .tab5_ovl.gba        { *(.tab5_ovl.gba.*)        . = ALIGN(128); }
-    .tab5_ovl.snes       { *(.tab5_ovl.snes.*)       . = ALIGN(128); }
     .tab5_ovl.jk         { *(.tab5_ovl.jk.*)         . = ALIGN(128); }
     .tab5_ovl.mgs        { *(.tab5_ovl.mgs.*)        . = ALIGN(128); }
     .tab5_ovl.scummvm    { *(.tab5_ovl.scummvm.*)    . = ALIGN(128); }
     .tab5_ovl.picodrive  { *(.tab5_ovl.picodrive.*)  . = ALIGN(128); }
   } > ext_ram_seg
-  _tab5_ovl_start = ADDR(.tab5_ovl.gba);
+  _tab5_ovl_start = ADDR(.tab5_ovl.jk);
   /* after an OVERLAY, . is its start plus its largest member */
   _tab5_ovl_end = ALIGN(., 128);
 
@@ -83,10 +81,6 @@ SECTIONS
     _tab5_ovl_store_start = ABSOLUTE(.);
     BYTE(0x4f)
     . = ALIGN(16); _tab5_res_lma = ABSOLUTE(.); . += SIZEOF(.tab5_res);
-    . = ALIGN(4); _tab5_ovl_ctors_gba_start = ABSOLUTE(.);
-    KEEP(*(.tab5_ovl_ctors.gba .tab5_ovl_ctors.gba.*)) _tab5_ovl_ctors_gba_end = ABSOLUTE(.);
-    . = ALIGN(4); _tab5_ovl_ctors_snes_start = ABSOLUTE(.);
-    KEEP(*(.tab5_ovl_ctors.snes .tab5_ovl_ctors.snes.*)) _tab5_ovl_ctors_snes_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_jk_start = ABSOLUTE(.);
     KEEP(*(.tab5_ovl_ctors.jk .tab5_ovl_ctors.jk.*)) _tab5_ovl_ctors_jk_end = ABSOLUTE(.);
     . = ALIGN(4); _tab5_ovl_ctors_mgs_start = ABSOLUTE(.);
@@ -103,8 +97,6 @@ SECTIONS
   ASSERT(ADDR(.flash.tab5_ovl_store) == ADDR(.flash.tdata) + SIZEOF(.flash.tdata),
          "the overlay store must directly follow .flash.tdata (one rodata segment)")
 }
-_tab5_ovl_gba_size = SIZEOF(.tab5_ovl.gba);
-_tab5_ovl_snes_size = SIZEOF(.tab5_ovl.snes);
 _tab5_ovl_jk_size = SIZEOF(.tab5_ovl.jk);
 _tab5_ovl_mgs_size = SIZEOF(.tab5_ovl.mgs);
 _tab5_ovl_scummvm_size = SIZEOF(.tab5_ovl.scummvm);
