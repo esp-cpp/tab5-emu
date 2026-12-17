@@ -6,9 +6,10 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
         help
             Recompile the game's executable to C at configure time
             (tpm-decomp/tools/recomp.py) and build it with tpm-decomp's
-            runtime on psyz. Needs your USA Rev 1 disc image at
+            runtime on psyz, as the emulator-SDK core tpm.core (sdk/), for
+            your card only. Needs your USA Rev 1 disc image at
             TPM_DISC_PATH (or the executable at TPM_EXE_PATH); without it the
-            build carries on and the cart shows the game's load screens (the
+            build carries on and the core shows the game's load screens (the
             data and display path) instead.
 
     config TPM_DISC_PATH
@@ -22,7 +23,7 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
             (SLUS_008.84) is extracted from it into the build directory, and
             the movie player overlay (FMV.CPE) is recompiled from it. It is
             only read at build time; nothing derived from it is committed.
-            Empty: give TPM_EXE_PATH instead, and the cart skips the movies.
+            Empty: give TPM_EXE_PATH instead, and the core skips the movies.
 
     config TPM_EXE_PATH
         string "Path of SLUS_008.84 (optional, relative to the project)"
@@ -88,8 +89,8 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
         depends on TPM_ENGINE
         help
             A recording made by tpm-decomp's desktop runner (--gpu-record):
-            embedded in the firmware and replayed through the rasterizer on
-            core 1 when the cart starts, printing "TPMBENCH <us> us per
+            embedded in the core and replayed through the rasterizer on
+            core 1 when the game starts, printing "TPMBENCH <us> us per
             vblank". Only for measuring the rasterizer.
 
     config TPM_TEST_STATE

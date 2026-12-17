@@ -17,18 +17,8 @@ extern "C" {
 /// runs (its cart's constructor) and only while no other core's code runs.
 /// With XIP from PSRAM every core is always there and this does nothing.
 ///
-/// `core` is the overlay member's name: jk or tpm. Returns false for any
-/// other name.
-///
-/// TPM's code (3 MB) has a range of its own instead (overlay.ld): loading it
-/// takes that much of the PSRAM heap and maps it there, until
-/// tab5_overlay_release("tpm").
+/// `core` is the overlay member's name: jk. Returns false for any other name.
 bool tab5_overlay_load(const char *core);
-
-/// Give back the PSRAM a core's own range holds (only TPM has one; nothing
-/// for the others, or when it is not loaded). Only while none of its code
-/// runs.
-void tab5_overlay_release(const char *core);
 
 /// Log how many of the core files this firmware needs are on the card at
 /// their size (one line; the others named). Nothing with XIP from PSRAM.

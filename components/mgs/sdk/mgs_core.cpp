@@ -36,6 +36,9 @@ public:
                             : "/sdcard/saves";
     const std::string card = std::string(saves) + "/" + folder + "_card1.mcd";
     if (!mgs::init({.data_dir = data_dir, .memory_card = card})) {
+      // (what it started: stop() is not called after a failed start)
+      mgs::deinit();
+      mgs::release_arena();
       return sdk::Status::Error;
     }
     return sdk::Status::Ok;

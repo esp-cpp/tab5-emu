@@ -13,7 +13,6 @@
 #include "jk_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
-#include "tpm_cart.hpp"
 
 // The member of the game cores' code overlay a platform's cart runs (see
 // overlay.h; nullptr: its code is always there)
@@ -21,8 +20,6 @@ inline const char *overlay_core(Emulator platform) {
   switch (platform) {
   case Emulator::JEDI_KNIGHT:
     return "jk";
-  case Emulator::TPM:
-    return "tpm";
   default:
     return nullptr;
   }
@@ -45,6 +42,7 @@ extern "C" const char emu_sdk_core_size_snes[];
 extern "C" const char emu_sdk_core_size_32x[];
 extern "C" const char emu_sdk_core_size_scummvm[];
 extern "C" const char emu_sdk_core_size_mgs[];
+extern "C" const char emu_sdk_core_size_tpm[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -91,6 +89,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_MGS)
       {"mgs", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_mgs))},
+#endif
+#if defined(ENABLE_TPM)
+      {"tpm", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_tpm))},
 #endif
   };
 }
@@ -164,11 +165,6 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
 /// The cart that plays `info`'s game, or nullptr with `error` set to why it
 /// cannot start (a sentence or two for the player).
 inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) {
-#if defined(ENABLE_TPM)
-  if (info.platform != Emulator::TPM) {
-    tpm::release_arena(); // its ~5 MB, likewise
-  }
-#endif
 #if CONFIG_TAB5_EMU_AUTOSTART_DELAY_MS > 0
   fmt::print("make_cart: psram free {} (largest {}), internal free {} (largest {})\n",
              heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
@@ -190,8 +186,9 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return make_sdk_cart("mgs", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::TPM:
-    return std::make_unique<TpmCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (the ROM is a file in the game's folder; the scratch block is its arena)
+    return make_sdk_cart("tpm", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::GBA:
     // (gpSP pages the ROM from the card itself, into a cache in its scratch
     // block)

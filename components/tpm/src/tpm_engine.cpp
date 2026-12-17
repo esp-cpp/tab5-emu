@@ -21,7 +21,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <string>
 #include <vector>
 
@@ -828,24 +829,32 @@ void game_task(void *) {
   vTaskSuspend(nullptr);
 }
 
+// (opendir / stat, not std::filesystem: whose library code an emulator-SDK
+// core cannot link)
 std::string find_disc(const std::string &dir) {
-  std::error_code ec;
   std::string best;
-  uintmax_t best_size = 0;
-  for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
-    auto ext = e.path().extension().string();
+  off_t best_size = 0;
+  DIR *d = opendir(dir.c_str());
+  if (!d) {
+    return best;
+  }
+  while (const dirent *e = readdir(d)) {
+    const std::string name = e->d_name;
+    std::string ext = name.size() >= 4 ? name.substr(name.size() - 4) : "";
     for (auto &c : ext) {
       c = static_cast<char>(tolower(c));
     }
     if (ext != ".bin") {
       continue;
     }
-    const auto size = e.file_size(ec);
-    if (!ec && size > best_size) {
-      best = e.path().string();
-      best_size = size;
+    const std::string path = dir + "/" + name;
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0 && st.st_size > best_size) {
+      best = path;
+      best_size = st.st_size;
     }
   }
+  closedir(d);
   return best;
 }
 
