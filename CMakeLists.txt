@@ -49,8 +49,9 @@ set(SMS_SDK_CORE ON)
 set(MSX_SDK_CORE ON)
 ### Doom (PrBoom): likewise doom.core, from components/doom/prboom/sdk ###
 set(DOOM_SDK_CORE ON)
-### Dark Forces (The Force Engine) ###
-set(DARK_FORCES_COMPONENTS darkforces)
+### Dark Forces (The Force Engine): likewise darkforces.core, from
+### components/darkforces/TheForceEngine/sdk ###
+set(DARKFORCES_SDK_CORE ON)
 ### ScummVM (esp-cpp/scummvm: Star Trek: 25th Anniversary / Judgment Rites) ###
 set(SCUMMVM_COMPONENTS scummvm)
 
@@ -94,7 +95,7 @@ endif()
 if(DOOM_SDK_CORE)
   add_compile_definitions(ENABLE_DOOM)
 endif()
-if(DARK_FORCES_COMPONENTS)
+if(DARKFORCES_SDK_CORE)
   add_compile_definitions(ENABLE_DARKFORCES)
 endif()
 if(SCUMMVM_COMPONENTS)
@@ -108,7 +109,6 @@ set(GAME_COMPONENTS
   ${GBA_COMPONENTS}
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
-  ${DARK_FORCES_COMPONENTS}
   ${SCUMMVM_COMPONENTS}
   )
 
@@ -156,6 +156,9 @@ if(DOOM_SDK_CORE)
 endif()
 if(PICO8_SDK_CORE)
   list(APPEND sdk_cores pico8 ${CMAKE_CURRENT_LIST_DIR}/components/pico8/femto8/sdk)
+endif()
+if(DARKFORCES_SDK_CORE)
+  list(APPEND sdk_cores darkforces ${CMAKE_CURRENT_LIST_DIR}/components/darkforces/TheForceEngine/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
