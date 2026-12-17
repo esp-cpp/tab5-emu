@@ -50,8 +50,8 @@ bool muted() noexcept { return Tab5Emu::get().is_muted(); }
 } // namespace audio
 
 namespace input {
-Buttons buttons() noexcept {
-  const GamepadState s = Tab5Emu::get().gamepad_state();
+namespace {
+Buttons to_buttons(const GamepadState &s) {
   uint32_t b = 0;
   const auto set = [&](bool pressed, Button button) {
     if (pressed) {
@@ -74,6 +74,11 @@ Buttons buttons() noexcept {
   set(s.r2, Button::R2);
   return {b};
 }
+} // namespace
+Buttons buttons() noexcept { return to_buttons(Tab5Emu::get().gamepad_state()); }
+// (1.4: what was pressed since the last call too, latched where the inputs
+// arrive)
+Buttons buttons_latched() noexcept { return to_buttons(Tab5Emu::get().gamepad_state_latched()); }
 } // namespace input
 
 

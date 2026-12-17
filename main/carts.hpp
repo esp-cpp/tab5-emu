@@ -14,7 +14,6 @@
 #include "gba_cart.hpp"
 #include "jk_cart.hpp"
 #include "mgs_cart.hpp"
-#include "pico8_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
 #include "scummvm_cart.hpp"
@@ -36,8 +35,6 @@ inline const char *overlay_core(Emulator platform) {
     return "gba";
   case Emulator::SNES:
     return "snes";
-  case Emulator::PICO8:
-    return "pico8";
   case Emulator::DARK_FORCES:
     return "darkforces";
   case Emulator::SCUMMVM:
@@ -59,6 +56,7 @@ extern "C" const char emu_sdk_core_size_sms[];
 extern "C" const char emu_sdk_core_size_gg[];
 extern "C" const char emu_sdk_core_size_msx[];
 extern "C" const char emu_sdk_core_size_doom[];
+extern "C" const char emu_sdk_core_size_pico8[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -84,6 +82,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_DOOM)
       {"doom", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_doom))},
+#endif
+#if defined(ENABLE_PICO8)
+      {"pico8", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_pico8))},
 #endif
   };
 }
@@ -187,8 +188,9 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return std::make_unique<Sega32xCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}); // the core loads the ROM
   case Emulator::PICO8:
-    return std::make_unique<Pico8Cart>(Cart::Config{
-        .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO});
+    // (femto8 reads the cart itself; its cart data in the game's folder)
+    return make_sdk_cart("pico8", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::NES:
     return make_sdk_cart("nes", Cart::Config{
         .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
