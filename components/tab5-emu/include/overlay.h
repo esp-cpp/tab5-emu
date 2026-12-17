@@ -18,7 +18,7 @@ extern "C" {
 /// With XIP from PSRAM every core is always there and this does nothing.
 ///
 /// `core` is the overlay member's name: jk,
-/// mgs, scummvm or tpm. Returns
+/// mgs or tpm. Returns
 /// false for any other name.
 ///
 /// TPM's code (3 MB) has a range of its own instead (overlay.ld): loading it

@@ -55,8 +55,9 @@ set(DOOM_SDK_CORE ON)
 ### Dark Forces (The Force Engine): likewise darkforces.core, from
 ### components/darkforces/TheForceEngine/sdk ###
 set(DARKFORCES_SDK_CORE ON)
-### ScummVM (esp-cpp/scummvm: Star Trek: 25th Anniversary / Judgment Rites) ###
-set(SCUMMVM_COMPONENTS scummvm)
+### ScummVM (esp-cpp/scummvm: Star Trek: 25th Anniversary / Judgment Rites):
+### scummvm.core, from components/scummvm/sdk ###
+set(SCUMMVM_SDK_CORE ON)
 
 if(JK_COMPONENTS)
   add_compile_definitions(ENABLE_JK)
@@ -101,7 +102,7 @@ endif()
 if(DARKFORCES_SDK_CORE)
   add_compile_definitions(ENABLE_DARKFORCES)
 endif()
-if(SCUMMVM_COMPONENTS)
+if(SCUMMVM_SDK_CORE)
   add_compile_definitions(ENABLE_SCUMMVM)
 endif()
 
@@ -109,7 +110,6 @@ set(GAME_COMPONENTS
   ${JK_COMPONENTS}
   ${MGS_COMPONENTS}
   ${TPM_COMPONENTS}
-  ${SCUMMVM_COMPONENTS}
   )
 
 set(
@@ -168,6 +168,9 @@ if(SNES_SDK_CORE)
 endif()
 if(SEGA32X_SDK_CORE)
   list(APPEND sdk_cores 32x ${CMAKE_CURRENT_LIST_DIR}/components/picodrive/sdk)
+endif()
+if(SCUMMVM_SDK_CORE)
+  list(APPEND sdk_cores scummvm ${CMAKE_CURRENT_LIST_DIR}/components/scummvm/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 
 #include <unistd.h>
 
@@ -97,6 +98,28 @@ Touch touch(bool skip_gamepad) noexcept {
 Buttons touch_buttons() noexcept { return to_buttons(Tab5Emu::get().touch_gamepad_state()); }
 void touch_pointer_only(bool on) noexcept {
   Tab5Emu::get().set_touch_controls_mode(on ? TouchControls::Mode::POINTER : TouchControls::Mode::GAMEPAD);
+}
+// (1.8: the USB host's keyboards, mice and gamepads' sticks)
+uint32_t devices() noexcept {
+  const auto &emu = Tab5Emu::get();
+  return (emu.usb_keyboard_present() ? kKeyboard : 0u) | (emu.usb_mouse_present() ? kMouse : 0u) |
+         (emu.usb_gamepad_present() ? kSticks : 0u);
+}
+Keyboard keyboard() noexcept {
+  const auto k = Tab5Emu::get().keyboard_state();
+  Keyboard out;
+  static_assert(sizeof out.keys == sizeof k.keys);
+  memcpy(out.keys, k.keys, sizeof out.keys);
+  return out;
+}
+Mouse take_mouse() noexcept {
+  const auto m = Tab5Emu::get().take_mouse_motion();
+  const auto clamp16 = [](int v) { return static_cast<int16_t>(v < -32768 ? -32768 : v > 32767 ? 32767 : v); };
+  return {clamp16(m.dx), clamp16(m.dy), clamp16(m.wheel), m.buttons, 0};
+}
+Sticks sticks() noexcept {
+  const auto a = Tab5Emu::get().gamepad_axes();
+  return {a.lx, a.ly, a.rx, a.ry};
 }
 } // namespace input
 

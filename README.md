@@ -88,14 +88,14 @@
 | PICO-8 | femto8 ¹ ² | `.p8` and `.p8.png` carts |
 | Doom | PrBoom ¹ ² | ~35 fps (shareware demo) |
 | Dark Forces | The Force Engine ¹ ² | ~50 fps in the first level |
-| Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) | intro, bridge, briefings, saves |
+| Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) ² | intro, bridge, briefings, saves |
 
 ¹ Shared with [esp-box-emu](https://github.com/esp-cpp/esp-box-emu): each
 core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -565,8 +565,8 @@ the 14 MB app partition has room for more cores and games.
   is refused: the launcher says why, and `emulink launch` fails with the same
   message.
 - **Emulator-SDK cores:** NES, Genesis, Game Boy / Color, Master System /
-  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES and 32X
-  are not in the firmware's link at all. Their
+  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES, 32X and
+  ScummVM are not in the firmware's link at all. Their
   cores (the `sdk/` folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
   [`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
   [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
@@ -575,13 +575,15 @@ the 14 MB app partition has room for more cores and games.
   [`components/doom/prboom`](https://github.com/esp-cpp/prboom),
   [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
   [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
-  `components/gba`, `components/snes` and `components/picodrive`) are built
+  `components/gba`, `components/snes`, `components/picodrive` and
+  `components/scummvm`) are built
   against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
   (`components/emu-sdk`) into a file per console: `nes.core`, `genesis.core`,
   `gb.core`, `gbc.core`, `sms.core`, `gg.core`, `msx.core`, `doom.core`,
-  `pico8.core`, `darkforces.core`, `gba.core`, `snes.core` and `32x.core`
-  (the GBA's RISC-V recompiler, the SuperFX's and the 32X's SH-2 one run
-  their code from the SDK's code memory),
+  `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core` and
+  `scummvm.core` (the GBA's RISC-V recompiler, the SuperFX's and the 32X's
+  SH-2 one run their code from the SDK's code memory; ScummVM's games keep
+  what they allocate in an arena, the core's scratch block),
   which call the firmware only through the SDK's versioned API: they run on
   any firmware with that API's version, whatever else changed. When a game
   starts, the firmware reads the file into PSRAM, links its imports and maps
