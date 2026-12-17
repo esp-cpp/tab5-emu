@@ -10,7 +10,6 @@
 
 #include "overlay.h"
 
-#include "darkforces_cart.hpp"
 #include "gba_cart.hpp"
 #include "jk_cart.hpp"
 #include "mgs_cart.hpp"
@@ -35,8 +34,6 @@ inline const char *overlay_core(Emulator platform) {
     return "gba";
   case Emulator::SNES:
     return "snes";
-  case Emulator::DARK_FORCES:
-    return "darkforces";
   case Emulator::SCUMMVM:
     return "scummvm";
   case Emulator::SEGA_32X:
@@ -57,6 +54,7 @@ extern "C" const char emu_sdk_core_size_gg[];
 extern "C" const char emu_sdk_core_size_msx[];
 extern "C" const char emu_sdk_core_size_doom[];
 extern "C" const char emu_sdk_core_size_pico8[];
+extern "C" const char emu_sdk_core_size_darkforces[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -85,6 +83,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_PICO8)
       {"pico8", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_pico8))},
+#endif
+#if defined(ENABLE_DARKFORCES)
+      {"darkforces", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_darkforces))},
 #endif
   };
 }
@@ -212,8 +213,10 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return make_sdk_cart(info.platform == Emulator::MSX ? "msx" : "doom", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::DARK_FORCES:
-    return std::make_unique<DarkForcesCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (it reads DARK.GOB and the rest itself, and keeps all it allocates in
+    // the 4 MB scratch block)
+    return make_sdk_cart("darkforces", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::SCUMMVM:
     return std::make_unique<ScummvmCart>(Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});

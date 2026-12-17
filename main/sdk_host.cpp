@@ -31,7 +31,11 @@ uint8_t *frame_buffer(uint32_t index) noexcept {
   auto &emu = Tab5Emu::get();
   return index == 0 ? emu.frame_buffer0() : index == 1 ? emu.frame_buffer1() : nullptr;
 }
+// (the core's frame: touch() maps fingers into it)
+static std::atomic<uint32_t> s_frame_width{320}, s_frame_height{240};
 void native_size(uint32_t width, uint32_t height, int32_t pitch) noexcept {
+  s_frame_width = width;
+  s_frame_height = height;
   Tab5Emu::get().native_size(width, height, pitch);
 }
 void palette(const uint16_t *rgb565, uint32_t count) noexcept { Tab5Emu::get().palette(rgb565, count); }
@@ -79,6 +83,21 @@ Buttons buttons() noexcept { return to_buttons(Tab5Emu::get().gamepad_state()); 
 // (1.4: what was pressed since the last call too, latched where the inputs
 // arrive)
 Buttons buttons_latched() noexcept { return to_buttons(Tab5Emu::get().gamepad_state_latched()); }
+// (1.5: a finger as a pointer, in the core's frame)
+Touch touch(bool skip_gamepad) noexcept {
+  auto &emu = Tab5Emu::get();
+  const auto finger = emu.touch_pointer(skip_gamepad);
+  if (finger.fingers == 0) {
+    return {};
+  }
+  const auto [x, y] = emu.screen_to_frame(finger.x, finger.y, static_cast<int>(video::s_frame_width.load()),
+                                          static_cast<int>(video::s_frame_height.load()));
+  return {finger.fingers, 0, static_cast<int16_t>(x), static_cast<int16_t>(y)};
+}
+Buttons touch_buttons() noexcept { return to_buttons(Tab5Emu::get().touch_gamepad_state()); }
+void touch_pointer_only(bool on) noexcept {
+  Tab5Emu::get().set_touch_controls_mode(on ? TouchControls::Mode::POINTER : TouchControls::Mode::GAMEPAD);
+}
 } // namespace input
 
 

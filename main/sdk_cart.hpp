@@ -58,9 +58,11 @@ public:
     if (started()) {
       core_.stop();
     }
-    // nothing of the core's may stay in use: its palette, its audio rate
+    // nothing of the core's may stay in use: its palette, its audio rate, its
+    // touch mode (1.5)
     emu.palette(nullptr, 0);
     emu.audio_sample_rate(48000);
+    emu.set_touch_controls_mode(TouchControls::Mode::GAMEPAD);
     // (its settings' labels and choices are the core's)
     emu::sdk::core_settings::close();
     emu::sdk::loader::unload();
