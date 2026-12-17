@@ -1,10 +1,6 @@
 #include <cmath>
 #include <sdkconfig.h>
 
-#if defined(ENABLE_SCUMMVM)
-#include "scummvm_port.hpp"
-#endif
-
 #include <chrono>
 #include <cxxabi.h>
 #include <map>
@@ -113,16 +109,6 @@ extern "C" void app_main(void) {
   internal_free_log("initialize_sdcard");
   // the game cores' code is on the card (components/tab5-emu/src/overlay.c)
   tab5_overlay_report();
-
-#if defined(ENABLE_SCUMMVM)
-  // now, while the PSRAM heap is empty: its long-lived allocations sit at
-  // the start instead of between the big blocks the games want
-  // (its code is part of the cores' overlay: load it for this; without its
-  // core file a game's start does it)
-  if (tab5_overlay_load("scummvm")) {
-    scummvm_prepare();
-  }
-#endif
 
   if (!emu.initialize_audio()) {
     logger.warn("Failed to initialize audio!");

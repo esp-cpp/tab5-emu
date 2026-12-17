@@ -14,7 +14,6 @@
 #include "mgs_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
-#include "scummvm_cart.hpp"
 #include "tpm_cart.hpp"
 
 // The member of the game cores' code overlay a platform's cart runs (see
@@ -27,8 +26,6 @@ inline const char *overlay_core(Emulator platform) {
     return "mgs";
   case Emulator::TPM:
     return "tpm";
-  case Emulator::SCUMMVM:
-    return "scummvm";
   default:
     return nullptr;
   }
@@ -49,6 +46,7 @@ extern "C" const char emu_sdk_core_size_darkforces[];
 extern "C" const char emu_sdk_core_size_gba[];
 extern "C" const char emu_sdk_core_size_snes[];
 extern "C" const char emu_sdk_core_size_32x[];
+extern "C" const char emu_sdk_core_size_scummvm[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -89,6 +87,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_32X)
       {"32x", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_32x))},
+#endif
+#if defined(ENABLE_SCUMMVM)
+      {"scummvm", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_scummvm))},
 #endif
   };
 }
@@ -240,8 +241,10 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return make_sdk_cart("darkforces", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::SCUMMVM:
-    return std::make_unique<ScummvmCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (the ROM is a marker file in the game's folder: ScummVM reads the
+    // folder itself; the scratch block is its game's arena)
+    return make_sdk_cart("scummvm", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   default:
     error = "This firmware has no emulator for it.";
     return nullptr;
