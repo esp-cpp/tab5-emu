@@ -23,6 +23,11 @@
 // the frames the running core has run: it reports each one's time
 // (stats::frame_time), and SdkCart::game_frames() gives the count to the link
 std::atomic<uint32_t> g_sdk_core_frames{0};
+// (1.11) the picture size the core asked the display settings to scale
+// (width << 16 | height; 0: CoreInfo's), and whether it laid out touch
+// controls of its own: SdkCart applies the one and drops the other
+std::atomic<uint32_t> g_sdk_display_size{0};
+std::atomic<bool> g_sdk_touch_layout{false};
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -49,6 +54,24 @@ void palette(const uint16_t *rgb565, uint32_t count) noexcept { Tab5Emu::get().p
 void push_frame(const void *frame) noexcept { Tab5Emu::get().push_frame(frame); }
 bool frame_slot_free() noexcept { return Tab5Emu::get().frame_slot_free(); }
 bool frame_in_use(const void *frame) noexcept { return Tab5Emu::get().frame_in_use(frame); }
+// (1.11) the screen, the display size hint, the HUD layer
+Screen screen() noexcept {
+  return {static_cast<uint16_t>(Tab5Emu::lcd_width()), static_cast<uint16_t>(Tab5Emu::lcd_height())};
+}
+void display_size(uint32_t width, uint32_t height) noexcept {
+  g_sdk_display_size = width && height ? (width & 0xFFFF) << 16 | (height & 0xFFFF) : 0;
+}
+void overlay_size(uint32_t width, uint32_t height, int32_t pitch) noexcept {
+  Tab5Emu::get().overlay_size(width, height, pitch);
+}
+void push_frame_overlay(const void *frame, const void *overlay, uint32_t row_begin, uint32_t row_end) noexcept {
+  Tab5Emu::get().push_frame(frame, overlay, row_begin, row_end);
+}
+bool wait_frame(uint32_t timeout_us) noexcept {
+  auto &emu = Tab5Emu::get();
+  emu.wait_frame(timeout_us < 1000 ? 1 : timeout_us / 1000);
+  return emu.frame_slot_free();
+}
 } // namespace video
 
 namespace audio {
@@ -103,7 +126,7 @@ Touch touch(bool skip_gamepad) noexcept {
 }
 Buttons touch_buttons() noexcept { return to_buttons(Tab5Emu::get().touch_gamepad_state()); }
 void touch_pointer_only(bool on) noexcept {
-  Tab5Emu::get().set_touch_controls_mode(on ? TouchControls::Mode::POINTER : TouchControls::Mode::GAMEPAD);
+  Tab5Emu::get().set_touch_controls_mode(on ? ::TouchControls::Mode::POINTER : ::TouchControls::Mode::GAMEPAD);
 }
 // (1.8: the USB host's keyboards, mice and gamepads' sticks)
 uint32_t devices() noexcept {
@@ -127,6 +150,71 @@ Sticks sticks() noexcept {
   const auto a = Tab5Emu::get().gamepad_axes();
   return {a.lx, a.ly, a.rx, a.ry};
 }
+// (1.11: the USB pad's own buttons and detail, the core's touch layouts)
+Buttons pad_buttons() noexcept { return to_buttons(Tab5Emu::get().usb_gamepad_state()); }
+Pad pad() noexcept {
+  const auto d = Tab5Emu::get().gamepad_detail();
+  Pad p{};
+  p.flags = static_cast<uint8_t>((d.dpad_known ? kHat : 0) | (d.has_triggers ? kTriggers : 0));
+  p.hat = static_cast<uint8_t>((d.dpad_up ? 1 : 0) | (d.dpad_down ? 2 : 0) | (d.dpad_left ? 4 : 0) |
+                               (d.dpad_right ? 8 : 0));
+  p.shoulders = static_cast<uint8_t>((d.l1 ? 1 : 0) | (d.r1 ? 2 : 0));
+  return p;
+}
+void set_touch_layout(const TouchLayout &layout) noexcept {
+  auto &emu = Tab5Emu::get();
+  ::TouchControls t{};
+  t.mode = emu.touch_controls_mode();
+  const auto sticks = layout.num_sticks < 2 ? layout.num_sticks : 2;
+  t.num_sticks = sticks;
+  for (size_t i = 0; i < sticks; i++) {
+    const auto &s = layout.sticks[i];
+    auto &d = t.sticks[i];
+    d.x0 = s.x0;
+    d.y0 = s.y0;
+    d.x1 = s.x1;
+    d.y1 = s.y1;
+    d.radius = s.radius;
+    d.label = s.label;
+    d.rest_x = s.rest_x;
+    d.rest_y = s.rest_y;
+    d.role = s.role == kStickMove   ? ::TouchControls::Stick::Role::MOVE
+             : s.role == kStickLook ? ::TouchControls::Stick::Role::LOOK
+                                    : ::TouchControls::Stick::Role::OTHER;
+  }
+  const auto buttons = layout.num_buttons < ::TouchControls::MAX_BUTTONS ? layout.num_buttons : ::TouchControls::MAX_BUTTONS;
+  t.num_buttons = buttons;
+  for (size_t i = 0; i < buttons; i++) {
+    const auto &b = layout.buttons[i];
+    auto &d = t.buttons[i];
+    d.x = b.x;
+    d.y = b.y;
+    d.r = b.r;
+    d.label = b.label;
+    d.gamepad_button = b.action == kTouchMenu ? ::TouchControls::MENU : -1;
+    d.hit_r = b.hit_r;
+  }
+  g_sdk_touch_layout = true;
+  emu.set_touch_controls(t);
+}
+void set_touch_mode(TouchMode mode) noexcept {
+  Tab5Emu::get().set_touch_controls_mode(mode == TouchMode::Custom    ? ::TouchControls::Mode::CUSTOM
+                                         : mode == TouchMode::Pointer ? ::TouchControls::Mode::POINTER
+                                                                      : ::TouchControls::Mode::GAMEPAD);
+}
+TouchControls touch_controls() noexcept {
+  const auto s = Tab5Emu::get().touch_controls_state();
+  TouchControls out{};
+  const auto axis = [](float v) { return static_cast<int16_t>((v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v) * 32767.0f); };
+  for (size_t i = 0; i < 2; i++) {
+    out.sticks[i].active = s.sticks[i].active ? 1 : 0;
+    out.sticks[i].x = axis(s.sticks[i].x);
+    out.sticks[i].y = axis(s.sticks[i].y);
+  }
+  out.buttons = s.buttons;
+  return out;
+}
+uint32_t touch_look_percent() noexcept { return static_cast<uint32_t>(Tab5Emu::get().touch_look_percent()); }
 } // namespace input
 
 

@@ -75,8 +75,8 @@
 |---|---|---|
 | Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native ² | ~28 fps against the game's 30 fps cap |
 | Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled ² | ~27 fps in game, movies at their full 15 fps |
-| Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native | playable with sound, music and cutscenes |
-| Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native | every level loads and plays, with sound, music and cutscenes |
+| Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
+| Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -95,7 +95,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`, `jk.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -547,68 +547,59 @@ screenshots in this README were taken with it.
 
 ### Core files on the SD card
 
-Only one game runs at a time, so every emulator core's code is linked at the
-same PSRAM address and the one a game needs is read there when it starts
-([overlay.ld](components/tab5-emu/overlay.ld),
-[overlay.c](components/tab5-emu/src/overlay.c)). That code lives on the SD
-card, not in the firmware image: the image is about 3 MB instead of 14.6, and
-the 14 MB app partition has room for more cores and games.
+Every game's core is an [emulator SDK](https://github.com/esp-cpp/emu-sdk)
+core file, not part of the firmware's link: the cores (the `sdk/` folders of
+[`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
+[`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
+[`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
+[`components/sms/smsplus`](https://github.com/esp-cpp/smsplus),
+[`components/msx/fmsx`](https://github.com/esp-cpp/fmsx),
+[`components/doom/prboom`](https://github.com/esp-cpp/prboom),
+[`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
+[`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
+`components/gba`, `components/snes`, `components/picodrive`,
+`components/scummvm`, `components/mgs`, `components/tpm` and
+`components/jk`) are built against the SDK (`components/emu-sdk`) into a
+file per console or game: `nes.core`, `genesis.core`, `gb.core`, `gbc.core`,
+`sms.core`, `gg.core`, `msx.core`, `doom.core`, `pico8.core`,
+`darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`,
+`mgs.core`, `tpm.core` and `jk.core`. They live on the SD card, not in the
+firmware image, and call the firmware only through the SDK's versioned API:
+they run on any firmware with that API's version, whatever else changed.
 
-- **The files:** after linking, `tools/overlay_image.py` writes each core's
-  code to `build/cores/<core>.bin`, with a `cores.json` that lists them. The
-  code calls into the rest of the firmware at that link's addresses, so a
-  file only works with the firmware it was built with. Each file's header has
-  the firmware's ELF SHA-256 and a CRC-32 of the code.
-- **On the card:** `/sdcard/cores/<the first 8 hex digits of the ELF
-  SHA-256>/`. The firmware reads a core's file when one of its games starts
-  (about 14 MB/s: 50-110 ms) and checks it. A file that is missing, damaged or from another build
-  is refused: the launcher says why, and `emulink launch` fails with the same
-  message.
-- **Emulator-SDK cores:** NES, Genesis, Game Boy / Color, Master System /
-  Game Gear, MSX, Doom, PICO-8, Dark Forces, Game Boy Advance, SNES, 32X,
-  ScummVM, Metal Gear Solid and The Phantom Menace are not in the
-  firmware's link at all. Their
-  cores (the `sdk/` folders of [`components/nes/nofrendo`](https://github.com/esp-cpp/nofrendo),
-  [`components/genesis/gwenesis`](https://github.com/esp-cpp/gwenesis),
-  [`components/gbc/gnuboy`](https://github.com/esp-cpp/gnuboy),
-  [`components/sms/smsplus`](https://github.com/esp-cpp/smsplus),
-  [`components/msx/fmsx`](https://github.com/esp-cpp/fmsx),
-  [`components/doom/prboom`](https://github.com/esp-cpp/prboom),
-  [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
-  [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
-  `components/gba`, `components/snes`, `components/picodrive`,
-  `components/scummvm`, `components/mgs` and `components/tpm`) are built
-  against the [emulator SDK](https://github.com/esp-cpp/emu-sdk)
-  (`components/emu-sdk`) into a file per console: `nes.core`, `genesis.core`,
-  `gb.core`, `gbc.core`, `sms.core`, `gg.core`, `msx.core`, `doom.core`,
-  `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`,
-  `scummvm.core`, `mgs.core` and `tpm.core` (the GBA's RISC-V recompiler,
-  the SuperFX's and the 32X's SH-2 one run their code from the SDK's code
-  memory; ScummVM's games keep what they allocate in an arena, and MGS and
-  TPM their PSX's RAM and VRAM, in the core's scratch block; their VRAM
-  fills run on the PPA through the SDK; their memory cards are the
-  firmware's files for them; TPM's is made at build time from your disc:
-  its recompiled executable),
-  which call the firmware only through the SDK's versioned API: they run on
-  any firmware with that API's version, whatever else changed. When a game
-  starts, the firmware reads the file into PSRAM, links its imports and maps
-  it at its own address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),
+- **What the SDK gives them:** the GBA's RISC-V recompiler, the SuperFX's and
+  the 32X's SH-2 one run their code from the SDK's code memory; ScummVM's
+  games keep what they allocate in an arena, MGS and TPM their PSX's RAM and
+  VRAM and Jedi Knight its engine heap in the core's scratch block (the ROM
+  arena); the PlayStation games' VRAM fills run on the PPA, and their memory
+  cards are the firmware's files for them; Jedi Knight's touch sticks and
+  buttons are the SDK's touch layouts, drawn by the firmware, and its HUD a
+  layer the firmware draws over the 3D view. TPM's core is made at build
+  time from your disc (its recompiled executable).
+- **Loading:** when a game starts, the firmware reads its core file into
+  PSRAM (about 14 MB/s), checks it, links its imports and maps it at its own
+  address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),
   [`main/sdk_host.cpp`](main/sdk_host.cpp)); a core's hot code and data go
   to internal RAM while there is room. It gives the memory back when the
-  game ends. A core's own settings appear in the pause menu, and their values
-  are kept in `core_settings/<core>.txt` on the card (a game's own ones,
-  such as the 32X's run-ahead, as `key@<ROM file>=value`). On the card they are
-  shared: `/sdcard/cores/<core>.core`, beside the builds' folders, kept
-  across updates. The build makes them and lists them in `cores.json` as
+  game ends. A file that is missing, damaged or for another SDK version is
+  refused: the launcher says why, and `emulink launch` fails with the same
+  message.
+- **Settings:** a core's own settings appear in the pause menu, and their
+  values are kept in `core_settings/<core>.txt` on the card (a game's own
+  ones, such as the 32X's run-ahead, as `key@<ROM file>=value`).
+- **On the card:** `/sdcard/cores/<core>.core`, kept across updates. The
+  build makes them and lists them in `build/cores/cores.json` as
   `shared_files`; the copying below copies one only where the card's file
   differs, so an update whose cores did not change copies none of them, and
-  `emulink cores <core>.core` installs a core file by itself.
+  `emulink cores <core>.core` installs a core file by itself. (`cores.json`
+  still names a folder of the build's own, `cores/<the first 8 hex digits of
+  the ELF SHA-256>`, from when the cores were a code overlay linked with the
+  firmware: it holds nothing now.)
 - **Getting them there:** `emulink ota build/tab5-emu.bin` copies the files
   before the update and deletes other builds' folders after it.
   `emulink cores <build folder>` does the same for the firmware already
   running (after `idf.py flash`). The web console's System tab, and its Full flash of the
-  published build, do it from the browser. By hand: copy `build/cores/*.bin`
-  to the folder that `emulink status` names as `cores.dir`, and
+  published build, do it from the browser. By hand: copy
   `build/cores/*.core` to `cores.shared_dir` (`/sdcard/cores`).
 
 ### USB drive (file transfer)

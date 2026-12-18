@@ -147,6 +147,10 @@ uint32_t jk_esp_n_input = 0, jk_esp_n_wait = 0, jk_esp_n_free = 0, jk_esp_n_real
 static uint32_t g_presents = 0;
 
 static void apply_video_setting_for(int w, int h) {
+#if defined(EMU_SDK_CORE_BUILD)
+  // (the firmware scales the frame's shape by the player's setting)
+  emu::sdk::video::display_size(w, h);
+#else
   auto &emu = Tab5Emu::get();
   const float sw = static_cast<float>(Tab5Emu::lcd_width()), sh = static_cast<float>(Tab5Emu::lcd_height());
   switch (emu.video_setting()) {
@@ -168,6 +172,7 @@ static void apply_video_setting_for(int w, int h) {
     break;
   }
   }
+#endif
 }
 
 void jk_esp_present_8bpp(const uint8_t *pixels, int width, int height, int pitch, const uint8_t *pal24) {
@@ -781,6 +786,14 @@ void jk_esp_pool_create() {
   g_pool_allocs = g_pool_fallbacks = 0;
   if (!g_pool_base) logger.warn("small-object pool: no PSRAM, using the heap");
 }
+#if defined(EMU_SDK_CORE_BUILD)
+// A core's statics start over at every launch, the engine's pointers into the
+// pool with them: the pool goes with the game (from the heap, not a slab)
+void jk_esp_pool_destroy() {
+  heap_caps_free(g_pool_base);
+  g_pool_base = nullptr;
+}
+#endif
 void jk_esp_pool_report() {
   if (!g_pool_base) return;
   logger.info("small-object pool: {} bytes used of {}, {} allocations, {} heap fallbacks", g_pool_bump, POOL_BYTES,
@@ -1366,6 +1379,9 @@ void deinit() {
   std::vector<uint8_t>().swap(g_pattern);
 #if CONFIG_JK_ENGINE
   arena_destroy();
+#endif
+#if defined(EMU_SDK_CORE_BUILD)
+  jk_esp_pool_destroy();
 #endif
 }
 

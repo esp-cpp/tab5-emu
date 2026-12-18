@@ -8,22 +8,9 @@
 
 #include "esp_app_desc.h"
 
-#include "overlay.h"
 
-#include "jk_cart.hpp"
 #include "sdk_cart.hpp"
 #include "sdk_settings.hpp"
-
-// The member of the game cores' code overlay a platform's cart runs (see
-// overlay.h; nullptr: its code is always there)
-inline const char *overlay_core(Emulator platform) {
-  switch (platform) {
-  case Emulator::JEDI_KNIGHT:
-    return "jk";
-  default:
-    return nullptr;
-  }
-}
 
 // The sizes of the emulator-SDK core files this firmware ships (absolute
 // symbols from the link: emu-sdk's emu_sdk_ship_cores)
@@ -43,6 +30,7 @@ extern "C" const char emu_sdk_core_size_32x[];
 extern "C" const char emu_sdk_core_size_scummvm[];
 extern "C" const char emu_sdk_core_size_mgs[];
 extern "C" const char emu_sdk_core_size_tpm[];
+extern "C" const char emu_sdk_core_size_jk[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -93,11 +81,16 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #if defined(ENABLE_TPM)
       {"tpm", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_tpm))},
 #endif
+#if defined(ENABLE_JK)
+      {"jk", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_jk))},
+#endif
   };
 }
 
-/// This firmware's folder of core files on the card: /sdcard/cores/<the
-/// first 8 hex digits of its ELF SHA-256> (as the code overlay's, overlay.c)
+/// This build's own folder of core files on the card: /sdcard/cores/<the
+/// first 8 hex digits of its ELF SHA-256>. Empty now (every core is an
+/// emulator-SDK core file, in the shared folder); the link's hosts still
+/// make it (tools/post_link.py's cores.json)
 inline std::string core_folder() {
   const uint8_t *sha = esp_app_get_description()->app_elf_sha256;
   char dir[40];
@@ -117,7 +110,7 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
   char path[64], why[200];
   snprintf(path, sizeof path, "%s/%s.core", shared_core_folder().c_str(), core);
   if (struct stat st; stat(path, &st) != 0) {
-    // (as the code overlay's files: the hosts copy the build's)
+    // (the hosts copy the build's)
     snprintf(why, sizeof why,
              "Its core file, %s, is not on the SD card. An update with emulink or the web console copies this "
              "firmware's core files there.", path + strlen(Tab5Emu::mount_point) + 1);
@@ -171,15 +164,12 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
              heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 #endif
-  // its core's code, before the cart's constructor runs any of it
-  if (const char *core = overlay_core(info.platform); core && !tab5_overlay_load(core)) {
-    error = tab5_overlay_error();
-    return nullptr;
-  }
   switch (info.platform) {
   case Emulator::JEDI_KNIGHT:
-    return std::make_unique<JkCart>(Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO});
+    // (the ROM is the install's marker file: the engine reads its folder; the
+    // scratch block is its heap)
+    return make_sdk_cart("jk", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::MGS:
     // (the ROM is the disc files' STAGE.DIR: the game reads its folder; the
     // scratch block is its arena, the PSX's RAM, VRAM, ...)

@@ -15,8 +15,10 @@ add_compile_definitions(BOARD_HAS_PSRAM)
 # under -Werror=missing-field-initializers.
 idf_build_set_property(COMPILE_OPTIONS "-Wno-error=missing-field-initializers" APPEND)
 
-### Jedi Knight: Dark Forces II (OpenJKDF2) ###
-set(JK_COMPONENTS "jk")
+### Jedi Knight: Dark Forces II and Mysteries of the Sith (OpenJKDF2):
+### jk.core, from components/jk/sdk ###
+set(JK_SDK_CORE ON)
+set(JK_COMPONENTS "jk") # (its Kconfig only)
 ### Sega 32X (PicoDrive): 32x.core, from components/picodrive/sdk (the SH-2
 ### recompiler included) ###
 set(SEGA32X_SDK_CORE ON)
@@ -133,7 +135,7 @@ set(CMAKE_CXX_STANDARD 23)
 
 # The emulator-SDK cores this firmware ships (the *_SDK_CORE above), built with
 # it (components/emu-sdk/cmake/emu_host.cmake). Their files go to the card
-# with the code overlay's core files (tools/overlay_image.py --sdk-core); the
+# (tools/post_link.py --sdk-core); the
 # link learns their sizes (main/carts.hpp) and CRCs (so the ELF, which names
 # the core folder, changes whenever a core does: the hosts skip files already
 # there at their size)
@@ -175,6 +177,22 @@ endif()
 if(SCUMMVM_SDK_CORE)
   list(APPEND sdk_cores scummvm ${CMAKE_CURRENT_LIST_DIR}/components/scummvm/sdk)
 endif()
+if(JK_SDK_CORE)
+  # (the menuconfig choices: components/jk/Kconfig's CONFIG_JK_*, the core
+  # project's settings of the same names less CONFIG_)
+  set(EMU_SDK_CORE_ARGS_jk)
+  foreach(v ENGINE INTERNAL_WIDTH INTERNAL_HEIGHT MENU_WIDTH MENU_HEIGHT AUDIO_SAMPLE_RATE SITHAI_MAX_ACTORS
+          FS_DIR_CACHE_ENTRIES MATERIAL_PURGE_FREE_KB MATERIAL_PURGE_AGE_FRAMES ENGINE_ARGS)
+    set(x "${CONFIG_JK_${v}}")
+    if(x STREQUAL "y")
+      set(x 1)
+    elseif(x STREQUAL "" AND NOT v STREQUAL "ENGINE_ARGS")
+      set(x 0) # (an option whose dependency is off)
+    endif()
+    list(APPEND EMU_SDK_CORE_ARGS_jk "-DJK_${v}=${x}")
+  endforeach()
+  list(APPEND sdk_cores jk ${CMAKE_CURRENT_LIST_DIR}/components/jk/sdk)
+endif()
 if(TPM_SDK_CORE)
   # (your disc image and the other menuconfig choices: components/tpm/Kconfig's
   # CONFIG_TPM_*, the core project's settings of the same names less CONFIG_)
@@ -213,13 +231,12 @@ if(NOT CONFIG_SPIRAM_XIP_FROM_PSRAM)
   idf_build_get_property(python PYTHON)
   add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
     COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/ext_ram_data_image.py $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
-    # likewise the resident PSRAM code; the game cores' code overlay
-    # (components/tab5-emu/overlay.ld) goes to core files for the SD card
-    # (build/cores, for /sdcard/cores/<ELF SHA-256 prefix>/; emulink ota
-    # copies them), and check that only the carts reach into it. (Last: the
-    # core files name the SHA-256 of the ELF as it leaves this step.)
-    COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/overlay_image.py $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
-            ${CMAKE_BINARY_DIR}/${CMAKE_PROJECT_NAME}.map --cores=${CMAKE_BINARY_DIR}/cores ${sdk_core_args}
+    # likewise the code that runs from PSRAM (components/tab5-emu/psram_code.ld);
+    # and the SDK core files go to build/cores, with cores.json (emulink ota
+    # copies them to the card). (Last: cores.json names the SHA-256 of the ELF
+    # as it leaves this step.)
+    COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/post_link.py $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
+            --cores=${CMAKE_BINARY_DIR}/cores ${sdk_core_args}
     COMMENT "Storing .ext_ram.data in flash, writing the core files"
     VERBATIM)
 endif()
@@ -227,7 +244,7 @@ endif()
 # Executing from flash, LVGL and the GUI (they draw in software: from flash
 # the launcher redraws visibly) run from PSRAM instead: their code and
 # read-only data go to .tab5_res (tools/bss_to_psram.py --psram-code,
-# components/tab5-emu/overlay.ld), filled from flash at boot. Done on the
+# components/tab5-emu/psram_code.ld), filled from flash at boot. Done on the
 # archives just before the link (a POST_BUILD step can only be added in the
 # component's own directory, and LVGL is a managed component); renaming an
 # archive whose sections are renamed already does nothing.

@@ -45,7 +45,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_mem_init")
 # CMakeLists.txt stores its contents in flash after linking
 if(NOT CONFIG_SPIRAM_XIP_FROM_PSRAM)
   target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/ext_ram_data.ld")
-  # and the game cores' code overlay (overlay.ld, src/overlay.c), after it
-  target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/overlay.ld")
+  # and the code that runs from PSRAM (psram_code.ld), after it
+  target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/psram_code.ld")
   target_link_libraries(${COMPONENT_LIB} INTERFACE "-u tab5_ext_ram_data_init")
 endif()

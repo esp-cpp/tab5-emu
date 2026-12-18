@@ -22,7 +22,6 @@
 #include "devlink.hpp"
 #include "gui.hpp"
 #include "heap_utils.hpp"
-#include "overlay.h"
 #include "remote_control.hpp"
 #include "rom_info.hpp"
 #include "settings.hpp"
@@ -107,8 +106,6 @@ extern "C" void app_main(void) {
     logger.warn("This may happen if the SD card is not inserted.");
   }
   internal_free_log("initialize_sdcard");
-  // the game cores' code is on the card (components/tab5-emu/src/overlay.c)
-  tab5_overlay_report();
 
   if (!emu.initialize_audio()) {
     logger.warn("Failed to initialize audio!");
@@ -179,17 +176,9 @@ extern "C" void app_main(void) {
   DevLink devlink({.device_name = "Tab5 Emu", .firmware = esp_app_get_description()->version});
   devlink.register_module(control);
   {
-    // where this firmware's core files go and which it needs, for the link's
-    // hosts to check the card and copy them there
-    char dir[48];
-    std::vector<std::pair<std::string, uint32_t>> files;
-    const int n = tab5_overlay_core_files(dir, sizeof dir);
-    const char *core;
-    unsigned size;
-    for (int i = 0; i < n && tab5_overlay_core_file(i, &core, &size); i++) {
-      files.emplace_back(std::string(core) + ".bin", size);
-    }
-    control.set_core_files(dir, files);
+    // this build's own core files: none now (every core is an emulator-SDK
+    // core file, below), but the link's hosts still name the build's folder
+    control.set_core_files(core_folder(), {});
     // and the emulator-SDK core files it ships: in the shared folder, kept
     // across updates (a host copies the build's where the card's differs)
     std::vector<std::pair<std::string, uint32_t>> shared;
