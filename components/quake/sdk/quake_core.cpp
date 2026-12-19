@@ -4,9 +4,9 @@
 // -game), its name the game's saves' (pak0_1 would be every game's). The
 // engine runs on a task of its own (it keeps ~130 KB of edge and surface lists
 // on its stack), its hunk is the core's scratch block, and its platform layer
-// is quake_glue.c; this file is the firmware's side: frames, sound, input
-// (keyboard, mouse, game pad, touch controls) and the save states (Quake's own
-// save games).
+// is quake_glue.c; this file is the firmware's side: frames, sound (with the
+// CD's music, quake_music.cpp), input (keyboard, mouse, game pad, touch
+// controls) and the save states (Quake's own save games).
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -94,6 +94,7 @@ struct State {
   bool any_frame = false;
   // sound
   int16_t *ring = nullptr;
+  int16_t *mix = nullptr; // (the sound task's: kPlayChunk frames)
   std::atomic<int> play_pos{0};
   // the console's line being put together
   char line[512] = {};
@@ -470,22 +471,34 @@ void engine_task(void *) {
 }
 
 void sound_task(void *) {
+  // a chunk of the ring with the music mixed in (quake_music.cpp), and what
+  // the firmware has not taken of it yet (the music goes on from there)
+  int pending = 0, offset = 0;
   while (!g->stop_sound) {
     if (g->paused) {
       sdk::timer::sleep_us(10000);
       continue;
     }
-    const int pos = g->play_pos;
-    const int n = std::min(kPlayChunk, kRingFrames - pos);
-    const uint32_t played = sdk::audio::play(g->ring + 2 * pos, n);
+    if (pending == 0) {
+      const int pos = g->play_pos;
+      pending = std::min(kPlayChunk, kRingFrames - pos);
+      offset = 0;
+      memcpy(g->mix, g->ring + 2 * pos, static_cast<size_t>(pending) * 4);
+      // (taken: silence there, until the engine mixes it again, so a frame
+      // slower than its 0.1 s mix-ahead plays that, not the ring's sound of
+      // before; and the engine's DMA position past it, so that it mixes
+      // after it, not into it)
+      memset(g->ring + 2 * pos, 0, static_cast<size_t>(pending) * 4);
+      g->play_pos = (pos + pending) % kRingFrames;
+      qsdk_music_mix(g->mix, pending, kRate);
+    }
+    const uint32_t played = sdk::audio::play(g->mix + 2 * offset, static_cast<uint32_t>(pending));
     if (played == 0) {
       sdk::timer::sleep_us(2000);
       continue;
     }
-    // (played: silence there, until the engine mixes it again; a frame slower
-    // than its 0.1 s mix-ahead plays that, not the ring's sound of before)
-    memset(g->ring + 2 * pos, 0, played * 4);
-    g->play_pos = (pos + static_cast<int>(played)) % kRingFrames;
+    offset += static_cast<int>(played);
+    pending -= static_cast<int>(played);
   }
 }
 
@@ -525,7 +538,8 @@ public:
     g->init_done = sdk::sync::semaphore(1, 0);
     g->request_done = sdk::sync::semaphore(1, 0);
     g->ring = static_cast<int16_t *>(sdk::memory::alloc(kRingFrames * 4, sdk::memory::Kind::Psram, 0));
-    if (!g->init_done || !g->request_done || !g->ring) {
+    g->mix = static_cast<int16_t *>(sdk::memory::alloc(kPlayChunk * 4, sdk::memory::Kind::Psram, 0));
+    if (!g->init_done || !g->request_done || !g->ring || !g->mix) {
       cleanup();
       return sdk::Status::Error;
     }
@@ -645,7 +659,9 @@ private:
     if (g->request_done) {
       sdk::sync::destroy(g->request_done);
     }
+    qsdk_music_shutdown(); // (the engine's and the sound task's done with it)
     sdk::memory::free(g->ring);
+    sdk::memory::free(g->mix);
     sdk::memory::free(g->rgb565);
     free_all_blocks();
     delete g;

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Convert the Jedi Knight soundtrack for tab5-emu.
+"""Convert a game's Ogg Vorbis soundtrack for tab5-emu (Jedi Knight's, Quake's).
 
 Decoding Ogg Vorbis on the ESP32-P4 costs ~75% of a core, which the game can't
 spare, so the Tab5 build streams the soundtrack as IMA ADPCM WAV instead
 (4 bits/sample, ~4:1 vs PCM, decoded for almost free). This script converts
-every MUSIC/**/Track*.ogg of a game directory to a .wav next to it using
-ffmpeg; the Ogg files are left in place (the Tab5 falls back to them).
+every .ogg under a game directory's MUSIC/ (or music/) to a .wav next to it
+using ffmpeg; the Ogg files are left in place (the Tab5 falls back to them).
 
     python3 tools/convert_music.py /Volumes/SDCARD/jk          # the game dir
     python3 tools/convert_music.py ~/games/jk --rate 22050     # smaller files
+    python3 tools/convert_music.py /Volumes/SDCARD/quake/id1 --rate 22050
+                                         # Quake (it plays at 22050 Hz anyway)
 
 Requires ffmpeg on PATH.
 """
