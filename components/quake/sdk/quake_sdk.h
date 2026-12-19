@@ -38,6 +38,19 @@ void qsdk_frame(const uint8_t *pixels, const uint8_t *palette);
 int16_t *qsdk_sound_ring(int *frames, int *rate);
 int qsdk_sound_position(void);
 
+/// Music (quake_music.cpp): the CD's tracks as files, IMA ADPCM .wav or Ogg
+/// Vorbis, streamed on a task of their own and mixed into what the sound task
+/// plays. play: 0 if it could not start the streamer (a file it cannot read
+/// plays as silence, with a message); volume: bgmvolume (0..1)
+int qsdk_music_play(const char *path, int loop);
+void qsdk_music_stop(void);
+void qsdk_music_pause(int paused);
+void qsdk_music_volume(float volume);
+/// (the sound task's: the music added to `frames` of stereo at `rate`)
+void qsdk_music_mix(int16_t *stereo, int frames, int rate);
+/// The streamer stopped and freed (the game is over)
+void qsdk_music_shutdown(void);
+
 /// The engine waits in SCR_ModalMessage ("start a new game?"): a moment's
 /// sleep, parked while the firmware pauses the game; 1 if it is stopping
 int qsdk_modal_wait(void);

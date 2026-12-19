@@ -30,8 +30,13 @@ set(engine
   net_vcr.c nonintel.c pr_cmds.c pr_edict.c pr_exec.c r_aclip.c r_alias.c r_bsp.c r_draw.c r_edge.c
   r_efrag.c r_light.c r_main.c r_misc.c r_part.c r_sky.c r_sprite.c r_surf.c r_vars.c sbar.c screen.c
   snd_dma.c snd_mem.c snd_mix.c sv_main.c sv_move.c sv_phys.c sv_user.c vid_null.c view.c wad.c world.c
-  zone.c cd_null.c)
+  zone.c)
 list(TRANSFORM engine PREPEND "${Q}/")
+# (Quake's CD audio as files: cd_sdk.c in place of cd_null.c, quake_music.cpp
+# streaming them; stb_vorbis for the .ogg ones, the JK core's copy)
+set(vorbis "${CMAKE_CURRENT_LIST_DIR}/../../jk/third_party")
+set_source_files_properties("${vorbis}/stb_vorbis.c" "${CMAKE_CURRENT_LIST_DIR}/quake_music.cpp" PROPERTIES
+  COMPILE_DEFINITIONS "STB_VORBIS_NO_PUSHDATA_API;STB_VORBIS_MAX_CHANNELS=2")
 # the engine's heap is the core's (quake_core.cpp: freed with the game)
 set_source_files_properties(${engine} "${CMAKE_CURRENT_LIST_DIR}/quake_glue.c" PROPERTIES COMPILE_DEFINITIONS
   "malloc=qsdk_malloc;calloc=qsdk_calloc;realloc=qsdk_realloc;free=qsdk_free")
@@ -41,7 +46,8 @@ execute_process(COMMAND git describe --always --dirty --tags WORKING_DIRECTORY "
 emu_sdk_add_core(quake
   VERSION "${version}"
   SOURCES ${engine} "${CMAKE_CURRENT_LIST_DIR}/quake_glue.c" "${CMAKE_CURRENT_LIST_DIR}/quake_core.cpp"
-  INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/include" "${Q}"
+          "${CMAKE_CURRENT_LIST_DIR}/cd_sdk.c" "${CMAKE_CURRENT_LIST_DIR}/quake_music.cpp" "${vorbis}/stb_vorbis.c"
+  INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/include" "${Q}" "${vorbis}"
   DEFINITIONS "QUAKEGENERIC_RES_X=${QUAKE_WIDTH}" "QUAKEGENERIC_RES_Y=${QUAKE_HEIGHT}" QUAKEGENERIC_NO_SOCKETS
               "QUAKE_CORE_VERSION=\"${version}\""
   # (C11: Quake's qboolean enum names false and true, C23's keywords; and the

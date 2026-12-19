@@ -42,7 +42,7 @@
 
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
-  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary),
+  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary, Myst),
   plus the native ports below. Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
@@ -78,7 +78,7 @@
 | Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled ² | ~27 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
-| Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; touch sticks, gamepad, keyboard and mouse |
+| Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -364,8 +364,12 @@ runs the firmware as it comes.
     id1/                      # pak0.pak pak1.pak (the shareware: pak0.pak alone; the
       id1.quake               # 2021 release: its pak0.pak), plus a marker file *.quake
       localization/           # loc_english.txt, from the 2021 release's QuakeEX.kpf
+      music/track02.ogg ...   # optional, the CD's music (the 2021 release has it); then
+                              # tools/convert_music.py quake/id1 --rate 22050 makes
+                              # the .wav (IMA ADPCM, ~3% of a core; the .ogg ~80%)
     hipnotic/ rogue/ dopa/    # a mission pack (or a mod's folder): its paks and a marker,
-                              # hipnotic.quake (the CD's music is not played)
+                              # hipnotic.quake; its own music/ (convert it as id1's),
+                              # else id1's
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
@@ -541,7 +545,7 @@ components/
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
   tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
-  scummvm/          ScummVM (startrek engine) with its ESP32 backend
+  scummvm/          ScummVM (startrek and mohawk's Myst) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
   gba/ snes/        the Tab5-only emulator cores and their glue
   nes/ gbc/ sms/ msx/ genesis/ doom/ darkforces/ pico8/
