@@ -38,6 +38,10 @@ void qsdk_frame(const uint8_t *pixels, const uint8_t *palette);
 int16_t *qsdk_sound_ring(int *frames, int *rate);
 int qsdk_sound_position(void);
 
+/// The engine waits in SCR_ModalMessage ("start a new game?"): a moment's
+/// sleep, parked while the firmware pauses the game; 1 if it is stopping
+int qsdk_modal_wait(void);
+
 /// Input, once per engine frame: the key events since the last call
 /// (Quake's key numbers; menu: Quake's menu or console has the keys)
 void qsdk_input_poll(int menu);
@@ -64,7 +68,9 @@ int qglue_frame(double seconds);
 /// Host_Shutdown (writes config.cfg) and the engine's files closed
 void qglue_shutdown(void);
 const char *qglue_error(void);
-/// The firmware's save states: Quake's save game, on a path
+/// The firmware's save states: Quake's save game, on a path: 1, 0 if it
+/// could not (no game to save, a file it cannot read), -1 if the engine ended
+/// meanwhile (Sys_Error, Sys_Quit: qglue_error())
 int qglue_save(const char *path);
 int qglue_load(const char *path);
 /// Restart the map being played (the firmware's reset)

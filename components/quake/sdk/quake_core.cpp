@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <strings.h>
 
 #include "emu/fast.h"
 #include "emu/sdk.hpp"
@@ -32,6 +33,7 @@ constexpr uint32_t kEngineStack = 256 * 1024; // (Espressif's port: 200 KB)
 constexpr int kRate = 22050;
 constexpr int kRingFrames = 8192; // 0.37 s: more than Quake mixes ahead (0.1 s)
 constexpr int kPlayChunk = 512;
+constexpr size_t kMaxPath = 64; // (the marker's: Quake adds maps/..., saves' names, to its folder)
 
 #define LV_SYMBOL_LEFT "\xEF\x81\x93"
 #define LV_SYMBOL_RIGHT "\xEF\x81\x94"
@@ -67,7 +69,9 @@ void free_all_blocks() {
 // state shared by the firmware's task, the engine's and the sound task
 // ---------------------------------------------------------------------------
 
-enum class Request { None, Save, Load, Reset };
+// (Busy: the engine's task has it; None again, and request_done given, when
+// it is done)
+enum class Request { None, Save, Load, Reset, Busy };
 
 struct State {
   std::string base_dir, game_dir;
@@ -198,7 +202,10 @@ struct Repeat {
         next_us = now + 400000;
       }
     } else if (key && now >= next_us) {
-      push_key(key, true); // (a repeat: Quake counts repeats of held keys)
+      // (a press again: Key_Event takes a held key's repeats only in the
+      // console, not in the menus)
+      push_key(key, false);
+      push_key(key, true);
       next_us = now + 140000;
     }
   }
@@ -245,6 +252,9 @@ struct Input {
   Held pad[14];
   Held touch[TB_COUNT];
   Repeat menu_dir;
+  // Start is Escape when it is let go: not if Select was pressed with it
+  // (Start + Select is the firmware's menu)
+  bool start_down = false, start_select = false;
   float move_forward = 0, move_side = 0, look_x = 0, look_y = 0;
 };
 Input g_in;
@@ -276,11 +286,16 @@ void poll(bool menu) {
   }
   g_in.keyboard = kb;
 
-  // the mouse
+  // the mouse (its moves only in play: IN_Move takes them; in the menus
+  // they would pile up for the game's first frame)
   if (devices & sdk::input::kMouse) {
     const auto m = sdk::input::take_mouse();
-    g_in.mouse_x += m.dx;
-    g_in.mouse_y += m.dy;
+    if (menu) {
+      g_in.mouse_x = g_in.mouse_y = 0;
+    } else {
+      g_in.mouse_x += m.dx;
+      g_in.mouse_y += m.dy;
+    }
     const uint8_t changed = m.buttons ^ g_in.mouse_buttons;
     for (int b = 0; b < 3; b++) {
       if (changed & (1u << b)) {
@@ -321,8 +336,17 @@ void poll(bool menu) {
   g_in.pad[3].set(pad[Button::Y] && !menu, K_AUX1);                    // previous weapon
   g_in.pad[4].set(pad[Button::R] && !menu, K_CTRL);                    // fire
   g_in.pad[5].set(pad[Button::L] && !menu, K_SPACE);                   // jump
-  g_in.pad[6].set(pad[Button::Start], K_ESCAPE);                       // Quake's menu
-  g_in.pad[7].set(pad[Button::Select] && !menu, K_TAB);                // the scores
+  if (pad[Button::Start]) {                                             // Quake's menu
+    g_in.start_select |= pad[Button::Select] != 0;
+    g_in.start_down = true;
+  } else if (g_in.start_down) {
+    if (!g_in.start_select) {
+      push_key(K_ESCAPE, true);
+      push_key(K_ESCAPE, false);
+    }
+    g_in.start_down = g_in.start_select = false;
+  }
+  g_in.pad[7].set(pad[Button::Select] && !menu && !g_in.start_down, K_TAB); // the scores
   g_in.pad[8].set(dir(Button::Up, 0), K_UPARROW);
   g_in.pad[9].set(dir(Button::Down, 1), K_DOWNARROW);
   g_in.pad[10].set(dir(Button::Left, 2), K_LEFTARROW);
@@ -385,13 +409,14 @@ void engine_task(void *) {
   argv[argc++] = "quake";
   argv[argc++] = "-basedir";
   argv[argc++] = base.c_str();
-  if (!game.empty() && game != "id1") {
-    if (game == "hipnotic" || game == "rogue") {
-      // (the mission packs' own status bars: Scourge of Armagon, Dissolution of Eternity)
-      static std::string flag;
-      flag = "-" + game;
-      argv[argc++] = flag.c_str();
-    }
+  // (a folder's name in any case: FAT's; the mission packs with their flag
+  // alone, which adds their folder and has their own status bars: Scourge of
+  // Armagon, Dissolution of Eternity)
+  if (strcasecmp(game.c_str(), "hipnotic") == 0) {
+    argv[argc++] = "-hipnotic";
+  } else if (strcasecmp(game.c_str(), "rogue") == 0) {
+    argv[argc++] = "-rogue";
+  } else if (!game.empty() && strcasecmp(game.c_str(), "id1") != 0) {
     argv[argc++] = "-game";
     argv[argc++] = game.c_str();
   }
@@ -404,11 +429,16 @@ void engine_task(void *) {
   }
   double last = qsdk_seconds();
   while (!g->stop) {
-    const Request r = g->request.load();
-    if (r != Request::None) {
-      g->request_ok = r == Request::Save   ? qglue_save(g->request_path.c_str()) != 0
-                      : r == Request::Load ? qglue_load(g->request_path.c_str()) != 0
-                                           : (qglue_restart(), true);
+    Request r = g->request.load();
+    if (r != Request::None && r != Request::Busy && g->request.compare_exchange_strong(r, Request::Busy)) {
+      const int result = r == Request::Save   ? qglue_save(g->request_path.c_str())
+                         : r == Request::Load ? qglue_load(g->request_path.c_str())
+                                              : (qglue_restart(), 1);
+      if (result < 0) {
+        sdk::console::print(sdk::console::Level::Error, "Quake: %s", qglue_error());
+        g->ended = -1;
+      }
+      g->request_ok = result > 0;
       g->request = Request::None;
       sdk::sync::give(g->request_done);
     }
@@ -452,6 +482,9 @@ void sound_task(void *) {
       sdk::timer::sleep_us(2000);
       continue;
     }
+    // (played: silence there, until the engine mixes it again; a frame slower
+    // than its 0.1 s mix-ahead plays that, not the ring's sound of before)
+    memset(g->ring + 2 * pos, 0, played * 4);
     g->play_pos = (pos + static_cast<int>(played)) % kRingFrames;
   }
 }
@@ -474,7 +507,13 @@ public:
     if (!game.scratch || game.scratch_size < kHunkMinimum) {
       sdk::console::print(sdk::console::Level::Error, "Quake: %u bytes of memory, it needs %u",
                           static_cast<unsigned>(game.scratch_size), static_cast<unsigned>(kHunkMinimum));
-      return sdk::Status::Error;
+      return sdk::Status::NoMemory;
+    }
+    // (the engine keeps its paths, <base>/<game>/..., in 128-byte buffers)
+    if (strlen(game.rom_path) > kMaxPath) {
+      sdk::console::print(sdk::console::Level::Error, "Quake: the path %s is too long (at most %u characters)",
+                          game.rom_path, static_cast<unsigned>(kMaxPath));
+      return sdk::Status::Unsupported;
     }
     g = new State;
     // <base>/<game>/<game>.quake (a marker: its name is the saves')
@@ -557,29 +596,38 @@ public:
   }
 
   void stop() noexcept override {
+    // (the sound first: while the engine shuts down, writing its config.cfg,
+    // nothing would mix into the ring the sound task plays)
+    g->stop_sound = true;
+    if (g->sound) {
+      sdk::task::join(g->sound);
+      g->sound = nullptr;
+    }
     g->stop = true;
     g->paused = false;
     if (g->engine) {
       sdk::task::join(g->engine);
       g->engine = nullptr;
     }
-    g->stop_sound = true;
-    if (g->sound) {
-      sdk::task::join(g->sound);
-      g->sound = nullptr;
-    }
     cleanup();
   }
 
 private:
   bool request(Request r, const char *path) {
-    if (!g || !g->engine || g->ended) {
+    // (not while the engine still has one that timed out: it reads the path)
+    if (!g || !g->engine || g->ended || g->request != Request::None) {
       return false;
+    }
+    while (sdk::sync::take(g->request_done, 0)) {
+      // (the done of one that timed out)
     }
     g->request_path = path ? path : "";
     g->request_ok = false;
     g->request = r;
     if (!sdk::sync::take(g->request_done, 30u * 1000 * 1000)) {
+      // (taken back if the engine never started it; else it finishes on its own)
+      Request expected = r;
+      g->request.compare_exchange_strong(expected, Request::None);
       return false;
     }
     return g->request_ok;
@@ -745,6 +793,27 @@ int qsdk_input_key(int *down, int *key) {
   *down = g_queue[g_queue_head].down;
   g_queue_head = (g_queue_head + 1) % kQueue;
   return 1;
+}
+
+int qsdk_modal_wait(void) {
+  while (true) {
+    // (a save or load asked for meanwhile, the firmware's menu is up: not
+    // inside the engine's frame)
+    Request r = g->request.load();
+    if (r != Request::None && r != Request::Busy && g->request.compare_exchange_strong(r, Request::Busy)) {
+      g->request_ok = false;
+      g->request = Request::None;
+      sdk::sync::give(g->request_done);
+    }
+    if (!g->paused || g->stop) {
+      break;
+    }
+    g->parked = true;
+    sdk::timer::sleep_us(5000);
+  }
+  g->parked = false;
+  sdk::timer::sleep_us(2000);
+  return g->stop ? 1 : 0;
 }
 
 void qsdk_input_move(qsdk_move_t *move) {

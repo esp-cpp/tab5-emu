@@ -18,6 +18,8 @@
 // that entered it
 // ---------------------------------------------------------------------------
 
+extern jmp_buf host_abortserver; // (host.c: where Host_Error goes)
+
 static jmp_buf glue_exit;
 static int glue_inside;
 static char glue_error[256];
@@ -134,7 +136,27 @@ double Sys_FloatTime(void) {
 
 char *Sys_ConsoleInput(void) { return NULL; }
 void Sys_Sleep(void) {}
-void Sys_SendKeyEvents(void) {}
+
+// A frame's input is IN_Commands'. SCR_ModalMessage ("start a new game?")
+// waits in a loop of its own on this for y, n or Escape (key_count is -1 while
+// it does): the input from here, with the game pad's and touch controls' Enter
+// as y; and the firmware's pause and stop go on meanwhile (qsdk_modal_wait).
+void Sys_SendKeyEvents(void) {
+  int down, key;
+  if (key_count >= 0) {
+    return;
+  }
+  if (qsdk_modal_wait()) {
+    key_lastpress = K_ESCAPE; // (the game is stopping: "no", and the frame ends)
+    return;
+  }
+  qsdk_input_poll(1);
+  while (qsdk_input_key(&down, &key)) {
+    // (a press: key_lastpress is a release's key too, and the Enter that
+    // opened the question is let go in here)
+    Key_Event(down && key == K_ENTER ? 'y' : key, down);
+  }
+}
 void Sys_HighFPPrecision(void) {}
 void Sys_LowFPPrecision(void) {}
 
@@ -338,15 +360,16 @@ int qglue_init(int argc, char **argv, void *memory, int bytes) {
 }
 
 // the game pad's and touch controls' extra binds, when the player's
-// config has none of its own for them (once its config.cfg has run)
+// config has none of its own for them (default.cfg's unbindall leaves an
+// empty one)
 static void default_binds(void) {
-  if (!keybindings[K_AUX1]) {
+  if (!keybindings[K_AUX1] || !keybindings[K_AUX1][0]) {
     Key_SetBinding(K_AUX1, "impulse 12"); // the previous weapon
   }
 }
 
 int qglue_frame(double seconds) {
-  static int frames;
+  static qboolean binds_done;
   glue_inside = 1;
   const int why = setjmp(glue_exit);
   if (why) {
@@ -354,7 +377,10 @@ int qglue_frame(double seconds) {
     return why == GLUE_QUIT ? 1 : -1;
   }
   Host_Frame(seconds);
-  if (++frames == 3) {
+  // (after the first frame that ran: it ran quake.rc, the configs; the frames
+  // before it were too soon, Host_FilterTime's)
+  if (!binds_done && host_framecount > 0) {
+    binds_done = true;
     default_binds();
   }
   // each map's memory, once it is in: what a mod or a bigger map has left
@@ -374,6 +400,7 @@ int qglue_frame(double seconds) {
 void qglue_shutdown(void) {
   glue_inside = 1;
   if (!setjmp(glue_exit)) {
+    CL_Disconnect(); // (a demo playing: its file, which only this closes)
     Host_Shutdown();
   }
   glue_inside = 0;
@@ -385,10 +412,16 @@ void qglue_shutdown(void) {
   }
 }
 
+// (a save game's errors: Host_Error drops the game, as in a frame, and the
+// engine goes on; Sys_Error and Sys_Quit end it: -1)
 int qglue_save(const char *path) {
-  int ok = 0;
+  volatile int ok = 0;
   glue_inside = 1;
-  if (!setjmp(glue_exit)) {
+  if (setjmp(glue_exit)) {
+    glue_inside = 0;
+    return -1;
+  }
+  if (!setjmp(host_abortserver)) {
     ok = Host_SaveGameToPath(path);
   }
   glue_inside = 0;
@@ -396,11 +429,18 @@ int qglue_save(const char *path) {
 }
 
 int qglue_load(const char *path) {
-  int ok = 0;
+  volatile int ok = 0;
   glue_inside = 1;
-  if (!setjmp(glue_exit)) {
+  if (setjmp(glue_exit)) {
+    glue_inside = 0;
+    return -1;
+  }
+  if (!setjmp(host_abortserver)) {
     SCR_BeginLoadingPlaque();
     ok = Host_LoadGameFromPath(path);
+  }
+  if (!ok) {
+    SCR_EndLoadingPlaque(); // (a file it could not read: the screen as it was)
   }
   glue_inside = 0;
   return ok;

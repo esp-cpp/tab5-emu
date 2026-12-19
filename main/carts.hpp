@@ -235,7 +235,7 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return make_sdk_cart("scummvm", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::QUAKE:
-    // (the ROM is a pak file in the game's folder: the engine reads the
+    // (the ROM is a marker file, <game>/<game>.quake: the engine reads the
     // folder itself; the scratch block is its hunk)
     return make_sdk_cart("quake", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);

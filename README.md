@@ -362,7 +362,7 @@ runs the firmware as it comes.
       id1.quake               # 2021 release: its pak0.pak), plus a marker file *.quake
       localization/           # loc_english.txt, from the 2021 release's QuakeEX.kpf
     hipnotic/ rogue/ dopa/    # a mission pack (or a mod's folder): its paks and a marker,
-                              # hipnotic.quake (the 2021 release's music is not played)
+                              # hipnotic.quake (the CD's music is not played)
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
