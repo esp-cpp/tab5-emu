@@ -114,8 +114,11 @@ public:
   }
 
   virtual void save() override {
-    Cart::save();
-    core_.save_state(get_save_path(true).c_str());
+    // (the slot gets the picture only with a state the core took: Quake has
+    // none during its title demo, an intermission or with the player dead)
+    if (core_.save_state(get_save_path(true).c_str())) {
+      Cart::save();
+    }
   }
 
   virtual bool run() override {

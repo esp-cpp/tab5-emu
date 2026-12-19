@@ -65,3 +65,7 @@
 	path = components/emu-sdk
 	url = https://github.com/esp-cpp/emu-sdk.git
 	branch = main
+[submodule "components/quake/quakegeneric"]
+	path = components/quake/quakegeneric
+	url = https://github.com/esp-cpp/quakegeneric.git
+	branch = esp32p4
