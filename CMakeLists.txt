@@ -39,6 +39,9 @@ set(TPM_COMPONENTS tpm) # (its Kconfig only)
 ### PICO-8 (femto8, shared with esp-box-emu): pico8.core, from
 ### components/pico8/femto8/sdk ###
 set(PICO8_SDK_CORE ON)
+### Quake (esp-cpp/quakegeneric: WinQuake, software rendered): quake.core,
+### from components/quake/sdk ###
+set(QUAKE_SDK_CORE ON)
 
 ### Cores shared with esp-box-emu (each core + its port/ glue a submodule) ###
 ### NES (nofrendo): an emulator-SDK core file, nes.core, which the build
@@ -110,6 +113,9 @@ if(DARKFORCES_SDK_CORE)
 endif()
 if(SCUMMVM_SDK_CORE)
   add_compile_definitions(ENABLE_SCUMMVM)
+endif()
+if(QUAKE_SDK_CORE)
+  add_compile_definitions(ENABLE_QUAKE)
 endif()
 
 set(GAME_COMPONENTS
@@ -216,6 +222,9 @@ if(TPM_SDK_CORE)
 endif()
 if(MGS_SDK_CORE)
   list(APPEND sdk_cores mgs ${CMAKE_CURRENT_LIST_DIR}/components/mgs/sdk)
+endif()
+if(QUAKE_SDK_CORE)
+  list(APPEND sdk_cores quake ${CMAKE_CURRENT_LIST_DIR}/components/quake/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)

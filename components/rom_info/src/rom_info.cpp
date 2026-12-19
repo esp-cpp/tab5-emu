@@ -127,6 +127,10 @@ std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
 #if defined(ENABLE_MSX)
       platform = Emulator::MSX;
 #endif
+    } else if (endsWith(lp, ".pak")) { // quake (<base>/id1/pak0.pak; a mission pack's or mod's folder)
+#if defined(ENABLE_QUAKE)
+      platform = Emulator::QUAKE;
+#endif
     } else if (endsWith(lp, ".scummvm")) { // scummvm (star trek: 25th anniversary, ...)
 #if defined(ENABLE_SCUMMVM)
       platform = Emulator::SCUMMVM;
@@ -175,6 +179,7 @@ Console console_of(Emulator platform) {
   case Emulator::DARK_FORCES:
   case Emulator::DOOM:
   case Emulator::SCUMMVM:
+  case Emulator::QUAKE:
     return Console::PC;
   case Emulator::PICO8:
     return Console::PICO8;
