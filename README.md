@@ -42,7 +42,7 @@
 
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
-  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary),
+  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary, Myst),
   plus the native ports below. Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
@@ -545,7 +545,7 @@ components/
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
   tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
-  scummvm/          ScummVM (startrek engine) with its ESP32 backend
+  scummvm/          ScummVM (startrek and mohawk's Myst) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
   gba/ snes/        the Tab5-only emulator cores and their glue
   nes/ gbc/ sms/ msx/ genesis/ doom/ darkforces/ pico8/
