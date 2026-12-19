@@ -42,7 +42,7 @@
 
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
-  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary),
+  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary, Myst),
   plus the three native ports below. Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
@@ -89,6 +89,7 @@
 | Doom | PrBoom ¹ ² | ~35 fps (shareware demo) |
 | Dark Forces | The Force Engine ¹ ² | ~50 fps in the first level |
 | Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) ² | intro, bridge, briefings, saves |
+| Myst (the original, Windows CD) | ScummVM (mohawk engine) ² | intro and movies, point and click by touch |
 
 ¹ Shared with [esp-box-emu](https://github.com/esp-cpp/esp-box-emu): each
 core is a submodule holding the core plus its `port/` glue, written against
@@ -353,6 +354,8 @@ runs the firmware as it comes.
     Star Wars - Episode I - The Phantom Menace (USA) (Rev 1).bin
   startrek/                   # Star Trek: 25th Anniversary data, plus a marker
     startrek.scummvm          # file *.scummvm (ScummVM detects the game)
+  myst/                       # Myst, from its Windows CD: the *.DAT files and qtw/,
+    myst.scummvm              # plus a marker
   doom/                       # doom1.wad, doom.wad, doom2.wad, ... (the IWADs)
   darkforces/                 # your Dark Forces install: DARK.GOB, SOUNDS.GOB, TEXTURES.GOB, SPRITES.GOB, LFDs
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
@@ -375,6 +378,7 @@ jk/jk.cd, boxart/jk.jpg, Star Wars: Jedi Knight - Dark Forces II
 jkmots/jkmots.cd, boxart/jkmots.jpg, Star Wars: Jedi Knight - Mysteries of the Sith
 mgs/STAGE.DIR, boxart/mgs.jpg, Metal Gear Solid
 tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
+myst/myst.scummvm, boxart/myst.jpg, Myst
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
 snes/smw.sfc, boxart/smw.jpg, Super Mario World
@@ -498,8 +502,9 @@ Cross / Circle / Square / Triangle, L1 / R1 on the shoulders, L2 / R2 on the
 triggers for the item and weapon menus, so a pad with triggers (or the
 keyboard's E / R) is needed for those.
 
-**Star Trek: 25th Anniversary**: touch is the mouse (two fingers = right
-click), as are a USB mouse and the gamepad (A / B = left / right click).
+**Star Trek: 25th Anniversary** and **Myst**: touch is the mouse (two
+fingers = right click), as are a USB mouse and the gamepad (A / B = left /
+right click; start is Escape, which skips a movie).
 
 **MSX**: A / B are the joystick's two fire buttons, start is the MSX's F1 key
 (pause in Konami's games), select shows the on-screen keyboard and Y opens
@@ -527,7 +532,7 @@ components/
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
   tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
-  scummvm/          ScummVM (startrek engine) with its ESP32 backend
+  scummvm/          ScummVM (startrek and mohawk's Myst engines) with its ESP32 backend
   gba/ snes/        the Tab5-only emulator cores and their glue
   nes/ gbc/ sms/ msx/ genesis/ doom/ darkforces/ pico8/
                     the cores shared with esp-box-emu (submodules: core + port/ glue)
