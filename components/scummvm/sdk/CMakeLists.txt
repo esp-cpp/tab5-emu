@@ -28,7 +28,7 @@ emu_sdk_add_core(scummvm
   SOURCES ${SCUMMVM_SOURCES} "${CMAKE_CURRENT_LIST_DIR}/scummvm_core.cpp"
   INCLUDE_DIRS "${SVM}/backends/platform/esp32/include" "${SVM}/backends/platform/esp32/generated" "${SVM}"
                "${SVM}/engines"
-  # (as the firmware builds it: ../CMakeLists.txt)
+  # (the defines of the firmware builds of esp-cpp's emulators)
   DEFINITIONS HAVE_CONFIG_H POSIX RELEASE_BUILD NONSTANDARD_SAVE_PATH ENABLE_STARTREK=STATIC_PLUGIN
               ENABLE_MOHAWK=STATIC_PLUGIN ENABLE_MYST
               "DATA_PATH=\"/sdcard/scummvm\"" "SCUMMVM_CORE_VERSION=\"${version}\""
