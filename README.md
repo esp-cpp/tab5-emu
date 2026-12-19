@@ -43,11 +43,12 @@
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
   MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary),
-  plus the three native ports below. Each game picks its core from the ROM's
+  plus the native ports below. Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
   decompilation, The Phantom Menace through a static recompiler, Jedi Knight
-  through OpenJKDF2, all running as C on the P4's two 360 MHz RISC-V cores.
+  through OpenJKDF2 and Quake through quakegeneric, all running as C on the
+  P4's two 360 MHz RISC-V cores.
 - 🖼️ **Launcher with boxart**: games grouped by console in each console's
   colors, save counts, a console picker and filter, a settings panel, touch
   or gamepad.
@@ -77,6 +78,7 @@
 | Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled ² | ~27 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
+| Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; touch sticks, gamepad, keyboard and mouse |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -95,7 +97,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`, `jk.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`, `jk.core`, `quake.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -355,6 +357,12 @@ runs the firmware as it comes.
     startrek.scummvm          # file *.scummvm (ScummVM detects the game)
   doom/                       # doom1.wad, doom.wad, doom2.wad, ... (the IWADs)
   darkforces/                 # your Dark Forces install: DARK.GOB, SOUNDS.GOB, TEXTURES.GOB, SPRITES.GOB, LFDs
+  quake/                      # Quake: the folder holding id1/
+    id1/                      # pak0.pak pak1.pak (the shareware: pak0.pak alone; the
+      id1.quake               # 2021 release: its pak0.pak), plus a marker file *.quake
+      localization/           # loc_english.txt, from the 2021 release's QuakeEX.kpf
+    hipnotic/ rogue/ dopa/    # a mission pack (or a mod's folder): its paks and a marker,
+                              # hipnotic.quake (the CD's music is not played)
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
@@ -366,7 +374,7 @@ runs the firmware as it comes.
 comes from the path: `.nes` NES, `.sfc`/`.smc` SNES, `.gb`/`.gbc` Game Boy /
 Color, `.gba` Game Boy Advance, `.sms` Master System, `.gg` Game Gear,
 `.md`/`.gen` Genesis, `.rom` MSX, `.p8`/`.p8.png` PICO-8, `.wad` Doom,
-`DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `jk.cd` Jedi Knight,
+`DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `*.quake` Quake, `jk.cd` Jedi Knight,
 `jkmots.cd` Mysteries of the Sith, `STAGE.DIR` Metal Gear Solid,
 `SLUS_008.84` The Phantom Menace.
 
@@ -376,6 +384,7 @@ jkmots/jkmots.cd, boxart/jkmots.jpg, Star Wars: Jedi Knight - Mysteries of the S
 mgs/STAGE.DIR, boxart/mgs.jpg, Metal Gear Solid
 tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
+quake/id1/id1.quake, boxart/quake.jpg, Quake
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
 snes/smw.sfc, boxart/smw.jpg, Super Mario World
 gba/mk.gba, boxart/mk.jpg, Mario Kart: Super Circuit
@@ -396,7 +405,7 @@ git submodule update --init components/emulink \
     components/tpm/tpm-decomp components/genesis/gwenesis components/pico8/femto8 \
     components/nes/nofrendo components/gbc/gnuboy components/msx/fmsx \
     components/sms/smsplus components/doom/prboom components/darkforces/TheForceEngine \
-    components/emu-sdk
+    components/emu-sdk components/quake/quakegeneric
 git submodule update --init --depth 1 components/scummvm/scummvm
 idf.py set-target esp32p4
 idf.py -C updater build   # once: the updater app, which goes in ota_1
@@ -528,6 +537,7 @@ components/
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
   tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
   scummvm/          ScummVM (startrek engine) with its ESP32 backend
+  quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
   gba/ snes/        the Tab5-only emulator cores and their glue
   nes/ gbc/ sms/ msx/ genesis/ doom/ darkforces/ pico8/
                     the cores shared with esp-box-emu (submodules: core + port/ glue)
@@ -558,12 +568,12 @@ core file, not part of the firmware's link: the cores (the `sdk/` folders of
 [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
 [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
 `components/gba`, `components/snes`, `components/picodrive`,
-`components/scummvm`, `components/mgs`, `components/tpm` and
-`components/jk`) are built against the SDK (`components/emu-sdk`) into a
+`components/scummvm`, `components/mgs`, `components/tpm`, `components/jk`
+and `components/quake`) are built against the SDK (`components/emu-sdk`) into a
 file per console or game: `nes.core`, `genesis.core`, `gb.core`, `gbc.core`,
 `sms.core`, `gg.core`, `msx.core`, `doom.core`, `pico8.core`,
 `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`,
-`mgs.core`, `tpm.core` and `jk.core`. They live on the SD card, not in the
+`mgs.core`, `tpm.core`, `jk.core` and `quake.core`. They live on the SD card, not in the
 firmware image, and call the firmware only through the SDK's versioned API:
 they run on any firmware with that API's version, whatever else changed.
 
@@ -641,11 +651,11 @@ and share the emulator cores, the USB link, `emulink` and the web console.
 | Chip | ESP32-P4, 2× RISC-V @ 360 MHz, 32 MB PSRAM | ESP32-S3, 2× Xtensa LX7 @ 240 MHz, PSRAM |
 | Screen | 5" 1280x720 touch | 2.4" 320x240 touch |
 | Controls | touch gamepad, USB gamepads / keyboards / mice | d-pad, A / B / X / Y, Start / Select, haptics |
-| Systems | everything on the right, plus SNES, GBA, ScummVM and native MGS, TPM and Jedi Knight | NES, Game Boy / Color, Master System / Game Gear, Genesis, MSX, PICO-8, Doom, Dark Forces |
+| Systems | everything on the right, plus SNES, GBA, ScummVM and native MGS, TPM, Jedi Knight and Quake | NES, Game Boy / Color, Master System / Game Gear, Genesis, MSX, PICO-8, Doom, Dark Forces |
 | Web console | [esp-cpp.github.io/tab5-emu](https://esp-cpp.github.io/tab5-emu/) | [esp-cpp.github.io/esp-box-emu](https://esp-cpp.github.io/esp-box-emu/) |
 
 ## License
 
-MIT (this project). The cores, OpenJKDF2, mgs_reversing, psyz, tpm-decomp
-and ScummVM are under their own licenses. No game data is included; it must
+MIT (this project). The cores, OpenJKDF2, quakegeneric, mgs_reversing, psyz,
+tpm-decomp and ScummVM are under their own licenses. No game data is included; it must
 come from your own copies of the games.

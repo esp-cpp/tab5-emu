@@ -31,6 +31,7 @@ extern "C" const char emu_sdk_core_size_scummvm[];
 extern "C" const char emu_sdk_core_size_mgs[];
 extern "C" const char emu_sdk_core_size_tpm[];
 extern "C" const char emu_sdk_core_size_jk[];
+extern "C" const char emu_sdk_core_size_quake[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -83,6 +84,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_JK)
       {"jk", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_jk))},
+#endif
+#if defined(ENABLE_QUAKE)
+      {"quake", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_quake))},
 #endif
   };
 }
@@ -229,6 +233,11 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     // (the ROM is a marker file in the game's folder: ScummVM reads the
     // folder itself; the scratch block is its game's arena)
     return make_sdk_cart("scummvm", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
+  case Emulator::QUAKE:
+    // (the ROM is a marker file, <game>/<game>.quake: the engine reads the
+    // folder itself; the scratch block is its hunk)
+    return make_sdk_cart("quake", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   default:
     error = "This firmware has no emulator for it.";

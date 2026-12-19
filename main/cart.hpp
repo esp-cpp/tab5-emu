@@ -350,7 +350,9 @@ protected:
 
   /// Whether the game's touch controls have sticks (the pause menu offers
   /// their sensitivities)
-  static bool has_touch_sticks(Emulator platform) { return platform == Emulator::JEDI_KNIGHT; }
+  static bool has_touch_sticks(Emulator platform) {
+    return platform == Emulator::JEDI_KNIGHT || platform == Emulator::QUAKE;
+  }
 
   /// A console's own rows in the pause menu (kept per game)
   static std::vector<emu_ui::Row> game_settings_for(const RomInfo &info) {
