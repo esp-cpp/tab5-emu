@@ -47,7 +47,8 @@ emu_sdk_add_core(pc
   # BUILD_ESP32: its memory layout, 512 instructions a step)
   # (IRAM_ATTR_CPU_EXEC1: the interpreter's loop, which a board puts in IRAM if it
   # can: too big for a core's internal RAM)
-  DEFINITIONS USE_FAST FAST_PD BUILD_ESP32 BPP=16 FULL_UPDATE I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 IRAM_ATTR_CPU_EXEC1=
+  # (the fast path, its pre-decoded blocks (1 MB of them), and the recompiler for them: 384 KB of code)
+  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x100000 FAST_JIT JIT_CODE_SIZE=0x60000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 IRAM_ATTR_CPU_EXEC1=
               "PC_CORE_VERSION=\"${version}\""
   COMPAT
   OPTIONS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-w>)

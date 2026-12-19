@@ -126,8 +126,9 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
   static PCConfig conf; // (its strings stay: the machine keeps them)
   memset(&conf, 0, sizeof(conf));
   glue_error[0] = 0;
-  // (defaults for Windows 95 and its games: a 586 with its FPU, 16 MB)
-  conf.mem_size = 16 * 1024 * 1024;
+  // (defaults for Windows 95 and its games: a 586 with its FPU, 12 MB; with
+  // the pre-decoder's tables in the scratch block too, see below)
+  conf.mem_size = 12 * 1024 * 1024;
   conf.vga_mem_size = 1024 * 1024; // (800x600 in 16-bit colour, 1024x768 in 256)
   conf.cpu_gen = 5;
   conf.fpu = 1;
@@ -175,6 +176,14 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
   // (the RAM, the VGA's and the frame buffer all in the scratch block: the
   // firmware has little PSRAM besides)
   const size_t fb_bytes = ((size_t)conf.width * conf.height * 2 + 4095) & ~(size_t)4095;
+  // (the fast path's pre-decoded blocks and their tables, fast_pd.h's pd_init:
+  // without the room, no blocks and no recompiler, at a third of the speed)
+  const size_t pd_bytes = FAST_PD_SIZE + (size_t)conf.mem_size / 128 * 4 + (size_t)conf.mem_size / 4096 * 4 + 8192 * 4 +
+                          4 * 4096;
+  if ((size_t)conf.mem_size + (size_t)conf.vga_mem_size + fb_bytes + pd_bytes > bytes) {
+    psdk_print(1, "PC: mem_size %ldK leaves no room for the fast path's blocks (%uK): it runs slower",
+               conf.mem_size >> 10, (unsigned)(pd_bytes >> 10));
+  }
   if ((size_t)conf.mem_size + (size_t)conf.vga_mem_size + fb_bytes > bytes) {
     snprintf(glue_error, sizeof(glue_error),
              "mem_size %ldK, vga_mem_size %ldK and the %dx%d screen's %uK: at most %uK together", conf.mem_size >> 10,
@@ -188,7 +197,6 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
   uint16_t *fb = bigmalloc(fb_bytes);
   memset(fb, 0, fb_bytes);
   glue_pc = pc_new(glue_redraw, NULL, (u8 *)fb, &conf);
-  glue_pc->full_update = 1;
   glue_fb = fb;
   load_bios_and_reset(glue_pc);
   glue_pc->boot_start_time = get_uticks();
@@ -206,9 +214,26 @@ void pglue_step(void) { pc_step(glue_pc); }
 
 void pglue_reset(void) { glue_pc->reset_request = 1; }
 
+// pc_vga_step(), but the VGA draws a frame only when something may have
+// changed it (pc->vga_dirty: a write to its memory or registers), and every
+// 200 ms anyway (the text cursor's blink): showing a frame takes memory
+// bandwidth the CPU would have (a third of its speed at 60 frames a second)
+static uint32_t glue_last_frame_us;
 int pglue_vga_step(void) {
+  if (!vga_step(glue_pc->vga)) {
+    return 0; // (not at the retrace)
+  }
+  const uint32_t now = get_uticks();
+  if (!glue_pc->vga_dirty && now - glue_last_frame_us < 200000) {
+    return 0;
+  }
+  glue_pc->vga_dirty = 0; // (a write from now on: the next retrace's frame)
   glue_drawn = 0;
-  pc_vga_step(glue_pc);
+  vga_refresh(glue_pc->vga, glue_pc->redraw, glue_pc->redraw_data, glue_pc->full_update != 0);
+  if (glue_pc->full_update == 2) {
+    glue_pc->full_update = 0;
+  }
+  glue_last_frame_us = now;
   return glue_drawn;
 }
 

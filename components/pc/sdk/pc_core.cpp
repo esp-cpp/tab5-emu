@@ -23,6 +23,12 @@
 
 namespace sdk = emu::sdk;
 
+// the recompiler's counts (tiny386's fast/fast_jit.h)
+struct JitStats {
+  unsigned long blocks, uops, bytes, calls, ran, flushes;
+};
+extern "C" const JitStats *jit_stats(void);
+
 namespace {
 
 constexpr int kMaxWidth = 1024, kMaxHeight = 768;
@@ -56,6 +62,8 @@ void free_all_blocks() {
     b = next;
   }
 }
+
+void *g_jit_code = nullptr; // (the recompiler's code memory: pc_sdk.h's jit_code_alloc)
 
 constexpr int kMaxFiles = 16;
 FILE *g_files[kMaxFiles];
@@ -346,6 +354,7 @@ void release_input() {
 void machine_task(void *) {
   int64_t next_input = 0, next_yield = 0, next_report = sdk::timer::now_us() + 10000000;
   long last_count = pglue_instructions();
+  unsigned long last_ran = jit_stats()->ran;
   int64_t last_report = sdk::timer::now_us();
   bool was_paused = false;
   while (!g->stop) {
@@ -383,9 +392,14 @@ void machine_task(void *) {
     if (now >= next_report) {
       const long count = pglue_instructions();
       const double secs = (now - last_report) / 1e6;
-      sdk::console::print(sdk::console::Level::Info, "PC: %.1f M instructions a second",
-                          static_cast<double>(count - last_count) / secs / 1e6);
+      const JitStats *j = jit_stats();
+      sdk::console::print(sdk::console::Level::Info,
+                          "PC: %.1f M instructions a second, %.0f%% recompiled (%lu blocks, %lu KB of code)",
+                          static_cast<double>(count - last_count) / secs / 1e6,
+                          count > last_count ? 100.0 * static_cast<double>(j->ran - last_ran) / (count - last_count) : 0.0,
+                          j->blocks, j->bytes >> 10);
       last_count = count;
+      last_ran = j->ran;
       last_report = now;
       next_report = now + 10000000;
     }
@@ -527,6 +541,8 @@ private:
     sdk::input::set_touch_mode(sdk::input::TouchMode::Gamepad);
     sdk::video::wait_frame(200000);
     sdk::memory::free(g->audio);
+    sdk::memory::free(g_jit_code);
+    g_jit_code = nullptr;
     close_all_files();
     free_all_blocks();
     g_in = {};
@@ -571,6 +587,19 @@ void psdk_print(int error, const char *fmt, ...) {
 }
 
 uint32_t psdk_uticks(void) { return static_cast<uint32_t>(sdk::timer::now_us()); }
+
+// the recompiler's code memory (tiny386's fast/fast_jit.h): written and run at the same address (freed with
+// the game: tiny386 has no teardown)
+void *jit_code_alloc(size_t bytes) {
+  if (!g_jit_code) {
+    g_jit_code = sdk::memory::alloc_code(bytes, 64);
+  }
+  if (!g_jit_code) {
+    psdk_print(1, "PC: no %u KB for the recompiler's code: it runs without", static_cast<unsigned>(bytes >> 10));
+  }
+  return g_jit_code;
+}
+void jit_code_sync(void *code, size_t bytes) { sdk::memory::sync_code(code, bytes); }
 
 void *psdk_malloc(size_t bytes) {
   auto *b = static_cast<Block *>(sdk::memory::alloc(sizeof(Block) + bytes, sdk::memory::Kind::Psram, 16));
