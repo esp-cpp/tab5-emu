@@ -1,5 +1,5 @@
-# ScummVM (its startrek engine: Star Trek: 25th Anniversary) as an
-# emulator-SDK core: one file, scummvm.core, which runs on any firmware with
+# ScummVM (its startrek engine: Star Trek: 25th Anniversary; mohawk's Myst) as
+# an emulator-SDK core: one file, scummvm.core, which runs on any firmware with
 # the SDK (esp-cpp/emu-sdk 1.8: USB keyboard and mouse). The backend
 # (scummvm/backends/platform/esp32) builds on emu-sdk's compat layer, with its
 # SDK paths (the engine's and the mixer's tasks, its teardown at unload); its
@@ -28,8 +28,11 @@ emu_sdk_add_core(scummvm
   SOURCES ${SCUMMVM_SOURCES} "${CMAKE_CURRENT_LIST_DIR}/scummvm_core.cpp"
   INCLUDE_DIRS "${SVM}/backends/platform/esp32/include" "${SVM}/backends/platform/esp32/generated" "${SVM}"
                "${SVM}/engines"
-  # (as the firmware builds it: ../CMakeLists.txt)
+  # (the defines of the firmware builds of esp-cpp's emulators)
   DEFINITIONS HAVE_CONFIG_H POSIX RELEASE_BUILD NONSTANDARD_SAVE_PATH ENABLE_STARTREK=STATIC_PLUGIN
+              ENABLE_MOHAWK=STATIC_PLUGIN ENABLE_MYST
               "DATA_PATH=\"/sdcard/scummvm\"" "SCUMMVM_CORE_VERSION=\"${version}\""
-  OPTIONS -Os -fno-exceptions -w
+  # (RTTI: mohawk's Myst checks the type of the hotspot that runs a script
+  # with dynamic_cast)
+  OPTIONS -Os -fno-exceptions -frtti -w
   REDEFINE_SYMS "${SVM}/backends/platform/esp32/psram_alloc.syms")

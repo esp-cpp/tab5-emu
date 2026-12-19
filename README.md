@@ -91,6 +91,7 @@
 | Doom | PrBoom ¹ ² | ~35 fps (shareware demo) |
 | Dark Forces | The Force Engine ¹ ² | ~50 fps in the first level |
 | Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) ² | intro, bridge, briefings, saves |
+| Myst (the original, Windows CD) | ScummVM (mohawk engine) ² | intro and movies, point and click by touch |
 
 ¹ Shared with [esp-box-emu](https://github.com/esp-cpp/esp-box-emu): each
 core is a submodule holding the core plus its `port/` glue, written against
@@ -355,6 +356,8 @@ runs the firmware as it comes.
     Star Wars - Episode I - The Phantom Menace (USA) (Rev 1).bin
   startrek/                   # Star Trek: 25th Anniversary data, plus a marker
     startrek.scummvm          # file *.scummvm (ScummVM detects the game)
+  myst/                       # Myst, from its Windows CD: the *.DAT files and qtw/,
+    myst.scummvm              # plus a marker
   doom/                       # doom1.wad, doom.wad, doom2.wad, ... (the IWADs)
   darkforces/                 # your Dark Forces install: DARK.GOB, SOUNDS.GOB, TEXTURES.GOB, SPRITES.GOB, LFDs
   quake/                      # Quake: the folder holding id1/
@@ -383,6 +386,7 @@ jk/jk.cd, boxart/jk.jpg, Star Wars: Jedi Knight - Dark Forces II
 jkmots/jkmots.cd, boxart/jkmots.jpg, Star Wars: Jedi Knight - Mysteries of the Sith
 mgs/STAGE.DIR, boxart/mgs.jpg, Metal Gear Solid
 tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
+myst/myst.scummvm, boxart/myst.jpg, Myst
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
 quake/id1/id1.quake, boxart/quake.jpg, Quake
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
@@ -507,8 +511,9 @@ Cross / Circle / Square / Triangle, L1 / R1 on the shoulders, L2 / R2 on the
 triggers for the item and weapon menus, so a pad with triggers (or the
 keyboard's E / R) is needed for those.
 
-**Star Trek: 25th Anniversary**: touch is the mouse (two fingers = right
-click), as are a USB mouse and the gamepad (A / B = left / right click).
+**Star Trek: 25th Anniversary** and **Myst**: touch is the mouse (two
+fingers = right click), as are a USB mouse and the gamepad (A / B = left /
+right click; start is Escape, which skips a movie).
 
 **MSX**: A / B are the joystick's two fire buttons, start is the MSX's F1 key
 (pause in Konami's games), select shows the on-screen keyboard and Y opens
