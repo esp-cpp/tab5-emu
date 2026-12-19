@@ -297,6 +297,9 @@ public:
   /// The USB gamepad's buttons alone (gamepad_state() also merges the touch
   /// pad and the keyboard-as-gamepad keys)
   GamepadState usb_gamepad_state() const;
+  /// The buttons the USB link's test control holds (scripted input: a
+  /// gamepad's, for a core that reads the USB gamepad on its own)
+  uint16_t remote_buttons() const { return remote_buttons_.load(std::memory_order_relaxed); }
   /// The touch virtual gamepad alone
   GamepadState touch_gamepad_state() const;
   /// LVGL keypad input device driven by the gamepad (and a USB keyboard's

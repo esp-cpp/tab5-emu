@@ -151,7 +151,12 @@ Sticks sticks() noexcept {
   return {a.lx, a.ly, a.rx, a.ry};
 }
 // (1.11: the USB pad's own buttons and detail, the core's touch layouts)
-Buttons pad_buttons() noexcept { return to_buttons(Tab5Emu::get().usb_gamepad_state()); }
+Buttons pad_buttons() noexcept {
+  auto &emu = Tab5Emu::get();
+  auto state = emu.usb_gamepad_state();
+  state.buttons |= emu.remote_buttons(); // emulink's presses: a gamepad's
+  return to_buttons(state);
+}
 Pad pad() noexcept {
   const auto d = Tab5Emu::get().gamepad_detail();
   Pad p{};
