@@ -127,7 +127,7 @@ std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
 #if defined(ENABLE_MSX)
       platform = Emulator::MSX;
 #endif
-    } else if (endsWith(lp, ".pak")) { // quake (<base>/id1/pak0.pak; a mission pack's or mod's folder)
+    } else if (endsWith(lp, ".quake")) { // quake (a marker in the game's folder: <base>/id1/id1.quake, a mission pack's or mod's)
 #if defined(ENABLE_QUAKE)
       platform = Emulator::QUAKE;
 #endif

@@ -78,7 +78,7 @@
 | Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled ² | ~27 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
-| Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288; touch sticks, gamepad, keyboard and mouse |
+| Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; touch sticks, gamepad, keyboard and mouse |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -358,8 +358,11 @@ runs the firmware as it comes.
   doom/                       # doom1.wad, doom.wad, doom2.wad, ... (the IWADs)
   darkforces/                 # your Dark Forces install: DARK.GOB, SOUNDS.GOB, TEXTURES.GOB, SPRITES.GOB, LFDs
   quake/                      # Quake: the folder holding id1/
-    id1/pak0.pak pak1.pak     # (the shareware has pak0.pak alone); config.cfg (created)
-    hipnotic/ rogue/ <mod>/   # a mission pack or mod: metadata points at its pak0.pak
+    id1/                      # pak0.pak pak1.pak (the shareware: pak0.pak alone; the
+      id1.quake               # 2021 release: its pak0.pak), plus a marker file *.quake
+      localization/           # loc_english.txt, from the 2021 release's QuakeEX.kpf
+    hipnotic/ rogue/ dopa/    # a mission pack (or a mod's folder): its paks and a marker,
+                              # hipnotic.quake (the 2021 release's music is not played)
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
@@ -371,7 +374,7 @@ runs the firmware as it comes.
 comes from the path: `.nes` NES, `.sfc`/`.smc` SNES, `.gb`/`.gbc` Game Boy /
 Color, `.gba` Game Boy Advance, `.sms` Master System, `.gg` Game Gear,
 `.md`/`.gen` Genesis, `.rom` MSX, `.p8`/`.p8.png` PICO-8, `.wad` Doom,
-`DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `.pak` Quake, `jk.cd` Jedi Knight,
+`DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `*.quake` Quake, `jk.cd` Jedi Knight,
 `jkmots.cd` Mysteries of the Sith, `STAGE.DIR` Metal Gear Solid,
 `SLUS_008.84` The Phantom Menace.
 
@@ -381,7 +384,7 @@ jkmots/jkmots.cd, boxart/jkmots.jpg, Star Wars: Jedi Knight - Mysteries of the S
 mgs/STAGE.DIR, boxart/mgs.jpg, Metal Gear Solid
 tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
-quake/id1/pak0.pak, boxart/quake.jpg, Quake
+quake/id1/id1.quake, boxart/quake.jpg, Quake
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
 snes/smw.sfc, boxart/smw.jpg, Super Mario World
 gba/mk.gba, boxart/mk.jpg, Mario Kart: Super Circuit

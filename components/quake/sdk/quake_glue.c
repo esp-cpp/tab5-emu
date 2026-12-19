@@ -273,6 +273,41 @@ void qglue_release_keys(void) {
 
 const char *qglue_error(void) { return glue_error; }
 
+// The binds for a game with no default.cfg of its own (the 2021 release's id1:
+// its engine has them built in). They go ahead of quake.rc, so the player's
+// config.cfg still has the last word. The game pad and touch controls press
+// these keys (quake_core.cpp); a keyboard and mouse get the usual ones.
+static const char default_config[] =
+    "unbindall\n"
+    "bind UPARROW +forward\n"
+    "bind DOWNARROW +back\n"
+    "bind LEFTARROW +left\n"
+    "bind RIGHTARROW +right\n"
+    "bind w +forward\n"
+    "bind s +back\n"
+    "bind a +moveleft\n"
+    "bind d +moveright\n"
+    "bind SPACE +jump\n"
+    "bind CTRL +attack\n"
+    "bind MOUSE1 +attack\n"
+    "bind MOUSE2 +jump\n"
+    "bind SHIFT +speed\n"
+    "bind ALT +strafe\n"
+    "bind TAB +showscores\n"
+    "bind 1 \"impulse 1\"\n"
+    "bind 2 \"impulse 2\"\n"
+    "bind 3 \"impulse 3\"\n"
+    "bind 4 \"impulse 4\"\n"
+    "bind 5 \"impulse 5\"\n"
+    "bind 6 \"impulse 6\"\n"
+    "bind 7 \"impulse 7\"\n"
+    "bind 8 \"impulse 8\"\n"
+    "bind / \"impulse 10\"\n"
+    "bind MWHEELUP \"impulse 10\"\n"
+    "bind MWHEELDOWN \"impulse 12\"\n"
+    "bind ` toggleconsole\n"
+    "bind PAUSE pause\n";
+
 int qglue_init(int argc, char **argv, void *memory, int bytes) {
   static quakeparms_t parms;
   glue_error[0] = 0;
@@ -292,6 +327,12 @@ int qglue_init(int argc, char **argv, void *memory, int bytes) {
   parms.argc = com_argc;
   parms.argv = com_argv;
   Host_Init(&parms);
+  int handle;
+  if (COM_OpenFile("default.cfg", &handle) < 0) {
+    Cbuf_InsertText((char *)default_config);
+  } else {
+    COM_CloseFile(handle);
+  }
   glue_inside = 0;
   return 0;
 }
@@ -315,6 +356,16 @@ int qglue_frame(double seconds) {
   Host_Frame(seconds);
   if (++frames == 3) {
     default_binds();
+  }
+  // each map's memory, once it is in: what a mod or a bigger map has left
+  // (the cache, models and sounds, lives in the free part, evicted as needed)
+  static struct model_s *world;
+  if (cls.signon == SIGNONS && cl.worldmodel != world) {
+    extern int hunk_low_used, hunk_high_used, hunk_size;
+    world = cl.worldmodel;
+    Con_Printf("%s: hunk %d KB used of %d KB (%d KB free)\n", world ? world->name : "?",
+               (hunk_low_used + hunk_high_used) >> 10, hunk_size >> 10,
+               (hunk_size - hunk_low_used - hunk_high_used) >> 10);
   }
   glue_inside = 0;
   return 0;

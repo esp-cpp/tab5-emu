@@ -1,11 +1,12 @@
 // Quake (esp-cpp/quakegeneric: id Software's WinQuake, software rendered) as
-// an emulator-SDK core: quake.core. The ROM is a pak file in the game's
-// folder (<base>/id1/pak0.pak; a mission pack's or mod's folder next to id1:
-// -game). The engine runs on a task of its own (it keeps ~130 KB of edge and
-// surface lists on its stack), its hunk is the core's scratch block, and its
-// platform layer is quake_glue.c; this file is the firmware's side: frames,
-// sound, input (keyboard, mouse, game pad, touch controls) and the save
-// states (Quake's own save games).
+// an emulator-SDK core: quake.core. The ROM is a marker file in the game's
+// folder (<base>/id1/id1.quake; a mission pack's or mod's folder next to id1:
+// -game), its name the game's saves' (pak0_1 would be every game's). The
+// engine runs on a task of its own (it keeps ~130 KB of edge and surface lists
+// on its stack), its hunk is the core's scratch block, and its platform layer
+// is quake_glue.c; this file is the firmware's side: frames, sound, input
+// (keyboard, mouse, game pad, touch controls) and the save states (Quake's own
+// save games).
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -476,7 +477,7 @@ public:
       return sdk::Status::Error;
     }
     g = new State;
-    // <base>/<game>/pak0.pak
+    // <base>/<game>/<game>.quake (a marker: its name is the saves')
     const std::string game_folder = parent_dir(game.rom_path);
     g->base_dir = parent_dir(game_folder);
     g->game_dir = game_folder.substr(game_folder.rfind('/') + 1);
