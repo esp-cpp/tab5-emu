@@ -119,7 +119,7 @@ const sdk::CoreInfo s_info = {
     .core = &s_core,
     .settings = nullptr,
     .setting_count = 0,
-    .scratch_bytes = 6 * 1024 * 1024, // (the game's arena)
+    .scratch_bytes = 8 * 1024 * 1024, // (the game's arena: Rebel Assault II, 640x400, takes ~6 MB)
     .per_game_settings = 0,
 };
 
