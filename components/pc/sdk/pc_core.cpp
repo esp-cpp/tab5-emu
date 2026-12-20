@@ -372,8 +372,8 @@ void machine_task(void *) {
     if (g->reset.exchange(false)) {
       pglue_reset();
     }
-    for (int i = 0; i < 16; i++) {
-      pglue_step();
+    for (int i = 0; i < 4; i++) {
+      pglue_step();   // (PC_STEP_COUNT instructions, then the devices)
     }
     const int64_t now = sdk::timer::now_us();
     if (now >= next_input) {
