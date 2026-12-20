@@ -25,13 +25,16 @@ namespace sdk = emu::sdk;
 
 // the recompiler's counts (tiny386's fast/fast_jit.h)
 struct JitStats {
-  unsigned long blocks, uops, bytes, calls, ran, flushes;
+  unsigned long blocks, uops, bytes, calls, ran, flushes, pd_flushes;
 };
 extern "C" const JitStats *jit_stats(void);
 
 namespace {
 
 constexpr int kMaxWidth = 1024, kMaxHeight = 768;
+// the most pixels the firmware's pause menu takes for its picture (JK's 640x480): a bigger screen's (800x600) it
+// refused, and the menu showed black
+constexpr int kSnapshotMostPixels = 640 * 480;
 constexpr int kRate = 44100;
 constexpr int kAudioChunk = 256; // stereo frames a mixer call (tiny386's MIXER_BUF_LEN 512)
 constexpr uint32_t kScratchBytes = 18u << 20; // (the guest's RAM and VGA RAM: 16 MB + 2 MB)
@@ -63,7 +66,9 @@ void free_all_blocks() {
   }
 }
 
-void *g_jit_code = nullptr; // (the recompiler's code memory: pc_sdk.h's jit_code_alloc)
+void *g_jit_code = nullptr;       // (the recompiler's code memory: pc_sdk.h's jit_code_alloc)
+bool g_jit_in_scratch = false;    // (g_jit_code is in the scratch block, not the heap's)
+constexpr size_t kJitHeapBytes = 384u << 10; // (the recompiler's code from the heap, when the scratch block is full)
 
 constexpr int kMaxFiles = 16;
 FILE *g_files[kMaxFiles];
@@ -91,8 +96,24 @@ struct State {
   uint16_t *fb = nullptr;
   std::atomic<bool> any_frame{false};
   int16_t *audio = nullptr; // (the sound task's: kAudioChunk frames)
+  uint16_t *snapshot = nullptr; // (frame()'s smaller picture, a screen bigger than kSnapshotMostPixels)
+  bool snapshot_in_heap = false;
 };
 State *g = nullptr;
+
+// half the frame's size, each pixel the average of 2x2 (RGB565)
+void half_size(const uint16_t *src, int width, int out_w, int out_h, uint16_t *out) {
+  for (int y = 0; y < out_h; y++) {
+    const uint16_t *a = src + size_t(2 * y) * width, *b = a + width;
+    for (int x = 0; x < out_w; x++, a += 2, b += 2) {
+      const uint32_t p = a[0], q = a[1], r = b[0], t = b[1];
+      const uint32_t red = ((p >> 11) + (q >> 11) + (r >> 11) + (t >> 11)) >> 2;
+      const uint32_t green = (((p >> 5) & 63) + ((q >> 5) & 63) + ((r >> 5) & 63) + ((t >> 5) & 63)) >> 2;
+      const uint32_t blue = ((p & 31) + (q & 31) + (r & 31) + (t & 31)) >> 2;
+      *out++ = static_cast<uint16_t>(red << 11 | green << 5 | blue);
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // input
@@ -394,10 +415,11 @@ void machine_task(void *) {
       const double secs = (now - last_report) / 1e6;
       const JitStats *j = jit_stats();
       sdk::console::print(sdk::console::Level::Info,
-                          "PC: %.1f M instructions a second, %.0f%% recompiled (%lu blocks, %lu KB of code)",
+                          "PC: %.1f M instructions a second, %.0f%% recompiled (%lu blocks, %lu KB of code; flushed: code %lu, "
+                          "blocks %lu)",
                           static_cast<double>(count - last_count) / secs / 1e6,
                           count > last_count ? 100.0 * static_cast<double>(j->ran - last_ran) / (count - last_count) : 0.0,
-                          j->blocks, j->bytes >> 10);
+                          j->blocks, j->bytes >> 10, j->flushes, j->pd_flushes);
       last_count = count;
       last_ran = j->ran;
       last_report = now;
@@ -506,8 +528,29 @@ public:
     if (!g->any_frame) {
       return {};
     }
-    return {g->fb, static_cast<uint16_t>(g->width), static_cast<uint16_t>(g->height),
-            static_cast<uint32_t>(g->width)};
+    const int width = g->width, height = g->height;
+    if (width * height <= kSnapshotMostPixels) {
+      return {g->fb, static_cast<uint16_t>(width), static_cast<uint16_t>(height), static_cast<uint32_t>(width)};
+    }
+    // a bigger screen: at half its size, in memory of its own (from what the scratch block has left after the
+    // recompiler's code, else the heap; taken while the machine is parked: the recompiler may be taking its own)
+    const int half_w = width / 2, half_h = height / 2;
+    if (!g->snapshot) {
+      if (!g->parked) {
+        return {};
+      }
+      const size_t bytes = size_t(half_w) * half_h * 2;
+      g->snapshot = static_cast<uint16_t *>(pglue_scratch_take(bytes));
+      if (!g->snapshot) {
+        g->snapshot = static_cast<uint16_t *>(sdk::memory::alloc(bytes, sdk::memory::Kind::Psram, 0));
+        g->snapshot_in_heap = g->snapshot != nullptr;
+      }
+      if (!g->snapshot) {
+        return {};
+      }
+    }
+    half_size(g->fb, width, half_w, half_h, g->snapshot);
+    return {g->snapshot, static_cast<uint16_t>(half_w), static_cast<uint16_t>(half_h), static_cast<uint32_t>(half_w)};
   }
 
   void paused(bool on) noexcept override {
@@ -541,8 +584,14 @@ private:
     sdk::input::set_touch_mode(sdk::input::TouchMode::Gamepad);
     sdk::video::wait_frame(200000);
     sdk::memory::free(g->audio);
-    sdk::memory::free(g_jit_code);
+    if (g->snapshot_in_heap) {
+      sdk::memory::free(g->snapshot);
+    }
+    if (!g_jit_in_scratch) {
+      sdk::memory::free(g_jit_code);
+    }
     g_jit_code = nullptr;
+    g_jit_in_scratch = false;
     close_all_files();
     free_all_blocks();
     g_in = {};
@@ -590,12 +639,23 @@ uint32_t psdk_uticks(void) { return static_cast<uint32_t>(sdk::timer::now_us());
 
 // the recompiler's code memory (tiny386's fast/fast_jit.h): written and run at the same address (freed with
 // the game: tiny386 has no teardown)
-void *jit_code_alloc(size_t bytes) {
+void *jit_code_alloc(size_t *bytes) {
   if (!g_jit_code) {
-    g_jit_code = sdk::memory::alloc_code(bytes, 64);
+    // (from the scratch block if it has the room: PSRAM, which runs code where it's written; otherwise less,
+    // from the heap)
+    g_jit_code = pglue_scratch_take(*bytes);
+    if (g_jit_code) {
+      g_jit_in_scratch = true;
+    } else {
+      *bytes = std::min<size_t>(*bytes, kJitHeapBytes);
+      g_jit_code = sdk::memory::alloc_code(*bytes, 64);
+    }
+    if (g_jit_code) {
+      psdk_print(0, "PC: %u KB for the recompiler's code", static_cast<unsigned>(*bytes >> 10));
+    }
   }
   if (!g_jit_code) {
-    psdk_print(1, "PC: no %u KB for the recompiler's code: it runs without", static_cast<unsigned>(bytes >> 10));
+    psdk_print(1, "PC: no %u KB for the recompiler's code: it runs without", static_cast<unsigned>(*bytes >> 10));
   }
   return g_jit_code;
 }

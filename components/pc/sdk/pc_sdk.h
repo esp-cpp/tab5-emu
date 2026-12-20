@@ -61,6 +61,11 @@ void pglue_key(int keycode, int down);
 void pglue_mouse(int dx, int dy, int dz, int buttons);
 /// Instructions run since the machine started
 long pglue_instructions(void);
+
+/// bytes of what is left of the scratch block (after the guest's RAM, the VGA's,
+/// the frame buffer and the fast path's blocks; a reserve stays), 64-byte
+/// aligned, now taken; NULL if there isn't that much.
+void *pglue_scratch_take(size_t bytes);
 /// The guest powered off (APM)
 int pglue_powered_off(void);
 

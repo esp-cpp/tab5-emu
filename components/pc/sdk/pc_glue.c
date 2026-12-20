@@ -36,6 +36,16 @@ void *bigmalloc(size_t size) {
   return psdk_malloc(size); // (pglue_init() made sure the RAM fits: this is the rest)
 }
 
+void *pglue_scratch_take(size_t bytes) {
+  const size_t reserve = 256 << 10; // (for bigmalloc()s after this)
+  const size_t start = (glue_memory_used + 63) & ~(size_t)63;
+  if (!glue_memory || start + bytes + reserve > glue_memory_size) {
+    return NULL;
+  }
+  glue_memory_used = start + bytes;
+  return glue_memory + start;
+}
+
 // Small things (devices' states, the disks') in the guest's RAM where the
 // guest has none, 0xa0020-0xc0000 (pc.c's pcmalloc_init(), as on an ESP32);
 // the heap when it is full
@@ -219,6 +229,8 @@ void pglue_reset(void) { glue_pc->reset_request = 1; }
 // 200 ms anyway (the text cursor's blink): showing a frame takes memory
 // bandwidth the CPU would have (a third of its speed at 60 frames a second)
 static uint32_t glue_last_frame_us;
+void fast_lfb_rearm(void); // (tiny386's fast/fast.h)
+
 int pglue_vga_step(void) {
   if (!vga_step(glue_pc->vga)) {
     return 0; // (not at the retrace)
@@ -228,6 +240,7 @@ int pglue_vga_step(void) {
     return 0;
   }
   glue_pc->vga_dirty = 0; // (a write from now on: the next retrace's frame)
+  fast_lfb_rearm();       // (the frame buffer's writes go straight to it: the next one after this marks it)
   glue_drawn = 0;
   vga_refresh(glue_pc->vga, glue_pc->redraw, glue_pc->redraw_data, glue_pc->full_update != 0);
   if (glue_pc->full_update == 2) {

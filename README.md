@@ -48,7 +48,8 @@
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
   decompilation, The Phantom Menace through a static recompiler, Jedi Knight
   through OpenJKDF2 and Quake through quakegeneric, all running as C on the
-  P4's two 360 MHz RISC-V cores.
+  P4's two 360 MHz RISC-V cores. And a PC for Windows 95 games: tiny386, its
+  x86 code recompiled to RISC-V as it runs.
 - 🖼️ **Launcher with boxart**: games grouped by console in each console's
   colors, save counts, a console picker and filter, a settings panel, touch
   or gamepad.
@@ -79,6 +80,7 @@
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
+| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in about two minutes; Golf runs, too slowly to play yet (its first hole is drawn about four minutes after it starts) |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -98,7 +100,7 @@ core is a submodule holding the core plus its `port/` glue, written against
 `BoxEmu`, which the Tab5 aliases to `Tab5Emu`.
 
 ² An [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: one file
-(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`, `jk.core`, `quake.core`), built apart from the firmware against a versioned API, which runs
+(`nes.core`, `genesis.core`, `gb.core` / `gbc.core`, `sms.core` / `gg.core`, `msx.core`, `doom.core`, `pico8.core`, `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`, `mgs.core`, `tpm.core`, `jk.core`, `quake.core`, `pc.core`), built apart from the firmware against a versioned API, which runs
 on any firmware build with that API's version (see
 [Core files on the SD card](#core-files-on-the-sd-card)).
 
@@ -370,6 +372,11 @@ runs the firmware as it comes.
     hipnotic/ rogue/ dopa/    # a mission pack (or a mod's folder): its paks and a marker,
                               # hipnotic.quake; its own music/ (convert it as id1's),
                               # else id1's
+  pc/win95/                   # a PC (any folder): its settings file, *.pc (below)
+    win95.pc                  # and what it names, beside it:
+    bios.bin vgabios.bin      # SeaBIOS's, from tiny386's release (tiny386.tar.xz)
+    win95.img                 # the hard disk: your own Windows 95 installed on it
+    ms_golf_3.iso             # a CD image (optional)
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
@@ -381,7 +388,7 @@ runs the firmware as it comes.
 comes from the path: `.nes` NES, `.sfc`/`.smc` SNES, `.gb`/`.gbc` Game Boy /
 Color, `.gba` Game Boy Advance, `.sms` Master System, `.gg` Game Gear,
 `.md`/`.gen` Genesis, `.rom` MSX, `.p8`/`.p8.png` PICO-8, `.wad` Doom,
-`DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `*.quake` Quake, `jk.cd` Jedi Knight,
+`DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `*.quake` Quake, `*.pc` PC, `jk.cd` Jedi Knight,
 `jkmots.cd` Mysteries of the Sith, `STAGE.DIR` Metal Gear Solid,
 `SLUS_008.84` The Phantom Menace.
 
@@ -393,6 +400,7 @@ tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
 myst/myst.scummvm, boxart/myst.jpg, Myst
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
 quake/id1/id1.quake, boxart/quake.jpg, Quake
+pc/win95/win95.pc, boxart/msgolf3.jpg, Windows 95 (Microsoft Golf 3.0)
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
 snes/smw.sfc, boxart/smw.jpg, Super Mario World
 gba/mk.gba, boxart/mk.jpg, Mario Kart: Super Circuit
@@ -400,6 +408,34 @@ gba/mk.gba, boxart/mk.jpg, Mario Kart: Super Circuit
 
 No game data is included. A real `gba_bios.bin` next to a GBA ROM is used
 when present; otherwise the open-source BIOS built into gpSP is used.
+
+A PC is a `*.pc` file, [tiny386's](https://github.com/hchunhui/tiny386)
+ini, whose paths are from its own folder:
+
+```ini
+[pc]
+bios = bios.bin
+vga_bios = vgabios.bin
+mem_size = 12M         ; (the default: what the core's 18 MB leaves room for
+vga_mem_size = 1M      ;  with the recompiler's code and blocks)
+hda = win95.img        ; hda-hdd: hard disks; cda-cdd: CD images (cdb: the
+cdb = ms_golf_3.iso    ;  primary slave, as a Windows 95 install has it)
+fill_cmos = 1
+[display]
+width = 800            ; the screen the VGA draws in (640x480 and 800x600
+height = 600           ;  modes fit), up to 1024x768
+[cpu]
+gen = 5                ; a 586
+fpu = 1
+```
+
+The disk image is plain sectors, 16 heads and 63 sectors a track (504 MB
+at most without the BIOS's translation). Windows 95 installs best in QEMU
+with tiny386's devices (`-M pc,acpi=off -cpu pentium`, `-device sb16`,
+1 MB of VGA memory), from its CAB files copied to the disk;
+[patcher9x](https://github.com/JHRobotics/patcher9x) fixes its "protection
+error" on fast CPUs and [VMDisp9x](https://github.com/JHRobotics/vmdisp9x)'s
+VESA driver gives 256 colours (the "VESA ISA Adapter").
 
 ### Build
 
@@ -523,6 +559,11 @@ right click; start is Escape, which skips a movie).
 (pause in Konami's games), select shows the on-screen keyboard and Y opens
 fMSX's own menu.
 
+**PC**: the touch screen is a trackpad (a finger moves the pointer, a tap
+clicks, two fingers right click, a finger held still and then moved drags);
+the gamepad's d-pad / stick moves the pointer too (A / B left / right click,
+X Enter, Y Escape); a USB keyboard and mouse are the PC's.
+
 New controllers: the console prints each device's decoded buttons on change
 (debug level in `usb_hid.cpp`); a wrong mapping is a quirk-table entry in
 espp's `hid-rp-report-map.hpp`.
@@ -547,6 +588,7 @@ components/
   tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
   scummvm/          ScummVM (startrek and mohawk's Myst) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
+  pc/               a PC: tiny386 submodule (with its recompiler) + the core's glue
   gba/ snes/        the Tab5-only emulator cores and their glue
   nes/ gbc/ sms/ msx/ genesis/ doom/ darkforces/ pico8/
                     the cores shared with esp-box-emu (submodules: core + port/ glue)
@@ -577,12 +619,12 @@ core file, not part of the firmware's link: the cores (the `sdk/` folders of
 [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
 [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
 `components/gba`, `components/snes`, `components/picodrive`,
-`components/scummvm`, `components/mgs`, `components/tpm`, `components/jk`
-and `components/quake`) are built against the SDK (`components/emu-sdk`) into a
+`components/scummvm`, `components/mgs`, `components/tpm`, `components/jk`,
+`components/quake` and `components/pc`) are built against the SDK (`components/emu-sdk`) into a
 file per console or game: `nes.core`, `genesis.core`, `gb.core`, `gbc.core`,
 `sms.core`, `gg.core`, `msx.core`, `doom.core`, `pico8.core`,
 `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`,
-`mgs.core`, `tpm.core`, `jk.core` and `quake.core`. They live on the SD card, not in the
+`mgs.core`, `tpm.core`, `jk.core`, `quake.core` and `pc.core`. They live on the SD card, not in the
 firmware image, and call the firmware only through the SDK's versioned API:
 they run on any firmware with that API's version, whatever else changed.
 
@@ -666,5 +708,6 @@ and share the emulator cores, the USB link, `emulink` and the web console.
 ## License
 
 MIT (this project). The cores, OpenJKDF2, quakegeneric, mgs_reversing, psyz,
-tpm-decomp and ScummVM are under their own licenses. No game data is included; it must
+tpm-decomp, ScummVM and tiny386 are under their own licenses (SeaBIOS, the
+PC's BIOS, is not included). No game data is included; it must
 come from your own copies of the games.
