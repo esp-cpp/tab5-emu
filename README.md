@@ -42,7 +42,8 @@
 
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
-  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary, Myst),
+  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary, Myst,
+  Rebel Assault I and II),
   plus the native ports below. Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
@@ -94,6 +95,8 @@
 | Dark Forces | The Force Engine ¹ ² | ~50 fps in the first level |
 | Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) ² | intro, bridge, briefings, saves |
 | Myst (the original, Windows CD) | ScummVM (mohawk engine) ² | intro and movies, point and click by touch |
+| Star Wars: Rebel Assault (DOS CD) | ScummVM (scumm engine, v7) ² | ~15 fps with sound; the pad steers and fires |
+| Star Wars: Rebel Assault II (DOS CDs) | ScummVM (scumm engine, v7) ² | 640x400 at ~14 fps with sound; the pilot's name typed with the pad |
 
 ¹ Shared with [esp-box-emu](https://github.com/esp-cpp/esp-box-emu): each
 core is a submodule holding the core plus its `port/` glue, written against
@@ -360,6 +363,10 @@ runs the firmware as it comes.
     startrek.scummvm          # file *.scummvm (ScummVM detects the game)
   myst/                       # Myst, from its Windows CD: the *.DAT files and qtw/,
     myst.scummvm              # plus a marker
+  rebel1/                     # Rebel Assault: its CD's files, plus a marker
+    rebel1.scummvm
+  rebel2/                     # Rebel Assault II: both CDs' files in one folder,
+    rebel2.scummvm            # plus a marker
   doom/                       # doom1.wad, doom.wad, doom2.wad, ... (the IWADs)
   darkforces/                 # your Dark Forces install: DARK.GOB, SOUNDS.GOB, TEXTURES.GOB, SPRITES.GOB, LFDs
   quake/                      # Quake: the folder holding id1/
@@ -399,6 +406,8 @@ mgs/STAGE.DIR, boxart/mgs.jpg, Metal Gear Solid
 tpm/SLUS_008.84, boxart/tpm.jpg, Star Wars Episode I: The Phantom Menace
 myst/myst.scummvm, boxart/myst.jpg, Myst
 startrek/startrek.scummvm, boxart/startrek.jpg, Star Trek: 25th Anniversary
+rebel1/rebel1.scummvm, boxart/rebel1.jpg, Star Wars: Rebel Assault
+rebel2/rebel2.scummvm, boxart/rebel2.jpg, Star Wars: Rebel Assault II
 quake/id1/id1.quake, boxart/quake.jpg, Quake
 pc/win95/win95.pc, boxart/msgolf3.jpg, Windows 95 (Microsoft Golf 3.0)
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
@@ -555,6 +564,12 @@ keyboard's E / R) is needed for those.
 fingers = right click), as are a USB mouse and the gamepad (A / B = left /
 right click; start is Escape, which skips a movie).
 
+**Rebel Assault I and II**: the gamepad is the game's joystick (the d-pad or
+either stick aims and steers, A fires) and touch aims too (a USB mouse, when
+one is plugged in, aims as a mouse). Where Rebel Assault II
+asks for a pilot's name or a password, the pad picks letters: up / down
+change the last one, right adds one, left deletes it, A is Enter.
+
 **MSX**: A / B are the joystick's two fire buttons, start is the MSX's F1 key
 (pause in Konami's games), select shows the on-screen keyboard and Y opens
 fMSX's own menu.
@@ -586,7 +601,7 @@ components/
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
   tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
-  scummvm/          ScummVM (startrek and mohawk's Myst) with its ESP32 backend
+  scummvm/          ScummVM (startrek, mohawk's Myst, scumm's v7 games) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
   pc/               a PC: tiny386 submodule (with its recompiler) + the core's glue
   gba/ snes/        the Tab5-only emulator cores and their glue

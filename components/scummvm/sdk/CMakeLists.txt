@@ -1,4 +1,5 @@
-# ScummVM (its startrek engine: Star Trek: 25th Anniversary; mohawk's Myst) as
+# ScummVM (its startrek engine: Star Trek: 25th Anniversary; mohawk's Myst;
+# scumm's v7 games: Rebel Assault I and II) as
 # an emulator-SDK core: one file, scummvm.core, which runs on any firmware with
 # the SDK (esp-cpp/emu-sdk 1.8: USB keyboard and mouse). The backend
 # (scummvm/backends/platform/esp32) builds on emu-sdk's compat layer, with its
@@ -30,7 +31,7 @@ emu_sdk_add_core(scummvm
                "${SVM}/engines"
   # (the defines of the firmware builds of esp-cpp's emulators)
   DEFINITIONS HAVE_CONFIG_H POSIX RELEASE_BUILD NONSTANDARD_SAVE_PATH ENABLE_STARTREK=STATIC_PLUGIN
-              ENABLE_MOHAWK=STATIC_PLUGIN ENABLE_MYST
+              ENABLE_MOHAWK=STATIC_PLUGIN ENABLE_MYST ENABLE_SCUMM=STATIC_PLUGIN ENABLE_SCUMM_7_8
               "DATA_PATH=\"/sdcard/scummvm\"" "SCUMMVM_CORE_VERSION=\"${version}\""
   # (RTTI: mohawk's Myst checks the type of the hotspot that runs a script
   # with dynamic_cast)
