@@ -49,9 +49,10 @@ emu_sdk_add_core(pc
   # can: too big for a core's internal RAM)
   # (the fast path, its pre-decoded blocks (2 MB of them), and the recompiler for them: 1 MB of code,
   # which jal reaches; IDE_ENABLE_WRITE_GATHER: a command's sectors written to the card at once - Windows
-  # 95 swapping sector by sector took up to 40% of the time; JIT_HOT=64: a block is compiled after 64 runs,
-  # not 8 - Windows 95 filled the code memory every second or two with blocks that hardly ran)
-  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x200000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER JIT_HOT=64 IRAM_ATTR_CPU_EXEC1=
+  # 95 swapping sector by sector took up to 40% of the time; JIT_HOT=128: a block is compiled after 128 runs,
+  # not 8 - Windows 95 filled the code memory every second or two with blocks that hardly ran; 24 and 64 were
+  # slower to Golf)
+  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x200000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER JIT_HOT=128 IRAM_ATTR_CPU_EXEC1=
               "PC_CORE_VERSION=\"${version}\""
   COMPAT
   OPTIONS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-w>)
