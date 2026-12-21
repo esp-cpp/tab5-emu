@@ -52,6 +52,9 @@ void pglue_reset(void);
 /// The VGA's retrace, and a frame drawn into the frame buffer at its end:
 /// 1 when one was
 int pglue_vga_step(void);
+/// Where in the frame buffer the VGA last drew the guest's picture (its mode's
+/// size, centred; the border around it is black)
+void pglue_picture(int *x, int *y, int *w, int *h);
 /// `frames` of 44.1 kHz 16-bit stereo, what the sound devices play
 void pglue_audio(int16_t *stereo, int frames);
 /// A key (Linux's input key codes, as tiny386 takes them) and the PS/2

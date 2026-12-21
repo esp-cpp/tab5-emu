@@ -132,6 +132,8 @@ static int glue_file_missing(const char *path, const char *mode, const char *wha
   return 0;
 }
 
+void fast_pd_set_size(size_t bytes); // (tiny386's fast/fast_pd.h)
+
 int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int *height) {
   static PCConfig conf; // (its strings stay: the machine keeps them)
   memset(&conf, 0, sizeof(conf));
@@ -193,6 +195,15 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
   if ((size_t)conf.mem_size + (size_t)conf.vga_mem_size + fb_bytes + pd_bytes > bytes) {
     psdk_print(1, "PC: mem_size %ldK leaves no room for the fast path's blocks (%uK): it runs slower",
                conf.mem_size >> 10, (unsigned)(pd_bytes >> 10));
+  } else {
+    // (the blocks get what's left, but the recompiler's code and pglue_scratch_take()'s reserve: less RAM
+    // for the guest, more blocks)
+    const size_t rest = bytes - (size_t)conf.mem_size - (size_t)conf.vga_mem_size - fb_bytes - pd_bytes;
+    const size_t keep = JIT_CODE_SIZE + (256 << 10) + (64 << 10);
+    if (rest > keep) {
+      fast_pd_set_size(FAST_PD_SIZE + rest - keep);
+      psdk_print(0, "PC: %u KB for the fast path's blocks", (unsigned)((FAST_PD_SIZE + rest - keep) >> 10));
+    }
   }
   if ((size_t)conf.mem_size + (size_t)conf.vga_mem_size + fb_bytes > bytes) {
     snprintf(glue_error, sizeof(glue_error),
@@ -249,6 +260,8 @@ int pglue_vga_step(void) {
   glue_last_frame_us = now;
   return glue_drawn;
 }
+
+void pglue_picture(int *x, int *y, int *w, int *h) { vga_picture(glue_pc->vga, x, y, w, h); }
 
 void pglue_audio(int16_t *stereo, int frames) {
   memset(stereo, 0, (size_t)frames * 4);

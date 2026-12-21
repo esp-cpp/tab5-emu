@@ -97,6 +97,8 @@ struct State {
   std::atomic<bool> any_frame{false};
   int16_t *audio = nullptr; // (the sound task's: kAudioChunk frames)
   uint16_t *snapshot = nullptr; // (frame()'s smaller picture, a screen bigger than kSnapshotMostPixels)
+  // the guest's picture in fb (the frames shown: Fit and Fill scale it, not the border around it)
+  std::atomic<int> pic_x{0}, pic_y{0}, pic_w{0}, pic_h{0};
   bool snapshot_in_heap = false;
 };
 State *g = nullptr;
@@ -431,8 +433,23 @@ void machine_task(void *) {
 void video_task(void *) {
   while (!g->stop) {
     if (!g->paused && pglue_vga_step()) {
+      // the frames are the guest's picture alone (its mode's size), not the whole frame buffer around it
+      int x, y, w, h;
+      pglue_picture(&x, &y, &w, &h);
+      if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > g->width || y + h > g->height) {
+        x = y = 0;
+        w = g->width;
+        h = g->height;
+      }
+      if (x != g->pic_x || y != g->pic_y || w != g->pic_w || h != g->pic_h) {
+        g->pic_x = x;
+        g->pic_y = y;
+        g->pic_w = w;
+        g->pic_h = h;
+        sdk::video::native_size(static_cast<uint32_t>(w), static_cast<uint32_t>(h), g->width);
+      }
       g->any_frame = true;
-      sdk::video::push_frame(g->fb);
+      sdk::video::push_frame(g->fb + y * g->width + x);
     }
     sdk::timer::sleep_us(4000);
   }
@@ -528,18 +545,21 @@ public:
     if (!g->any_frame) {
       return {};
     }
-    const int width = g->width, height = g->height;
-    if (width * height <= kSnapshotMostPixels) {
-      return {g->fb, static_cast<uint16_t>(width), static_cast<uint16_t>(height), static_cast<uint32_t>(width)};
+    // the picture shown (video_task)
+    const int width = g->pic_w, height = g->pic_h, pitch = g->width;
+    const uint16_t *pic = g->fb + g->pic_y * pitch + g->pic_x;
+    if (width == pitch && width * height <= kSnapshotMostPixels) {
+      return {pic, static_cast<uint16_t>(width), static_cast<uint16_t>(height), static_cast<uint32_t>(width)};
     }
-    // a bigger screen: at half its size, in memory of its own (from what the scratch block has left after the
-    // recompiler's code, else the heap; taken while the machine is parked: the recompiler may be taking its own)
+    // a bigger one, or one narrower than the frame buffer (the menu takes no pitch): at half its size, in
+    // memory of its own, for the largest picture (from what the scratch block has left after the recompiler's
+    // code, else the heap; taken while the machine is parked: the recompiler may be taking its own)
     const int half_w = width / 2, half_h = height / 2;
     if (!g->snapshot) {
       if (!g->parked) {
         return {};
       }
-      const size_t bytes = size_t(half_w) * half_h * 2;
+      const size_t bytes = size_t(g->width / 2) * (g->height / 2) * 2;
       g->snapshot = static_cast<uint16_t *>(pglue_scratch_take(bytes));
       if (!g->snapshot) {
         g->snapshot = static_cast<uint16_t *>(sdk::memory::alloc(bytes, sdk::memory::Kind::Psram, 0));
@@ -549,7 +569,7 @@ public:
         return {};
       }
     }
-    half_size(g->fb, width, half_w, half_h, g->snapshot);
+    half_size(pic, pitch, half_w, half_h, g->snapshot);
     return {g->snapshot, static_cast<uint16_t>(half_w), static_cast<uint16_t>(half_h), static_cast<uint32_t>(half_w)};
   }
 
