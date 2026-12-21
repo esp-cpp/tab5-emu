@@ -529,7 +529,8 @@ fingers = right click), as are a USB mouse and the gamepad (A / B = left /
 right click; start is Escape, which skips a movie).
 
 **Rebel Assault I and II**: the gamepad is the game's joystick (the d-pad or
-stick aims and steers, A fires) and touch aims too. Where Rebel Assault II
+either stick aims and steers, A fires) and touch aims too (a USB mouse, when
+one is plugged in, aims as a mouse). Where Rebel Assault II
 asks for a pilot's name or a password, the pad picks letters: up / down
 change the last one, right adds one, left deletes it, A is Enter.
 
