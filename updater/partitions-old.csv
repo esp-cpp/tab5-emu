@@ -1,0 +1,20 @@
+# The partition table of the Tabs that still have the updater app: the one
+# tab5-emu used before its two emulator slots (../partitions.csv), kept so
+# that updater/ still builds for them (sdkconfig.defaults). Not flashed by
+# anything here: such a Tab5 moves to the new table with a serial flash.
+# Name,   Type, SubType,  Offset,  Size
+# ota_0: the emulator (at the old factory offset, so `idf.py flash` writes it
+# there). ota_1: the small updater app (updater/), which an update reboots
+# into: it takes the new emulator image over USB, writes ota_0 and boots it.
+# With rollback on, an emulator image that resets before marking itself valid
+# falls back to the updater.
+# Sizes: the emulator is ~3 MB since its game cores' code moved to the SD
+# card (it was ~13.8 MB with every core in it); the updater is ~0.5 MB. 14M /
+# 1M leaves room to grow (changing them needs a serial flash: an OTA update
+# cannot move partitions).
+nvs,      data, nvs,      0xa000,  0x6000
+otadata,  data, ota,      ,        0x2000
+phy_init, data, phy,      ,        0x1000
+ota_0,    app,  ota_0,    0x20000, 14M
+ota_1,    app,  ota_1,    ,        1M
+coredump, data, coredump, ,        64K

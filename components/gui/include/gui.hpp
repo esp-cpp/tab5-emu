@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -58,6 +59,28 @@ public:
   /// tap or a few seconds take it away.
   void show_notice(const std::string &text);
 
+  /// A firmware update's screen, over everything (main.cpp passes the USB
+  /// link's progress on). While it is up, Play and the keypad do nothing.
+  /// Any task may call these: the GUI's task draws it.
+  struct UpdateView {
+    std::string title{};  ///< "Updating firmware"
+    std::string status{}; ///< "42%", "Preparing..."
+    std::string detail{}; ///< under it: what to do, or what is left as it was
+    int percent{-1};    ///< the bar (-1: none)
+    bool failed{false}; ///< in red; a tap or a few seconds take it away
+    /// no newer view in this long: the update stopped (said so, then it
+    /// goes); 0: none
+    int timeout_s{0};
+  };
+  void show_update(const UpdateView &view);
+  void hide_update();
+  /// The update screen as last shown is on the panel (false while a new view
+  /// waits for the GUI's task, or the launcher is paused for a game)
+  bool update_shown() const { return update_drawn_; }
+  /// An update screen is up or on its way (an update's, or its result's):
+  /// no game starts meanwhile (Play, and the USB link's LAUNCH)
+  bool update_active() const { return update_active_; }
+
   void update_rom_list();
   /// Give the launcher rom_infos_ (with their save counts), keeping `selected_path` selected
   void show_games(const std::string &selected_path);
@@ -103,6 +126,9 @@ public:
   Snapshot snapshot();
 
 protected:
+  void apply_update_view(); ///< (GUI task, LVGL lock held)
+  void draw_update_view();
+  void close_update_view();
   std::vector<emu_ui::Row> settings_rows();
   void set_usb_drive(bool on);
   void update();
@@ -135,6 +161,17 @@ protected:
   std::string save_dir_;
   std::unordered_map<std::string, int> save_counts_; ///< per rom stem (emu_ui::count_saves)
   std::filesystem::file_time_type metadata_last_modified_{};
+
+  // the update screen: the view to show next (update_mutex_), and the one shown
+  std::mutex update_mutex_;
+  std::optional<UpdateView> update_next_;
+  bool update_hide_{false};
+  std::atomic<bool> update_active_{false}; ///< a view is up or on its way: no Play
+  std::atomic<bool> update_drawn_{false};
+  UpdateView update_view_;
+  int64_t update_since_us_{0};
+  lv_obj_t *update_screen_{nullptr};
+  lv_obj_t *update_title_{nullptr}, *update_status_{nullptr}, *update_bar_{nullptr}, *update_detail_{nullptr};
 
   std::atomic<bool> paused_{false};
   std::atomic<bool> ready_to_play_{false};

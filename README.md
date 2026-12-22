@@ -64,10 +64,12 @@
   hubs, decoded from their HID report descriptors; Switch Pro and wired Xbox
   controllers too.
 - 📁 **SD card as a USB drive**: copy ROMs and saves without pulling the card.
-- 🔁 **Safe updates over USB**: `emulink ota` or the web console, with an
-  updater app to roll back to. The web console's **Full flash** also writes
-  the bootloader, partition table and updater from the browser, Android
-  included.
+- 🔁 **Safe updates over USB**: `emulink ota` or the web console. The
+  emulator writes the new firmware into its second slot while it runs,
+  shows the progress on the screen and restarts into it; one that does not
+  start rolls back to the firmware it came from. The web console's **Full
+  flash** also writes the bootloader and partition table from the browser,
+  Android included.
 - 💾 **Game cores on the SD card**: each emulator's code loads from the card
   when its game starts, so the firmware is 3 MB and the flash has room for
   more ([Core files](#core-files-on-the-sd-card)).
@@ -263,14 +265,14 @@ server in between.
   save, shown in the launcher at once and saved to the card a moment later.
 - 🔧 **System**: chip, memory, ESP-IDF, OTA state and the services on the
   link; restart (or into download mode), and **Update firmware**, which
-  restarts into the updater and opens the espp OTA console for
-  `build/tab5-emu.bin`. **Core files** checks that the running firmware's
+  opens the espp OTA console for `build/tab5-emu.bin` (the emulator takes
+  it itself; on a Tab5 still on the older partition table it restarts into
+  its updater first). **Core files** checks that the running firmware's
   game core files are on the SD card, and copies them from the published
   build or from a build's `cores` folder (the Dashboard says when some are
   missing).
 - 🧰 **Full flash**: writes a whole build through the ROM download mode
-  (esptool-js): bootloader, partition table, OTA data, the emulator and its
-  updater. The images are the latest main build, which the Pages workflow
+  (esptool-js): bootloader, partition table, OTA data and the emulator. The images are the latest main build, which the Pages workflow
   publishes next to the page, or your own build's files. The page restarts the
   Tab5 into download mode, then you pick its port.
   - A Tab5 that no longer starts can be flashed too, without a connection.
@@ -461,7 +463,6 @@ git submodule update --init components/emulink \
     components/emu-sdk components/quake/quakegeneric
 git submodule update --init --depth 1 components/scummvm/scummvm
 idf.py set-target esp32p4
-idf.py -C updater build   # once: the updater app, which goes in ota_1
 idf.py build flash monitor
 # the build's game core files, to the SD card (see below)
 (cd tools/emulink && python -m emulink cores ../../build)
@@ -472,11 +473,6 @@ idf.py build flash monitor
 copies it there over USB (`emulink ota` does it as part of an update); so
 does the web console's System tab. See
 [Core files](#core-files-on-the-sd-card).
-
-The updater (`updater/`) is what over-USB updates (`tools/emulink`) reboot
-into, and what a bad update rolls back to; with it built first, `idf.py
-flash` writes it along with the emulator. After that, updates can go over
-USB with `emulink ota` or the web console.
 
 The flash runs at 120 MHz, which needs this project's bootloader: over-USB
 updates only replace the app, so a board whose bootloader came from an older
@@ -495,6 +491,41 @@ Menace", before building: the build makes `tpm.core` from it (only for your
 card: don't share it). Without it the build succeeds with a warning and
 the core only shows the game's load screens. See
 [components/tpm/README.md](components/tpm/README.md#building).
+
+### Updates over USB
+
+The flash has two emulator slots of the same size (`ota_0` and `ota_1`,
+7.875 MB each, [partitions.csv](partitions.csv); the emulator is ~2.5 MB).
+`emulink ota build/tab5-emu.bin` and the web console's **Update firmware**
+send the new firmware to the emulator itself (the espp OTA service, module
+0 of the USB link): it writes the slot it is not running from, checks the
+image and restarts into it. The screen shows the progress meanwhile (keep
+the cable in); the launcher takes no game until it is done. A game must be
+quit first: the emulator does not write its flash while one runs. With
+rollback on, a new firmware that resets before it is up (marked valid once
+the launcher runs) falls back to the slot it was updated from.
+
+It only takes a firmware that can do the same in turn (it says so in its
+image: emulink's `EmulinkAppDesc`): one from before the in-app update, or
+another app, would leave the Tab5 with no way to update over USB again, so
+the emulator and `emulink ota` refuse it. A serial flash installs anything.
+
+After updates over USB the Tab5 may be running `ota_1`. `idf.py flash` and
+`idf.py app-flash` write the app to `ota_0` and the blank OTA data with it
+(this project adds it to `app-flash`), so the app they write is the one that
+boots. Writing `tab5-emu.bin` to 0x20000 by other means (esptool by hand)
+does not do that: write `ota_data_initial.bin` to 0x10000 with it, or the
+Tab5 keeps booting the other slot.
+
+**Moving a Tab5 from the older layout.** Up to this layout the flash had
+one 14 MB emulator slot and a small updater app (`updater/`) in `ota_1`,
+which updates rebooted into. A partition table only changes with a serial
+flash, so such a Tab5 is moved once with `idf.py flash` (BOOT held while
+resetting it, or `emulink reboot --bootloader`), or with the web console's
+**Full flash** of a build with this layout; the SD card is not touched.
+Until then it keeps updating through its updater: the new firmware sees
+that its `ota_1` is too small for an emulator, offers no OTA service, and
+the hosts restart it into the updater as before (the screen says so).
 
 ## Controls
 
@@ -609,7 +640,7 @@ components/
                     the cores shared with esp-box-emu (submodules: core + port/ glue)
   pool_allocator/   the allocator MSX, Doom and Dark Forces run in their 4 MB block
 web/                the web console (shared with esp-box-emu)
-updater/            the updater app (ota_1)
+updater/            the updater app of the older partition table (Tabs not moved yet; partitions-old.csv)
 docs/PLAN.md        the Jedi Knight plan and history
 ```
 

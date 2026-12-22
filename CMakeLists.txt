@@ -138,8 +138,11 @@ set(
   FORCE
   )
 
-# the USB link (components/emulink) builds against this board
+# the USB link (components/emulink) builds against this board, and serves the
+# OTA service itself: the partition table has two emulator slots
+# (partitions.csv), so an update writes the other one while the emulator runs
 idf_build_set_property(EMULINK_BOARD_COMPONENT tab5-emu)
+idf_build_set_property(EMULINK_OTA ON)
 
 project(tab5-emu)
 
@@ -277,17 +280,15 @@ if(NOT CONFIG_SPIRAM_XIP_FROM_PSRAM)
   endforeach()
 endif()
 
-# The updater app (updater/) belongs in ota_1 (see partitions.csv): build it
-# first (idf.py -C updater build) and `idf.py flash`, flash_args and
-# flasher_args.json (the release package) put it there with the emulator.
-set(UPDATER_BIN "${CMAKE_CURRENT_LIST_DIR}/updater/build/tab5-emu-updater.bin")
-if(EXISTS "${UPDATER_BIN}")
-  # (a copy in the build dir: flash_args lists it next to the others, and a
-  # rebuilt updater reconfigures this)
-  configure_file("${UPDATER_BIN}" "${CMAKE_BINARY_DIR}/updater/tab5-emu-updater.bin" COPYONLY)
-  partition_table_get_partition_info(updater_offset "--partition-type app --partition-subtype ota_1" "offset")
-  esptool_py_flash_target_image(flash updater "${updater_offset}" "${CMAKE_BINARY_DIR}/updater/tab5-emu-updater.bin")
-else()
-  message(WARNING "no updater image (${UPDATER_BIN}): build it with idf.py -C updater build, then reconfigure, "
-                  "or OTA updates and rollback have no updater to boot")
+# No updater app to flash: an update goes to the emulator's other slot (see
+# partitions.csv). updater/ is the app that Tabs on the older layout (a 1 MB
+# updater in ota_1) still have and update through.
+
+# idf.py app-flash writes the app to ota_0, but after an update over USB the
+# device may boot ota_1: app-flash also writes the blank OTA data (as flash
+# does), so the app just written is the one that boots.
+partition_table_get_partition_info(otadata_offset "--partition-type data --partition-subtype ota" "offset")
+if(otadata_offset AND TARGET app-flash AND TARGET blank_ota_data)
+  esptool_py_flash_target_image(app-flash otadata "${otadata_offset}" "${CMAKE_BINARY_DIR}/ota_data_initial.bin")
+  add_dependencies(app-flash blank_ota_data)
 endif()
