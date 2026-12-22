@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 
 
 #include "sdk_cart.hpp"
@@ -137,7 +138,20 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
     auto &emu = Tab5Emu::get();
     const bool asks = info->size >= offsetof(emu::sdk::CoreInfo, scratch_bytes) + sizeof(info->scratch_bytes) &&
                       info->scratch_bytes > kSdkScratchBytes;
-    if (!(asks && emu.reserve_romdata(info->scratch_bytes, true)) && !emu.reserve_romdata(kSdkScratchBytes, true)) {
+    bool reserved = asks && emu.reserve_romdata(info->scratch_bytes, true);
+    if (!reserved && asks) {
+      // the heap split up (a game before it can leave it so): the biggest
+      // block there is, less room for the game's own allocations, when that
+      // beats the default; the core takes what it gets (LaunchInfo::
+      // scratch_size: the PC's, 18 MB asked, failed after an NES game with
+      // ~19 MB in one block)
+      const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      constexpr size_t kRoom = 512 * 1024;
+      if (largest > kSdkScratchBytes + kRoom) {
+        reserved = emu.reserve_romdata((largest - kRoom) & ~size_t(4095), true);
+      }
+    }
+    if (!reserved && !emu.reserve_romdata(kSdkScratchBytes, true)) {
       emu::sdk::loader::unload();
       error = "Not enough memory for the game's 4 MB buffer.";
       return nullptr;
