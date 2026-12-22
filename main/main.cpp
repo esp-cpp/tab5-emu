@@ -30,6 +30,42 @@
 
 using namespace std::chrono_literals;
 
+// A firmware update over USB (DevLink's OTA service, or the restart into the
+// updater on a Tab5 still on the older partition table), as the launcher's
+// update screen shows it
+static Gui::UpdateView update_view(const UpdateStatus &u) {
+  using Stage = UpdateStatus::Stage;
+  static constexpr const char *kTitle = "Updating firmware";
+  static constexpr const char *kKeep =
+      "Keep the USB cable connected. The Tab5 restarts into the new firmware once it is in.";
+  switch (u.stage) {
+  case Stage::PREPARING:
+    return {.title = kTitle, .status = "Preparing...", .detail = kKeep, .percent = 0, .timeout_s = 90};
+  case Stage::WRITING:
+    return {.title = kTitle,
+            .status = fmt::format("{}%   ({} of {} KB)", u.percent(), u.written / 1024, u.total / 1024),
+            .detail = kKeep,
+            .percent = u.percent(),
+            .timeout_s = 20};
+  case Stage::VERIFYING:
+    return {.title = kTitle, .status = "Checking the new firmware...", .detail = kKeep, .percent = 100, .timeout_s = 60};
+  case Stage::RESTARTING:
+    return {.title = kTitle, .status = "Done: restarting into it...", .percent = 100, .timeout_s = 30};
+  case Stage::FAILED:
+    return {.title = "Update failed",
+            .status = u.message,
+            .detail = "The firmware was not changed.",
+            .failed = true};
+  case Stage::TO_UPDATER:
+    return {.title = kTitle,
+            .status = "Restarting into the updater...",
+            .detail = "It takes the new firmware from the PC and restarts into it. Keep the USB cable connected."};
+  case Stage::NONE:
+    break;
+  }
+  return {};
+}
+
 // A failed C++ allocation would surface as std::bad_alloc in whoever did not
 // catch it, far from the cause. Fail here instead, with the size, the task
 // and the caller's backtrace on the console.
@@ -172,6 +208,12 @@ extern "C" void app_main(void) {
   internal_free_log("initialize_usb_device");
 
   MainQueue main_queue;
+  // a firmware update's progress, on the screen (RemoteControl keeps it from
+  // writing the flash while a game runs)
+  DevLink::set_update_listener([&gui](const UpdateStatus &u) {
+    if (u.stage == UpdateStatus::Stage::NONE) gui.hide_update();
+    else gui.show_update(update_view(u));
+  });
   RemoteControl control(gui, main_queue);
   DevLink devlink({.device_name = "Tab5 Emu", .firmware = esp_app_get_description()->version});
   devlink.register_module(control);
@@ -189,7 +231,7 @@ extern "C" void app_main(void) {
   }
   internal_free_log("devlink");
   // up and running: an update that got this far is good (else the bootloader
-  // rolls back to the updater on the next reset)
+  // rolls back to the firmware it was updated from on the next reset)
   DevLink::mark_app_valid();
 
   print_heap_state();

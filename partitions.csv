@@ -1,16 +1,21 @@
 # Name,   Type, SubType,  Offset,  Size
-# ota_0: the emulator (at the old factory offset, so `idf.py flash` writes it
-# there). ota_1: the small updater app (updater/), which an update reboots
-# into: it takes the new emulator image over USB, writes ota_0 and boots it.
-# With rollback on, an emulator image that resets before marking itself valid
-# falls back to the updater.
-# Sizes: the emulator is ~3 MB since its game cores' code moved to the SD
-# card (it was ~13.8 MB with every core in it); the updater is ~0.5 MB. 14M /
-# 1M leaves room to grow (changing them needs a serial flash: an OTA update
-# cannot move partitions).
+# Two emulator slots of the same size. An update over USB (emulink ota, the
+# web console) goes to the running emulator itself (DevLink's OTA service,
+# module 0): it writes the slot it is not running from, checks the image and
+# restarts into it. With rollback on, an image that resets before marking
+# itself valid falls back to the slot it was updated from.
+# Sizes: the emulator is ~2.5 MB (its game cores are files on the SD card).
+# A slot is 0x7E0000 (7.875 MB, 64 KB-aligned): the two of them fill the
+# flash from 0x20000 up to the core dump's 64 KB (64 KB stay free at the
+# end). Changing them needs a serial flash (idf.py flash, or the web
+# console's Full flash): an OTA update cannot move partitions.
+# Before (up to the in-app OTA): ota_0 14M at 0x20000, then a 1 MB updater
+# app (updater/) in ota_1 at 0xe20000 and the core dump at 0xf20000. A device
+# still on that table keeps updating through its updater: the emulator serves
+# OTA only when the other slot can hold it (DevLink::updates_in_place()).
 nvs,      data, nvs,      0xa000,  0x6000
 otadata,  data, ota,      ,        0x2000
 phy_init, data, phy,      ,        0x1000
-ota_0,    app,  ota_0,    0x20000, 14M
-ota_1,    app,  ota_1,    ,        1M
+ota_0,    app,  ota_0,    0x20000, 0x7E0000
+ota_1,    app,  ota_1,    0x800000, 0x7E0000
 coredump, data, coredump, ,        64K

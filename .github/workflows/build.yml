@@ -11,7 +11,7 @@ env:
   APP_NAME: 'Tab5 Emu'
   IDF_VERSION: 'v6.1'
   IDF_COMPONENT_MANAGER: "1"
-  FLASH_TOTAL_OVERRIDE: '8388608' # 8MB flash app partition for main app
+  FLASH_TOTAL_OVERRIDE: '8257536' # an app slot (ota_0 / ota_1: 0x7E0000, partitions.csv)
 
 jobs:
   build:
@@ -35,16 +35,14 @@ jobs:
         esp_idf_version: ${{ env.IDF_VERSION }}
         target: esp32p4
         path: '.'
-        # the updater (ota_1) first: the emulator's build adds it to flash_args
-        # / flasher_args.json, so USB updates have an app to reboot into
         # idf.py size cannot parse this app's map file yet (its overlay output
         # sections, e.g. .tab5_ovl.snes), so it may fail without failing the build;
         # the size delta step below runs only when it wrote its file
-        command: 'idf.py -C updater build && idf.py build && { idf.py size --format json2 --output-file build/idf_size.json || rm -f build/idf_size.json; }'
+        command: 'idf.py build && { idf.py size --format json2 --output-file build/idf_size.json || rm -f build/idf_size.json; }'
 
     - name: Zip up firmware binaries
       run: |
-        zip -j -r firmware-binaries.zip build/tab5-emu.bin build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/ota_data_initial.bin build/updater/tab5-emu-updater.bin build/flash_args build/flasher_args.json
+        zip -j -r firmware-binaries.zip build/tab5-emu.bin build/bootloader/bootloader.bin build/partition_table/partition-table.bin build/ota_data_initial.bin build/flash_args build/flasher_args.json
         # and the game cores' files for the SD card (cores/: their code runs
         # from the card, see components/tab5-emu/overlay.ld), as a folder
         (cd build && zip -r ../firmware-binaries.zip cores)
@@ -71,5 +69,5 @@ jobs:
         idf_component_manager: ${{ env.IDF_COMPONENT_MANAGER }}
         flash_total_override: ${{ env.FLASH_TOTAL_OVERRIDE }}
         head_size_json: build/idf_size.json
-        build_command: 'idf.py -C updater build && idf.py build'
+        build_command: 'idf.py build'
         record: ${{ github.event_name == 'push' }}
