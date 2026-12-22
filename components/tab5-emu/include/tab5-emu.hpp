@@ -490,6 +490,10 @@ protected:
     int box_x0, box_y0;    ///< the picture's top-left in landscape pixels (as the PPA places it)
   };
   Layout layout() const;
+  /// where the last frame was drawn: off_x, off_y, out_w, out_h (the video
+  /// task's; another box clears the panel first)
+  using PictureBox = std::array<uint32_t, 4>;
+  PictureBox drawn_box_{};
   int rotation_{0}; // the LVGL display rotation, read in native_size()
   /// Convert staging rect [x0,x0+tw)x[y0,y0+th) into the tile buffer
   void convert_tile(const void *frame, const void *overlay, size_t ov_r0, size_t ov_r1, size_t x0, size_t y0,
