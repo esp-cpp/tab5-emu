@@ -37,7 +37,7 @@ static Gui::UpdateView update_view(const UpdateStatus &u) {
   using Stage = UpdateStatus::Stage;
   static constexpr const char *kTitle = "Updating firmware";
   static constexpr const char *kKeep =
-      "Keep the USB cable connected. The Tab5 restarts into the new firmware when done.";
+      "Keep the USB cable connected. The Tab5 restarts when it is done.";
   switch (u.stage) {
   case Stage::PREPARING:
     return {.title = kTitle, .status = "Preparing...", .detail = kKeep, .percent = 0, .timeout_s = 90};
