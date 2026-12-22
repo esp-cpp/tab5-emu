@@ -10,9 +10,10 @@ name: Web console (GitHub Pages)
 # cores (when the build has them): the game core files the app loads from the
 # SD card, published in firmware/latest/cores/ for the console to copy there:
 #   {card_dir, elf_sha256, files: [{path, size}],
-#    shared_files: [{path, size, header_sha256}]}
+#    shared_files: [{path, size, header_sha256, placeholder}]}
 # (shared_files: emulator-SDK core files, which any build runs: the console
-# copies them to the card's shared folder where the card's differ)
+# copies them to the card's shared folder where the card's differ; a
+# placeholder, e.g. tpm.core made without a disc, never over a real one)
 # The offsets come from the build's flasher_args.json; the version, project
 # and build time from the app image's own description (what the firmware
 # reports). A page cannot fetch a CI artifact itself (that takes a token), so
@@ -121,7 +122,8 @@ jobs:
                                   "size": os.path.getsize(os.path.join(fw, "cores", f["file"]))}
                                  for f in c["files"]],
                        "shared_files": [{"path": "cores/" + f["file"], "size": f["size"],
-                                         "header_sha256": f["header_sha256"]}
+                                         "header_sha256": f["header_sha256"],
+                                         "placeholder": f.get("placeholder", False)}
                                         for f in c.get("shared_files", [])]}
           manifest = {
               "version": text(16, 32),
