@@ -1385,6 +1385,15 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
   const auto t0 = esp_timer_get_time();
   const uint32_t c0 = esp_cpu_get_cycle_count();
   const auto lo = layout();
+  // A picture of another size or place than the last one's: what that one
+  // drew around it goes. (Here, not where the size is set: a frame of the
+  // old size may still be on its way to the panel then. The scaler's 1/16
+  // steps leave a few rows free at the top and bottom, and which ones depends
+  // on the size: ScummVM's orange start screen stayed there as two lines.)
+  if (const PictureBox box{lo.off_x, lo.off_y, lo.out_w, lo.out_h}; box != drawn_box_) {
+    clear_screen();
+    drawn_box_ = box;
+  }
   const size_t sw = staging_width();
   const size_t sh = staging_height();
   // the touch controls' overlay: the panel scans this buffer out, so drawn
