@@ -283,3 +283,12 @@ endif()
 # No updater app to flash: an update goes to the emulator's other slot (see
 # partitions.csv). updater/ is the app that Tabs on the older layout (a 1 MB
 # updater in ota_1) still have and update through.
+
+# idf.py app-flash writes the app to ota_0, but after an update over USB the
+# device may boot ota_1: app-flash also writes the blank OTA data (as flash
+# does), so the app just written is the one that boots.
+partition_table_get_partition_info(otadata_offset "--partition-type data --partition-subtype ota" "offset")
+if(otadata_offset AND TARGET app-flash AND TARGET blank_ota_data)
+  esptool_py_flash_target_image(app-flash otadata "${otadata_offset}" "${CMAKE_BINARY_DIR}/ota_data_initial.bin")
+  add_dependencies(app-flash blank_ota_data)
+endif()

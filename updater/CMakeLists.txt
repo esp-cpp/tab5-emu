@@ -8,7 +8,7 @@
 # emulator takes updates itself (DevLink's OTA service): the build no longer
 # flashes this app. It stays for the Tabs that have it, until they move to
 # the new table (a serial flash: idf.py flash, or the web console's Full
-# flash).
+# flash), and builds against their table, partitions-old.csv.
 cmake_minimum_required(VERSION 3.20)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

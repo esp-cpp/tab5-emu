@@ -505,6 +505,18 @@ quit first: the emulator does not write its flash while one runs. With
 rollback on, a new firmware that resets before it is up (marked valid once
 the launcher runs) falls back to the slot it was updated from.
 
+It only takes a firmware that can do the same in turn (it says so in its
+image: emulink's `EmulinkAppDesc`): one from before the in-app update, or
+another app, would leave the Tab5 with no way to update over USB again, so
+the emulator and `emulink ota` refuse it. A serial flash installs anything.
+
+After updates over USB the Tab5 may be running `ota_1`. `idf.py flash` and
+`idf.py app-flash` write the app to `ota_0` and the blank OTA data with it
+(this project adds it to `app-flash`), so the app they write is the one that
+boots. Writing `tab5-emu.bin` to 0x20000 by other means (esptool by hand)
+does not do that: write `ota_data_initial.bin` to 0x10000 with it, or the
+Tab5 keeps booting the other slot.
+
 **Moving a Tab5 from the older layout.** Up to this layout the flash had
 one 14 MB emulator slot and a small updater app (`updater/`) in `ota_1`,
 which updates rebooted into. A partition table only changes with a serial
@@ -628,7 +640,7 @@ components/
                     the cores shared with esp-box-emu (submodules: core + port/ glue)
   pool_allocator/   the allocator MSX, Doom and Dark Forces run in their 4 MB block
 web/                the web console (shared with esp-box-emu)
-updater/            the updater app of the older partition table (Tabs not moved yet)
+updater/            the updater app of the older partition table (Tabs not moved yet; partitions-old.csv)
 docs/PLAN.md        the Jedi Knight plan and history
 ```
 
