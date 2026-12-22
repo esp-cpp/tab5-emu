@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <sys/stat.h>
@@ -148,7 +149,8 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
       const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
       constexpr size_t kRoom = 512 * 1024;
       if (largest > kSdkScratchBytes + kRoom) {
-        reserved = emu.reserve_romdata((largest - kRoom) & ~size_t(4095), true);
+        // (never more than it asked for: what it leaves is the firmware's)
+        reserved = emu.reserve_romdata(std::min<size_t>(info->scratch_bytes, (largest - kRoom) & ~size_t(4095)), true);
       }
     }
     if (!reserved && !emu.reserve_romdata(kSdkScratchBytes, true)) {
