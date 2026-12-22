@@ -139,6 +139,11 @@ endif()
 
 execute_process(COMMAND git describe --always --dirty --tags WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
                 OUTPUT_VARIABLE version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+# (the load screens only: tools/post_link.py lists such a core as a placeholder,
+# which the link's hosts never copy over one made from a disc)
+if(NOT engine)
+  set(version "no game: ${version}")
+endif()
 
 emu_sdk_add_core(tpm
   VERSION "${version}"

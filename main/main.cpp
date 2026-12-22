@@ -37,7 +37,7 @@ static Gui::UpdateView update_view(const UpdateStatus &u) {
   using Stage = UpdateStatus::Stage;
   static constexpr const char *kTitle = "Updating firmware";
   static constexpr const char *kKeep =
-      "Keep the USB cable connected. The Tab5 restarts into the new firmware once it is in.";
+      "Keep the USB cable connected. The Tab5 restarts when it is done.";
   switch (u.stage) {
   case Stage::PREPARING:
     return {.title = kTitle, .status = "Preparing...", .detail = kKeep, .percent = 0, .timeout_s = 90};
@@ -202,7 +202,8 @@ extern "C" void app_main(void) {
   // port, the link services get its vendor interface, the SD card its drive
   // function (the card stays ours until handed over). Started last, as the
   // launcher's USB drive switch used to.
-  if (!emu.initialize_usb_device()) {
+  const bool usb_up = emu.initialize_usb_device();
+  if (!usb_up) {
     logger.warn("USB composite device not available (console stays on USB-Serial-JTAG)");
   }
   internal_free_log("initialize_usb_device");
@@ -232,7 +233,8 @@ extern "C" void app_main(void) {
   internal_free_log("devlink");
   // up and running: an update that got this far is good (else the bootloader
   // rolls back to the firmware it was updated from on the next reset)
-  DevLink::mark_app_valid();
+  // (not without USB: no other update could come in to fix that)
+  if (usb_up) DevLink::mark_app_valid();
 
   print_heap_state();
 

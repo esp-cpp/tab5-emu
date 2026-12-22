@@ -14,7 +14,9 @@ usage: post_link.py <app.elf> --cores=<dir> [--sdk-core=<file>...]
    (--sdk-core, built with it: components/emu-sdk), copied there as
    shared_files: they fit any firmware with the SDK, so on the card they go
    in the shared folder (cores/), where the hosts copy them only when the
-   card's file differs (its size or its header's SHA-256). It still names
+   card's file differs (its size or its header's SHA-256). "placeholder": a
+   core made without its game (its version says "no game"), which the hosts
+   never copy over one made with it. It still names
    the build's own folder (cores/<the first 8 hex digits of the ELF's
    SHA-256: esp_app_desc_t::app_elf_sha256, which elf2image takes from this
    script's output>), which holds no files now: the game cores were a code
@@ -99,6 +101,8 @@ for path in sdk_cores:
     shutil.copyfile(path, os.path.join(cores_dir, file))
     shared.append({"core": name, "file": file, "size": len(data), "crc32": f"{zlib.crc32(data) & 0xFFFFFFFF:08x}",
                    "header_sha256": hashlib.sha256(data[:512]).hexdigest()})
+    if data[84:116].startswith(b"no game"):  # (its version: made without the game, e.g. tpm.core without a disc)
+        shared[-1]["placeholder"] = True
 json.dump({"elf_sha256": elf_sha256.hex(), "card_dir": card_dir, "files": [],
            "shared_dir": "cores", "shared_files": shared},
           open(os.path.join(cores_dir, "cores.json"), "w"), indent=2)
