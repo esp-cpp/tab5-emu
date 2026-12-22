@@ -1,0 +1,774 @@
+// A PC (hchunhui/tiny386: an i386 / i486 / Pentium-class PC with SeaBIOS,
+// VGA with Bochs VBE, IDE disks and CD-ROMs, a Sound Blaster 16 and an
+// AdLib, a PS/2 keyboard and mouse) as an emulator-SDK core: pc.core. The
+// ROM is the machine's ini file (<name>.pc, tiny386's format: its BIOS, disk
+// and CD images, memory, CPU; paths relative to its folder), a Windows 95
+// install say. The machine runs on a task of its own on the first CPU; the
+// VGA draws its frames and the sound devices play on tasks on the second.
+// Its platform layer is pc_glue.c; this file is the firmware's side: frames,
+// sound, input (a USB keyboard and mouse; the touch screen as a trackpad;
+// the game pad as a mouse), pause, reset.
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "emu/fast.h"
+#include "emu/sdk.hpp"
+#include "pc_sdk.h"
+
+namespace sdk = emu::sdk;
+
+// the recompiler's counts (tiny386's fast/fast_jit.h)
+struct JitStats {
+  unsigned long blocks, uops, bytes, calls, ran, flushes, pd_flushes;
+};
+extern "C" const JitStats *jit_stats(void);
+
+namespace {
+
+constexpr int kMaxWidth = 1024, kMaxHeight = 768;
+// the most pixels the firmware's pause menu takes for its picture (JK's 640x480): a bigger screen's (800x600) it
+// refused, and the menu showed black
+constexpr int kSnapshotMostPixels = 640 * 480;
+constexpr int kRate = 44100;
+constexpr int kAudioChunk = 256; // stereo frames a mixer call (tiny386's MIXER_BUF_LEN 512)
+constexpr uint32_t kScratchBytes = 18u << 20; // (the guest's RAM and VGA RAM: 16 MB + 2 MB)
+constexpr uint32_t kMachineStack = 32 * 1024;
+constexpr int64_t kInputPeriodUs = 5000;
+
+// ---------------------------------------------------------------------------
+// the machine's heap and files: tiny386 has no teardown, so what it
+// allocates and opens is kept track of here and goes with the game
+// ---------------------------------------------------------------------------
+
+struct Block {
+  Block *prev, *next;
+  size_t bytes;
+  uint32_t reserved; // (16 bytes: the allocation stays 16-aligned)
+};
+Block g_blocks = {&g_blocks, &g_blocks, 0, 0};
+EMU_SDK_FAST_DATA sdk::sync::Spinlock g_heap_lock = sdk::sync::kSpinlockFree;
+
+void free_all_blocks() {
+  sdk::sync::critical_enter(&g_heap_lock);
+  Block *b = g_blocks.next;
+  g_blocks.next = g_blocks.prev = &g_blocks;
+  sdk::sync::critical_exit(&g_heap_lock);
+  while (b != &g_blocks) {
+    Block *next = b->next;
+    sdk::memory::free(b);
+    b = next;
+  }
+}
+
+void *g_jit_code = nullptr;       // (the recompiler's code memory: pc_sdk.h's jit_code_alloc)
+bool g_jit_in_scratch = false;    // (g_jit_code is in the scratch block, not the heap's)
+constexpr size_t kJitHeapBytes = 384u << 10; // (the recompiler's code from the heap, when the scratch block is full)
+
+constexpr int kMaxFiles = 16;
+FILE *g_files[kMaxFiles];
+EMU_SDK_FAST_DATA sdk::sync::Spinlock g_file_lock = sdk::sync::kSpinlockFree;
+
+void close_all_files() {
+  for (auto &f : g_files) {
+    if (f) {
+      fclose(f);
+      f = nullptr;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// state shared by the firmware's task and the machine's, video and sound tasks
+// ---------------------------------------------------------------------------
+
+struct State {
+  std::string ini;
+  sdk::task::Task *machine = nullptr, *video = nullptr, *sound = nullptr;
+  std::atomic<bool> stop{false}, paused{false}, parked{false}, ended{false}, reset{false};
+  bool end_reported = false;
+  int width = 0, height = 0;
+  uint16_t *fb = nullptr;
+  std::atomic<bool> any_frame{false};
+  int16_t *audio = nullptr; // (the sound task's: kAudioChunk frames)
+  uint16_t *snapshot = nullptr; // (frame()'s smaller picture, a screen bigger than kSnapshotMostPixels)
+  // the guest's picture in fb (the frames shown: Fit and Fill scale it, not the border around it)
+  std::atomic<int> pic_x{0}, pic_y{0}, pic_w{0}, pic_h{0};
+  bool snapshot_in_heap = false;
+};
+State *g = nullptr;
+
+// half the frame's size, each pixel the average of 2x2 (RGB565)
+void half_size(const uint16_t *src, int width, int out_w, int out_h, uint16_t *out) {
+  for (int y = 0; y < out_h; y++) {
+    const uint16_t *a = src + size_t(2 * y) * width, *b = a + width;
+    for (int x = 0; x < out_w; x++, a += 2, b += 2) {
+      const uint32_t p = a[0], q = a[1], r = b[0], t = b[1];
+      const uint32_t red = ((p >> 11) + (q >> 11) + (r >> 11) + (t >> 11)) >> 2;
+      const uint32_t green = (((p >> 5) & 63) + ((q >> 5) & 63) + ((r >> 5) & 63) + ((t >> 5) & 63)) >> 2;
+      const uint32_t blue = ((p & 31) + (q & 31) + (r & 31) + (t & 31)) >> 2;
+      *out++ = static_cast<uint16_t>(red << 11 | green << 5 | blue);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// input
+// ---------------------------------------------------------------------------
+
+// USB HID usage -> Linux's input key code (what tiny386's PS/2 keyboard takes)
+uint8_t hid_to_linux(int usage) {
+  static const uint8_t letters[26] = {30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
+                                      49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44};
+  if (usage >= 0x04 && usage <= 0x1D) {
+    return letters[usage - 0x04];
+  }
+  if (usage >= 0x1E && usage <= 0x27) {
+    return static_cast<uint8_t>(2 + usage - 0x1E); // 1 ... 9, 0
+  }
+  if (usage >= 0x3A && usage <= 0x43) {
+    return static_cast<uint8_t>(59 + usage - 0x3A); // F1 ... F10
+  }
+  switch (usage) {
+  case 0x28: return 28;  // Enter
+  case 0x29: return 1;   // Escape
+  case 0x2A: return 14;  // Backspace
+  case 0x2B: return 15;  // Tab
+  case 0x2C: return 57;  // Space
+  case 0x2D: return 12;  // -
+  case 0x2E: return 13;  // =
+  case 0x2F: return 26;  // [
+  case 0x30: return 27;  // ]
+  case 0x31: return 43;  // backslash
+  case 0x32: return 43;  // (non-US #)
+  case 0x33: return 39;  // ;
+  case 0x34: return 40;  // '
+  case 0x35: return 41;  // `
+  case 0x36: return 51;  // ,
+  case 0x37: return 52;  // .
+  case 0x38: return 53;  // /
+  case 0x39: return 58;  // Caps Lock
+  case 0x44: return 87;  // F11
+  case 0x45: return 88;  // F12
+  case 0x46: return 99;  // Print Screen
+  case 0x47: return 70;  // Scroll Lock
+  case 0x48: return 119; // Pause
+  case 0x49: return 110; // Insert
+  case 0x4A: return 102; // Home
+  case 0x4B: return 104; // Page Up
+  case 0x4C: return 111; // Delete
+  case 0x4D: return 107; // End
+  case 0x4E: return 109; // Page Down
+  case 0x4F: return 106; // Right
+  case 0x50: return 105; // Left
+  case 0x51: return 108; // Down
+  case 0x52: return 103; // Up
+  case 0x53: return 69;  // Num Lock
+  case 0x54: return 98;  // keypad /
+  case 0x55: return 55;  // keypad *
+  case 0x56: return 74;  // keypad -
+  case 0x57: return 78;  // keypad +
+  case 0x58: return 96;  // keypad Enter
+  case 0x59: return 79;  // keypad 1
+  case 0x5A: return 80;  // keypad 2
+  case 0x5B: return 81;  // keypad 3
+  case 0x5C: return 75;  // keypad 4
+  case 0x5D: return 76;  // keypad 5
+  case 0x5E: return 77;  // keypad 6
+  case 0x5F: return 71;  // keypad 7
+  case 0x60: return 72;  // keypad 8
+  case 0x61: return 73;  // keypad 9
+  case 0x62: return 82;  // keypad 0
+  case 0x63: return 83;  // keypad .
+  case 0x64: return 86;  // (non-US backslash)
+  case 0x65: return 127; // Menu
+  case 0xE0: return 29;  // Left Ctrl
+  case 0xE1: return 42;  // Left Shift
+  case 0xE2: return 56;  // Left Alt
+  case 0xE3: return 125; // Left Windows
+  case 0xE4: return 97;  // Right Ctrl
+  case 0xE5: return 54;  // Right Shift
+  case 0xE6: return 100; // Right Alt
+  case 0xE7: return 126; // Right Windows
+  default: return 0;
+  }
+}
+
+enum : int { kLeft = 1, kRight = 2, kMiddle = 4 };
+
+struct Input {
+  sdk::input::Keyboard keyboard{};
+  int usb_buttons = 0;
+  // the touch screen as a trackpad: a finger's moves move the pointer; a tap
+  // clicks (two fingers: the right button); a finger held still a moment
+  // and then moved drags with the left button
+  struct {
+    bool down = false;
+    int16_t x = 0, y = 0;
+    int travel = 0;
+    int fingers = 0;
+    int64_t since = 0;
+    bool drag = false;
+  } pad_touch;
+  int touch_buttons = 0;
+  int64_t click_until = 0; // (a tap's click: the button up again then)
+  int click_button = 0;
+  // the game pad: the d-pad / left stick moves the pointer (faster the longer),
+  // A the left button, B the right one, X Enter, Y Escape
+  float speed = 0, carry_x = 0, carry_y = 0;
+  int pad_buttons = 0;
+  bool pad_x = false, pad_y = false;
+  int last_buttons = 0;
+  int64_t last_us = 0;
+};
+Input g_in;
+
+float axis(int16_t v) {
+  const float f = std::clamp(v / 32767.0f, -1.0f, 1.0f);
+  constexpr float dead = 0.15f;
+  return std::fabs(f) < dead ? 0.0f : (f - std::copysign(dead, f)) / (1.0f - dead);
+}
+
+void key(int linux_code, bool down) {
+  if (linux_code) {
+    pglue_key(linux_code, down ? 1 : 0);
+  }
+}
+
+void poll_input() {
+  using sdk::Button;
+  const int64_t now = sdk::timer::now_us();
+  const float dt = g_in.last_us ? std::min<float>((now - g_in.last_us) / 1e6f, 0.1f) : 0.0f;
+  g_in.last_us = now;
+  const uint32_t devices = sdk::input::devices();
+  int dx = 0, dy = 0, dz = 0;
+
+  // the keyboard: its changes as key presses and releases
+  const auto kb = (devices & sdk::input::kKeyboard) ? sdk::input::keyboard() : sdk::input::Keyboard{};
+  for (int i = 0; i < 32; i++) {
+    uint8_t changed = kb.keys[i] ^ g_in.keyboard.keys[i];
+    while (changed) {
+      const int bit = __builtin_ctz(changed);
+      changed &= changed - 1;
+      key(hid_to_linux(i * 8 + bit), (kb.keys[i] >> bit) & 1);
+    }
+  }
+  g_in.keyboard = kb;
+
+  // the USB mouse
+  if (devices & sdk::input::kMouse) {
+    const auto m = sdk::input::take_mouse();
+    dx += m.dx;
+    dy += m.dy;
+    dz -= m.wheel; // (PS/2: positive towards the player)
+    g_in.usb_buttons = m.buttons & 7;
+  } else {
+    g_in.usb_buttons = 0;
+  }
+
+  // the touch screen, as a trackpad (in the frame's pixels)
+  const auto t = sdk::input::touch(false);
+  auto &tp = g_in.pad_touch;
+  if (t.fingers > 0) {
+    if (!tp.down) {
+      tp = {};
+      tp.down = true;
+      tp.x = t.x;
+      tp.y = t.y;
+      tp.since = now;
+    }
+    tp.fingers = std::max<int>(tp.fingers, t.fingers);
+    const int mx = t.x - tp.x, my = t.y - tp.y;
+    tp.x = t.x;
+    tp.y = t.y;
+    tp.travel += std::abs(mx) + std::abs(my);
+    if (!tp.drag && tp.fingers == 1 && tp.travel < 6 && now - tp.since > 400000) {
+      tp.drag = true; // (held still: the button down, a drag)
+      g_in.touch_buttons = kLeft;
+    }
+    dx += mx;
+    dy += my;
+  } else if (tp.down) {
+    if (tp.drag) {
+      g_in.touch_buttons = 0;
+    } else if (tp.travel < 6 && now - tp.since < 300000) {
+      g_in.click_button = tp.fingers >= 2 ? kRight : kLeft; // a tap: a click
+      g_in.click_until = now + 60000;
+    }
+    tp = {};
+  }
+  int click = 0;
+  if (g_in.click_button) {
+    if (now < g_in.click_until) {
+      click = g_in.click_button;
+    } else {
+      g_in.click_button = 0;
+    }
+  }
+
+  // the game pad
+  const auto pad = sdk::input::pad_buttons();
+  float vx = 0, vy = 0;
+  if (devices & sdk::input::kSticks) {
+    const auto s = sdk::input::sticks();
+    vx = axis(s.lx);
+    vy = axis(s.ly);
+  }
+  vx += (pad[Button::Right] ? 1.0f : 0.0f) - (pad[Button::Left] ? 1.0f : 0.0f);
+  vy += (pad[Button::Down] ? 1.0f : 0.0f) - (pad[Button::Up] ? 1.0f : 0.0f);
+  if (vx != 0 || vy != 0) {
+    // (60 px/s, up to 400 px/s after a second)
+    g_in.speed = std::min(g_in.speed + dt * 340.0f, 400.0f);
+    g_in.carry_x += std::clamp(vx, -1.0f, 1.0f) * std::max(g_in.speed, 60.0f) * dt;
+    g_in.carry_y += std::clamp(vy, -1.0f, 1.0f) * std::max(g_in.speed, 60.0f) * dt;
+    const int ix = static_cast<int>(g_in.carry_x), iy = static_cast<int>(g_in.carry_y);
+    g_in.carry_x -= ix;
+    g_in.carry_y -= iy;
+    dx += ix;
+    dy += iy;
+  } else {
+    g_in.speed = 0;
+    g_in.carry_x = g_in.carry_y = 0;
+  }
+  g_in.pad_buttons = (pad[Button::A] ? kLeft : 0) | (pad[Button::B] ? kRight : 0);
+  if (pad[Button::X] != g_in.pad_x) {
+    g_in.pad_x = pad[Button::X];
+    key(28, g_in.pad_x); // Enter
+  }
+  if (pad[Button::Y] != g_in.pad_y) {
+    g_in.pad_y = pad[Button::Y];
+    key(1, g_in.pad_y); // Escape
+  }
+
+  const int buttons = g_in.usb_buttons | g_in.touch_buttons | g_in.pad_buttons | click;
+  if (dx || dy || dz || buttons != g_in.last_buttons) {
+    g_in.last_buttons = buttons;
+    pglue_mouse(std::clamp(dx, -255, 255), std::clamp(dy, -255, 255), std::clamp(dz, -8, 8), buttons);
+  }
+}
+
+void release_input() {
+  // (what was held when the pause menu opened: let go)
+  for (int i = 0; i < 32; i++) {
+    for (int bit = 0; bit < 8; bit++) {
+      if ((g_in.keyboard.keys[i] >> bit) & 1) {
+        key(hid_to_linux(i * 8 + bit), false);
+      }
+    }
+  }
+  if (g_in.pad_x) key(28, false);
+  if (g_in.pad_y) key(1, false);
+  const bool any = g_in.last_buttons != 0;
+  g_in = {};
+  if (any) {
+    pglue_mouse(0, 0, 0, 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// the tasks
+// ---------------------------------------------------------------------------
+
+void machine_task(void *) {
+  int64_t next_input = 0, next_yield = 0, next_report = sdk::timer::now_us() + 10000000;
+  long last_count = pglue_instructions();
+  unsigned long last_ran = jit_stats()->ran;
+  int64_t last_report = sdk::timer::now_us();
+  bool was_paused = false;
+  while (!g->stop) {
+    if (g->paused) {
+      g->parked = true;
+      was_paused = true;
+      sdk::timer::sleep_us(5000);
+      continue;
+    }
+    g->parked = false;
+    if (was_paused) {
+      was_paused = false;
+      release_input();
+    }
+    if (g->reset.exchange(false)) {
+      pglue_reset();
+    }
+    for (int i = 0; i < 4; i++) {
+      pglue_step();   // (PC_STEP_COUNT instructions, then the devices)
+    }
+    const int64_t now = sdk::timer::now_us();
+    if (now >= next_input) {
+      next_input = now + kInputPeriodUs;
+      poll_input();
+      if (pglue_powered_off() && !g->ended) {
+        sdk::console::print(sdk::console::Level::Info, "PC: powered off");
+        g->ended = true;
+      }
+    }
+    if (now >= next_yield) {
+      // (a moment for the other tasks of this CPU, and its idle task)
+      next_yield = now + 50000;
+      sdk::timer::sleep_us(1000);
+    }
+    if (now >= next_report) {
+      const long count = pglue_instructions();
+      const double secs = (now - last_report) / 1e6;
+      const JitStats *j = jit_stats();
+      sdk::console::print(sdk::console::Level::Info,
+                          "PC: %.1f M instructions a second, %.0f%% recompiled (%lu blocks, %lu KB of code; flushed: code %lu, "
+                          "blocks %lu)",
+                          static_cast<double>(count - last_count) / secs / 1e6,
+                          count > last_count ? 100.0 * static_cast<double>(j->ran - last_ran) / (count - last_count) : 0.0,
+                          j->blocks, j->bytes >> 10, j->flushes, j->pd_flushes);
+      last_count = count;
+      last_ran = j->ran;
+      last_report = now;
+      next_report = now + 10000000;
+    }
+  }
+}
+
+void video_task(void *) {
+  while (!g->stop) {
+    if (!g->paused && pglue_vga_step()) {
+      // the frames are the guest's picture alone (its mode's size), not the whole frame buffer around it
+      int x, y, w, h;
+      pglue_picture(&x, &y, &w, &h);
+      if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > g->width || y + h > g->height) {
+        x = y = 0;
+        w = g->width;
+        h = g->height;
+      }
+      if (x != g->pic_x || y != g->pic_y || w != g->pic_w || h != g->pic_h) {
+        g->pic_x = x;
+        g->pic_y = y;
+        g->pic_w = w;
+        g->pic_h = h;
+        sdk::video::native_size(static_cast<uint32_t>(w), static_cast<uint32_t>(h), g->width);
+      }
+      g->any_frame = true;
+      sdk::video::push_frame(g->fb + y * g->width + x);
+    }
+    sdk::timer::sleep_us(4000);
+  }
+}
+
+void sound_task(void *) {
+  int pending = 0, offset = 0;
+  while (!g->stop) {
+    if (g->paused) {
+      sdk::timer::sleep_us(10000);
+      continue;
+    }
+    if (pending == 0) {
+      pglue_audio(g->audio, kAudioChunk);
+      pending = kAudioChunk;
+      offset = 0;
+    }
+    const uint32_t played = sdk::audio::play(g->audio + 2 * offset, static_cast<uint32_t>(pending));
+    if (played == 0) {
+      sdk::timer::sleep_us(2000);
+      continue;
+    }
+    offset += static_cast<int>(played);
+    pending -= static_cast<int>(played);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// the core
+// ---------------------------------------------------------------------------
+
+class PcCore final : public sdk::Core {
+public:
+  sdk::Status start(const sdk::LaunchInfo &game) noexcept override {
+    if (!game.rom_path || !*game.rom_path) {
+      return sdk::Status::Unsupported;
+    }
+    if (!game.scratch || game.scratch_size < (8u << 20)) {
+      sdk::console::print(sdk::console::Level::Error, "PC: %u bytes of memory, it needs 8 MB at least",
+                          static_cast<unsigned>(game.scratch_size));
+      return sdk::Status::NoMemory;
+    }
+    sdk::console::print(sdk::console::Level::Info, "PC: %u KB of scratch; PSRAM %u KB free, %u KB in one block",
+                        static_cast<unsigned>(game.scratch_size >> 10),
+                        static_cast<unsigned>(sdk::memory::free_bytes(sdk::memory::Kind::Psram) >> 10),
+                        static_cast<unsigned>(sdk::memory::largest_free(sdk::memory::Kind::Psram) >> 10));
+    g = new State;
+    g->ini = game.rom_path;
+    int width = kMaxWidth, height = kMaxHeight;
+    if (pglue_init(game.rom_path, game.scratch, game.scratch_size, &width, &height) != 0) {
+      sdk::console::print(sdk::console::Level::Error, "PC: %s", pglue_error());
+      cleanup();
+      return sdk::Status::NotFound;
+    }
+    g->width = width;
+    g->height = height;
+    g->fb = pglue_frame_buffer();
+    g->audio = static_cast<int16_t *>(sdk::memory::alloc(kAudioChunk * 4, sdk::memory::Kind::Psram, 0));
+    if (!g->audio) {
+      cleanup();
+      return sdk::Status::NoMemory;
+    }
+    sdk::video::native_size(static_cast<uint32_t>(width), static_cast<uint32_t>(height), width);
+    sdk::video::palette(nullptr, 0);
+    sdk::audio::sample_rate(kRate);
+    sdk::input::set_touch_mode(sdk::input::TouchMode::Pointer);
+
+    g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0);
+    g->video = sdk::task::start("pc_video", video_task, nullptr, 8192, 0, 1);
+    g->sound = sdk::task::start("pc_sound", sound_task, nullptr, 4096, 1, 1);
+    if (!g->machine || !g->video || !g->sound) {
+      stop();
+      return sdk::Status::NoMemory;
+    }
+    return sdk::Status::Ok;
+  }
+
+  void run() noexcept override {
+    if (g->ended && !g->end_reported) {
+      g->end_reported = true;
+      sdk::host::end_game(); // (the guest powered off)
+    }
+    sdk::timer::sleep_us(16000);
+  }
+
+  void reset() noexcept override { g->reset = true; }
+
+  bool save_state(const char *) noexcept override { return false; }
+
+  bool load_state(const char *) noexcept override { return false; }
+
+  sdk::Frame frame() noexcept override {
+    if (!g->any_frame) {
+      return {};
+    }
+    // the picture shown (video_task)
+    const int width = g->pic_w, height = g->pic_h, pitch = g->width;
+    const uint16_t *pic = g->fb + g->pic_y * pitch + g->pic_x;
+    if (width == pitch && width * height <= kSnapshotMostPixels) {
+      return {pic, static_cast<uint16_t>(width), static_cast<uint16_t>(height), static_cast<uint32_t>(width)};
+    }
+    // a bigger one, or one narrower than the frame buffer (the menu takes no pitch): at half its size, in
+    // memory of its own, for the largest picture (from what the scratch block has left after the recompiler's
+    // code, else the heap; taken while the machine is parked: the recompiler may be taking its own)
+    const int half_w = width / 2, half_h = height / 2;
+    if (!g->snapshot) {
+      if (!g->parked) {
+        return {};
+      }
+      const size_t bytes = size_t(g->width / 2) * (g->height / 2) * 2;
+      g->snapshot = static_cast<uint16_t *>(pglue_scratch_take(bytes));
+      if (!g->snapshot) {
+        g->snapshot = static_cast<uint16_t *>(sdk::memory::alloc(bytes, sdk::memory::Kind::Psram, 0));
+        g->snapshot_in_heap = g->snapshot != nullptr;
+      }
+      if (!g->snapshot) {
+        return {};
+      }
+    }
+    half_size(pic, pitch, half_w, half_h, g->snapshot);
+    return {g->snapshot, static_cast<uint16_t>(half_w), static_cast<uint16_t>(half_h), static_cast<uint32_t>(half_w)};
+  }
+
+  void paused(bool on) noexcept override {
+    if (on) {
+      g->paused = true;
+      for (int i = 0; i < 100 && !g->parked; i++) {
+        sdk::timer::sleep_us(5000);
+      }
+    } else {
+      g->paused = false;
+    }
+  }
+
+  void stop() noexcept override {
+    g->stop = true;
+    g->paused = false;
+    for (auto *task : {&g->sound, &g->video, &g->machine}) {
+      if (*task) {
+        sdk::task::join(*task);
+        *task = nullptr;
+      }
+    }
+    cleanup();
+  }
+
+private:
+  static void cleanup() {
+    if (!g) {
+      return;
+    }
+    sdk::input::set_touch_mode(sdk::input::TouchMode::Gamepad);
+    sdk::video::wait_frame(200000);
+    sdk::memory::free(g->audio);
+    if (g->snapshot_in_heap) {
+      sdk::memory::free(g->snapshot);
+    }
+    if (!g_jit_in_scratch) {
+      sdk::memory::free(g_jit_code);
+    }
+    g_jit_code = nullptr;
+    g_jit_in_scratch = false;
+    close_all_files();
+    free_all_blocks();
+    g_in = {};
+    delete g;
+    g = nullptr;
+  }
+};
+
+PcCore s_core;
+
+const sdk::CoreInfo s_info = {
+    .size = sizeof(sdk::CoreInfo),
+    .sdk_version = sdk::kVersion,
+    .name = "pc",
+    .version = PC_CORE_VERSION,
+    .save_extension = "_pc.sav",
+    // (the PC's 4:3 screen: its 640x480 and 800x600 fill it)
+    .display_width = 800,
+    .display_height = 600,
+    .core = &s_core,
+    .settings = nullptr,
+    .setting_count = 0,
+    .scratch_bytes = kScratchBytes,
+    .per_game_settings = 0,
+};
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// pc_sdk.h: what the glue (and tiny386) calls
+// ---------------------------------------------------------------------------
+
+extern "C" {
+
+void psdk_print(int error, const char *fmt, ...) {
+  char line[256];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof line, fmt, args);
+  va_end(args);
+  sdk::console::print(error ? sdk::console::Level::Error : sdk::console::Level::Info, "%s", line);
+}
+
+uint32_t psdk_uticks(void) { return static_cast<uint32_t>(sdk::timer::now_us()); }
+
+// the recompiler's code memory (tiny386's fast/fast_jit.h): written and run at the same address (freed with
+// the game: tiny386 has no teardown)
+void *jit_code_alloc(size_t *bytes) {
+  if (!g_jit_code) {
+    // (from the scratch block if it has the room: PSRAM, which runs code where it's written; otherwise less,
+    // from the heap)
+    g_jit_code = pglue_scratch_take(*bytes);
+    if (g_jit_code) {
+      g_jit_in_scratch = true;
+    } else {
+      *bytes = std::min<size_t>(*bytes, kJitHeapBytes);
+      g_jit_code = sdk::memory::alloc_code(*bytes, 64);
+    }
+    if (g_jit_code) {
+      psdk_print(0, "PC: %u KB for the recompiler's code", static_cast<unsigned>(*bytes >> 10));
+    }
+  }
+  if (!g_jit_code) {
+    psdk_print(1, "PC: no %u KB for the recompiler's code: it runs without", static_cast<unsigned>(*bytes >> 10));
+  }
+  return g_jit_code;
+}
+void jit_code_sync(void *code, size_t bytes) { sdk::memory::sync_code(code, bytes); }
+
+void *psdk_malloc(size_t bytes) {
+  auto *b = static_cast<Block *>(sdk::memory::alloc(sizeof(Block) + bytes, sdk::memory::Kind::Psram, 16));
+  if (!b) {
+    return nullptr;
+  }
+  b->bytes = bytes;
+  sdk::sync::critical_enter(&g_heap_lock);
+  b->prev = &g_blocks;
+  b->next = g_blocks.next;
+  g_blocks.next->prev = b;
+  g_blocks.next = b;
+  sdk::sync::critical_exit(&g_heap_lock);
+  return b + 1;
+}
+
+void psdk_free(void *p) {
+  if (!p) {
+    return;
+  }
+  Block *b = static_cast<Block *>(p) - 1;
+  sdk::sync::critical_enter(&g_heap_lock);
+  b->prev->next = b->next;
+  b->next->prev = b->prev;
+  sdk::sync::critical_exit(&g_heap_lock);
+  sdk::memory::free(b);
+}
+
+void *psdk_calloc(size_t count, size_t bytes) {
+  const size_t total = count * bytes;
+  void *p = psdk_malloc(total);
+  if (p) {
+    memset(p, 0, total);
+  }
+  return p;
+}
+
+void *psdk_realloc(void *p, size_t bytes) {
+  if (!p) {
+    return psdk_malloc(bytes);
+  }
+  void *q = psdk_malloc(bytes);
+  if (q) {
+    const Block *b = static_cast<Block *>(p) - 1;
+    memcpy(q, p, std::min(b->bytes, bytes));
+    psdk_free(p);
+  }
+  return q;
+}
+
+char *psdk_strdup(const char *s) {
+  const size_t n = strlen(s) + 1;
+  char *d = static_cast<char *>(psdk_malloc(n));
+  if (d) {
+    memcpy(d, s, n);
+  }
+  return d;
+}
+
+FILE *psdk_fopen(const char *path, const char *mode) {
+  FILE *f = fopen(path, mode);
+  if (!f) {
+    return nullptr;
+  }
+  sdk::sync::critical_enter(&g_file_lock);
+  for (auto &slot : g_files) {
+    if (!slot) {
+      slot = f;
+      sdk::sync::critical_exit(&g_file_lock);
+      return f;
+    }
+  }
+  sdk::sync::critical_exit(&g_file_lock);
+  fclose(f);
+  psdk_print(1, "PC: too many files open (%s)", path);
+  return nullptr;
+}
+
+int psdk_fclose(FILE *f) {
+  sdk::sync::critical_enter(&g_file_lock);
+  for (auto &slot : g_files) {
+    if (slot == f) {
+      slot = nullptr;
+    }
+  }
+  sdk::sync::critical_exit(&g_file_lock);
+  return fclose(f);
+}
+
+} // extern "C"
+
+EMU_SDK_CORE(s_info)

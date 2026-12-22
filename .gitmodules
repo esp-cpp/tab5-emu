@@ -69,3 +69,7 @@
 	path = components/quake/quakegeneric
 	url = https://github.com/esp-cpp/quakegeneric.git
 	branch = esp32p4
+[submodule "components/pc/tiny386"]
+	path = components/pc/tiny386
+	url = https://github.com/esp-cpp/tiny386.git
+	branch = esp32p4

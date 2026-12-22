@@ -32,6 +32,7 @@ extern "C" const char emu_sdk_core_size_mgs[];
 extern "C" const char emu_sdk_core_size_tpm[];
 extern "C" const char emu_sdk_core_size_jk[];
 extern "C" const char emu_sdk_core_size_quake[];
+extern "C" const char emu_sdk_core_size_pc[];
 
 /// The emulator-SDK core files this firmware ships: {core, file size}. They
 /// go in the shared folder of core files (shared_core_folder()), where the
@@ -87,6 +88,9 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
 #endif
 #if defined(ENABLE_QUAKE)
       {"quake", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_quake))},
+#endif
+#if defined(ENABLE_PC)
+      {"pc", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(emu_sdk_core_size_pc))},
 #endif
   };
 }
@@ -238,6 +242,11 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     // (the ROM is a marker file, <game>/<game>.quake: the engine reads the
     // folder itself; the scratch block is its hunk)
     return make_sdk_cart("quake", Cart::Config{
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
+  case Emulator::PC_X86:
+    // (the ROM is the machine's ini file: the core opens its BIOS and disk
+    // images; the scratch block is the guest's RAM)
+    return make_sdk_cart("pc", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   default:
     error = "This firmware has no emulator for it.";

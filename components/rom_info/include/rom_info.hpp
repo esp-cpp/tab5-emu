@@ -10,7 +10,7 @@
 
 enum class Emulator {
   UNKNOWN, JEDI_KNIGHT, DARK_FORCES, SEGA_GENESIS, SEGA_MEGA_DRIVE, SNES, GBA, MGS, TPM, PICO8,
-  NES, GAMEBOY, GAMEBOY_COLOR, SEGA_MASTER_SYSTEM, SEGA_GAME_GEAR, MSX, DOOM, SCUMMVM, SEGA_32X, QUAKE
+  NES, GAMEBOY, GAMEBOY_COLOR, SEGA_MASTER_SYSTEM, SEGA_GAME_GEAR, MSX, DOOM, SCUMMVM, SEGA_32X, QUAKE, PC_X86
 };
 
 struct RomInfo {
@@ -106,6 +106,8 @@ template <> struct fmt::formatter<Emulator> {
       return fmt::format_to(ctx.out(), "SCUMMVM");
     case Emulator::QUAKE:
       return fmt::format_to(ctx.out(), "QUAKE");
+    case Emulator::PC_X86:
+      return fmt::format_to(ctx.out(), "PC_X86");
     case Emulator::SEGA_32X:
       return fmt::format_to(ctx.out(), "SEGA_32X");
     default:

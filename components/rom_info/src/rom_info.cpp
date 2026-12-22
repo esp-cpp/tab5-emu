@@ -131,6 +131,10 @@ std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
 #if defined(ENABLE_QUAKE)
       platform = Emulator::QUAKE;
 #endif
+    } else if (endsWith(lp, ".pc")) { // a PC (tiny386: the machine's ini file, its BIOS and disk images)
+#if defined(ENABLE_PC)
+      platform = Emulator::PC_X86;
+#endif
     } else if (endsWith(lp, ".scummvm")) { // scummvm (star trek: 25th anniversary, ...)
 #if defined(ENABLE_SCUMMVM)
       platform = Emulator::SCUMMVM;
@@ -180,6 +184,7 @@ Console console_of(Emulator platform) {
   case Emulator::DOOM:
   case Emulator::SCUMMVM:
   case Emulator::QUAKE:
+  case Emulator::PC_X86:
     return Console::PC;
   case Emulator::PICO8:
     return Console::PICO8;

@@ -42,6 +42,9 @@ set(PICO8_SDK_CORE ON)
 ### Quake (esp-cpp/quakegeneric: WinQuake, software rendered): quake.core,
 ### from components/quake/sdk ###
 set(QUAKE_SDK_CORE ON)
+### A PC (hchunhui/tiny386: an i386 PC, Windows 95 and its games): pc.core,
+### from components/pc/sdk ###
+set(PC_SDK_CORE ON)
 
 ### Cores shared with esp-box-emu (each core + its port/ glue a submodule) ###
 ### NES (nofrendo): an emulator-SDK core file, nes.core, which the build
@@ -116,6 +119,9 @@ if(SCUMMVM_SDK_CORE)
 endif()
 if(QUAKE_SDK_CORE)
   add_compile_definitions(ENABLE_QUAKE)
+endif()
+if(PC_SDK_CORE)
+  add_compile_definitions(ENABLE_PC)
 endif()
 
 set(GAME_COMPONENTS
@@ -225,6 +231,9 @@ if(MGS_SDK_CORE)
 endif()
 if(QUAKE_SDK_CORE)
   list(APPEND sdk_cores quake ${CMAKE_CURRENT_LIST_DIR}/components/quake/sdk)
+endif()
+if(PC_SDK_CORE)
+  list(APPEND sdk_cores pc ${CMAKE_CURRENT_LIST_DIR}/components/pc/sdk)
 endif()
 if(sdk_cores)
   include(${CMAKE_CURRENT_LIST_DIR}/components/emu-sdk/cmake/emu_host.cmake)
