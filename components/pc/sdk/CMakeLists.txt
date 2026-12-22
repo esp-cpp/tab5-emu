@@ -50,9 +50,10 @@ emu_sdk_add_core(pc
   # (the fast path, its pre-decoded blocks (2.4 MB of them at least, more if the guest's RAM leaves more: pc_glue.c;
   # 1.4 MB of it for the blocks the recompiler took), and the recompiler for them: 1 MB of code, which jal
   # reaches; IDE_ENABLE_WRITE_GATHER: a command's sectors written to the card at once - Windows 95 swapping
-  # sector by sector took up to 40% of the time; JIT_HOT=32: a block is compiled after 32 runs - Golf's Quick
-  # Start 20% sooner than at 128, now that compiled code stays)
-  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER JIT_HOT=32 IRAM_ATTR_CPU_EXEC1=
+  # sector by sector took up to 40% of the time; IDE_ENABLE_READ_GATHER: and a read command's read so - Windows
+  # 95's disk reads ~4x cheaper; JIT_HOT=32: a block is compiled after 32 runs - Golf's Quick Start 20% sooner
+  # than at 128, now that compiled code stays)
+  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER JIT_HOT=32 IRAM_ATTR_CPU_EXEC1=
               "PC_CORE_VERSION=\"${version}\""
   COMPAT
   OPTIONS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-w>)
