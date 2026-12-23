@@ -5,7 +5,7 @@ name: Web console (GitHub Pages)
 #
 # Next to it, firmware/latest/ holds the latest main build's flash images and
 # a manifest.json for the console's Full flash:
-#   {version, project, chip, commit, built, note,
+#   {version, project, chip, commit, built,
 #    files: [{offset, path, role}], cores}
 # cores (when the build has them): the game core files the app loads from the
 # SD card, published in firmware/latest/cores/ for the console to copy there:
@@ -13,7 +13,7 @@ name: Web console (GitHub Pages)
 #    shared_files: [{path, size, header_sha256, placeholder}]}
 # (shared_files: emulator-SDK core files, which any build runs: the console
 # copies them to the card's shared folder where the card's differ; a
-# placeholder, e.g. tpm.core made without a disc, never over a real one)
+# placeholder, a core made without its game, never over a real one)
 # The offsets come from the build's flasher_args.json; the version, project
 # and build time from the app image's own description (what the firmware
 # reports). A page cannot fetch a CI artifact itself (that takes a token), so
@@ -131,8 +131,6 @@ jobs:
               "chip": args.get("extra_esptool_args", {}).get("chip", ""),
               "commit": sha,
               "built": text(96, 16) + " " + text(80, 16) + " UTC",
-              "note": "Built by CI: The Phantom Menace shows its load screens only, since its game code is "
-                      "recompiled from your own disc. Flash your own build's files to keep it.",
               "files": files,
           }
           if cores:

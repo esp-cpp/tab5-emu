@@ -115,8 +115,10 @@ inline std::string core_folder() {
 inline std::string shared_core_folder() { return std::string(Tab5Emu::mount_point) + "/cores"; }
 
 /// The cart of the emulator-SDK core file <core>.core in the shared core
-/// folder (sdk_cart.hpp), or nullptr with `error` set
-inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config &config, std::string &error) {
+/// folder (sdk_cart.hpp), or nullptr with `error` set (`reasons`: the game's
+/// own words for some)
+inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config &config, std::string &error,
+                                           const SdkCart::Reasons &reasons = {}) {
   char path[64], why[200];
   snprintf(path, sizeof path, "%s/%s.core", shared_core_folder().c_str(), core);
   if (struct stat st; stat(path, &st) != 0) {
@@ -173,7 +175,7 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
   }
   auto cart = std::make_unique<SdkCart>(config, *info);
   if (!cart->started()) {
-    error = cart->start_error();
+    error = cart->start_error(reasons);
     return nullptr; // (its destructor unloads the core)
   }
   return cart;
@@ -200,9 +202,12 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
     return make_sdk_cart("mgs", Cart::Config{
         .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
   case Emulator::TPM:
-    // (the ROM is a file in the game's folder; the scratch block is its arena)
+    // (the ROM is a file in the game's folder, where its disc image is: the
+    // core translates the game's code from it; the scratch block is its arena)
     return make_sdk_cart("tpm", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
+        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error,
+        {.not_found = "It needs your disc: copy its image (the .bin) to the game's folder on the SD card.",
+         .unsupported = "Its disc image is not the one it needs: the USA version, Rev 1, a .bin of 2352-byte sectors."});
   case Emulator::GBA:
     // (gpSP pages the ROM from the card itself, into a cache in its scratch
     // block)

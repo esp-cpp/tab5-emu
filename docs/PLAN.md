@@ -345,5 +345,10 @@ Where it stands:
    decompilation continues in tpm-decomp; decompiled functions can replace
    recompiled ones one at a time.
 
-The load-screen viewer remains the fallback (no executable at build time,
-or no `.bin` on the card).
+4. **Nothing of the game in the core** (2026-12-22): instead of C from the
+   user's executable at build time, tpm-decomp's `recomp/rv` translates the
+   executable on the card's disc image to RV32 code when the game starts
+   (~1 s, 721 KB). `tpm.core` is 0.4 MB, not 3.3 MB, CI's is the real one,
+   and the game's thread is ~4% faster. The build options for the disc and
+   the load-screen viewer are gone. The C stays tpm-decomp's reference: the
+   two are compared frame by frame on QEMU.
