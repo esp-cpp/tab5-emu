@@ -52,6 +52,18 @@ set(game "${CMAKE_CURRENT_LIST_DIR}/tpm_statics_begin.c" ${rv_srcs} ${rt_srcs} $
 set_source_files_properties(${game} PROPERTIES
   COMPILE_OPTIONS "-w;-fno-strict-aliasing;-Wno-error"
   COMPILE_DEFINITIONS "RT_RV;psyz_fill_hook=tpm_psyz_fill_hook;SOFT_RASTER_NO_PIE;ESP_PLATFORM")
+# the game's functions that are decompiled (recomp/native.us.txt), and guest RAM
+# with the game's names for what is in it (outside the statics too: the save
+# states hold it by itself). It has to be at a multiple of 2 MB in the first 4
+# of the core's window (rv.h): first in the link, it is where .bss starts,
+# which its alignment puts at the second MB pair (what is between the image and
+# there is not used)
+file(GLOB native_srcs ${TPM_DECOMP}/src/*.c)
+set_source_files_properties(${native_srcs} PROPERTIES
+  COMPILE_OPTIONS "-w;-fno-strict-aliasing;-Wno-error;-fomit-frame-pointer"
+  COMPILE_DEFINITIONS "TPM_PORT;NON_MATCHING;main=tpm_main"
+  INCLUDE_DIRECTORIES "${TPM_DECOMP}/include")
+set(guest_ram ${rv}/rv_syms_us.S)
 # (psyz's headers for these only: its setjmp.h is the PSX's, which the glue
 # must not get)
 set_property(SOURCE ${game} APPEND PROPERTY INCLUDE_DIRECTORIES ${rt} ${rv} ${TPM_PSYZ}/psyz/include
@@ -82,7 +94,7 @@ emu_sdk_add_core(tpm
   VERSION "${version}"
   COMPAT
   ESPP logger task
-  SOURCES ${game} ${glue} "${CMAKE_CURRENT_LIST_DIR}/tpm_core.cpp"
+  SOURCES ${guest_ram} ${game} ${native_srcs} ${glue} "${CMAKE_CURRENT_LIST_DIR}/tpm_core.cpp"
   INCLUDE_DIRS "${T}/../mgs/sdk/include" "${T}/src" ${rt}
   DEFINITIONS ${defs} ${config_defs} "TPM_CORE_VERSION=\"${version}\""
   OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-Wno-error>)
