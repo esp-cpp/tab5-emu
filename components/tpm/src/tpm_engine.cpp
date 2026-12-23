@@ -50,7 +50,7 @@ extern "C" {
 #include "shared_memory.h"
 // the runtime's statics (sdk/tpm_statics_*.c), for the reset between launches
 extern uint8_t _tpm_bss_start[], _tpm_bss_end[], _tpm_data_start[], _tpm_data_end[];
-extern uint8_t *g_ram; // guest RAM (the save state test hashes it)
+extern uint8_t g_ram[]; // guest RAM (rv_syms_us.S)
 // psyz's platform block fill (soft_raster.inc.c, in the runtime)
 typedef int (*SoftFillFn)(uint16_t *vram, int stride, int rows, int x, int y, int w, int h, uint16_t c);
 extern SoftFillFn tpm_psyz_fill_hook; // psyz_fill_hook, renamed in CMakeLists.txt
@@ -129,6 +129,7 @@ std::atomic<uint32_t> g_ring_w{0}, g_ring_r{0};
 // stack, so the spare stack is inside it); a save point is far above them.
 constexpr uint32_t STACK = 32 * 1024;
 constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024;
+constexpr size_t GUEST_RAM = 2 * 1024 * 1024;
 constexpr size_t ARENA_ALIGN = 128; // a PSRAM cache line (L2): VRAM on one for the PPA's fills
 uint8_t *g_arena{nullptr};
 bool g_arena_lent{false}; // the HAL's ROM arena: never freed here
@@ -1115,7 +1116,7 @@ void release_arena() {
 
 namespace {
 
-constexpr uint32_t kSnapVersion = 3;
+constexpr uint32_t kSnapVersion = 4;
 constexpr int kSnapSkips = 4;
 struct SnapHeader {
   char magic[4];
@@ -1143,6 +1144,7 @@ std::vector<SnapRegion> snap_regions(uint8_t *stack_lo, const SnapHeader &h) {
   std::vector<SnapRegion> r{
       {_tpm_data_start, static_cast<size_t>(_tpm_data_end - _tpm_data_start)},
       {_tpm_bss_start, static_cast<size_t>(_tpm_bss_end - _tpm_bss_start)},
+      {g_ram, GUEST_RAM},
   };
   // the arena past the stack, around the skipped ranges
   uint32_t at = STACK;
@@ -1506,7 +1508,7 @@ void plat_vblank(void) {
 #endif
   if (TPM_STATE_TEST) {
     const uint32_t from = g_hash_from.load(), n = rt_frame_count();
-    if (from && n >= from && n < from + HASH_VBLANKS && g_ram) {
+    if (from && n >= from && n < from + HASH_VBLANKS) {
       const auto *w = reinterpret_cast<const uint32_t *>(g_ram);
       uint32_t h = 2166136261u;
       for (size_t i = 0; i < 2 * 1024 * 1024 / 4; i++) {

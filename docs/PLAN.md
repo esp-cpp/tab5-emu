@@ -352,3 +352,9 @@ Where it stands:
    and the game's thread is ~4% faster. The build options for the disc and
    the load-screen viewer are gone. The C stays tpm-decomp's reference: the
    two are compared frame by frame on QEMU.
+5. **Decompiled C among the translated code** (2026-12-23): the game's
+   pointers are the P4's (guest RAM is in the core's window), so an access
+   needs no translation (another 7% off the game's thread, 583 KB of code)
+   and decompiled functions run in place of translated ones, 19 of them so
+   far. Next: function pointers for C, then the decompilation itself, by
+   subsystem.

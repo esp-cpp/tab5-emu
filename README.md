@@ -156,16 +156,17 @@ at the movies' full 15 fps) and the levels, at 25 to 30 fps in game with
 sound effects, music and speech. Save and load states from the pause menu.
 
 **Translated, not (yet) decompiled.** Unlike the other two ports, TPM does not
-run from decompiled source: the translation is mechanical, instruction by
-instruction. It is made on the Tab5 from **your own** disc image and is only
-ever in its memory, so `tpm.core` has nothing of the game in it: the one CI
-builds is complete, and all you need is the disc.
+run from decompiled source, but for a few functions: the translation is
+mechanical, instruction by instruction. It is made on the Tab5 from **your
+own** disc image and is only ever in its memory, so `tpm.core` has nothing
+taken from the disc in it: the one CI builds is complete, and all you need is
+the disc.
 
 The goal is a real, matching decompilation: hand-written C that compiles back
 to the byte-identical executable, as mgs_reversing is for Metal Gear Solid.
 tpm-decomp has started one (the executable is split and rebuilds
 byte-identical, and the first functions are in C), and decompiled functions
-can replace translated ones one at a time. Once the decompilation is
+take the translated ones' place one at a time. Once the decompilation is
 complete, TPM would build from source like the MGS port, with only the game
 data on the card. Contributions are very welcome. See
 [components/tpm/README.md](components/tpm/README.md).

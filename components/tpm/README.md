@@ -13,17 +13,18 @@ which the firmware loads from the card when the game starts.
 
 ## Translated, not (yet) decompiled
 
-The game code in this cart is **not** decompiled source. The translator
-(`tpm-decomp/recomp/rv`) goes through the executable instruction by
+Nearly all of the game's code in this cart is **not** decompiled source. The
+translator (`tpm-decomp/recomp/rv`) goes through the executable instruction by
 instruction, about a second each time the game starts, and the result is only
 ever in the Tab5's memory. So:
 
-- `tpm.core` has nothing of the game in it: it can be shared, and the ones CI
-  builds and the web page installs are complete. To play you need the disc
-  image, on the card.
+- `tpm.core` has nothing taken from the disc in it: it can be shared, and the
+  ones CI builds and the web page installs are complete. To play you need the
+  disc image, on the card.
 - tpm-decomp holds only original work: the translator, the runtime (BIOS,
   interrupts, DMA, CD-ROM, MDEC, GPU ports), the replacements for some
-  functions, and configuration that names addresses in the executable.
+  functions, the functions decompiled so far, and configuration that names
+  addresses in the executable.
 
 (Until 2026-12 the executable was recompiled to C on your PC, by
 `tools/recomp.py`, and `tpm.core` was yours alone. That C is still what the
@@ -36,8 +37,11 @@ byte-identical executable. That is how
 Metal Gear Solid port. tpm-decomp has started on this: the executable is
 split with splat and rebuilds byte-identical from `INCLUDE_ASM` stubs, the
 PSY-Q library functions are identified, and the first functions (`main`, the
-file layer) are in C. Decompiled functions can replace translated ones one at
-a time, so the port keeps running while the decompilation grows. When it is
+file layer, the sound channels, some animation and text) are in C. Those run
+here: the translated game keeps its data at the Tab5's own addresses, so C
+and translated code share it as it is, and a decompiled function takes the
+translated one's place (`tpm-decomp/recomp/native.us.txt`), checked against it
+call by call. The port keeps running while the decompilation grows. When it is
 complete, this cart can build from source like `components/mgs`, with only
 the game data read from the card. Help is very welcome; see tpm-decomp's
 [docs/PLAN.md](https://github.com/esp-cpp/tpm-decomp/blob/main/docs/PLAN.md).
@@ -94,14 +98,18 @@ menu (3.8 MB each; save 1 s, load 0.4 s).
   when it clears that table again, a vblank later, or a transfer would
   write the pages of packets not walked yet); RGB565 conversion and the
   audio output there too.
-- Code: the translated game (721 KB, and 480 KB of tables to find it by) is
+- Code: the translated game (583 KB, and 480 KB of tables to find it by) is
   in the core's `.bss`, so it is at the same address in every run, as save
   states need, and goes back to the heap with the core when the game quits.
+- Guest RAM is there too, at `0x4A200000`: the game's pointers are the P4's,
+  so it must be at a multiple of 2 MB, in the first 4 MB of the core's window
+  (the game keeps addresses in 24 bits, and in 22). It is first in the link;
+  what is between the core's image and there (1.6 MB) is not used.
 - Time: emulated time advances with the work done and never runs ahead of
   the wall clock; when the board is slower the game runs slower (jumping the
   clock made libetc's VSync time out).
 - Memory: the runtime's statics (between `sdk/tpm_statics_begin.c` and
-  `_end.c` in the link) are put back before every launch; guest RAM, VRAM,
+  `_end.c` in the link) are put back before every launch; VRAM,
   the SPU and the GPU queue come from the core's scratch block (the
   firmware's ROM buffer) and go back to it when the game quits.
 - Disc reads go through a 32-sector read-ahead.
@@ -127,9 +135,10 @@ menu (3.8 MB each; save 1 s, load 0.4 s).
 Where the time goes (in game): the game's thread is the limit (the GPU's
 frameskip keeps the drawing from holding it). Over the conference cutscene
 and the fight after it (vblanks 1000..4600, 60 s of game, unpaced) it takes
-about 52 s, and took 54 s with the C recompilation, where the game's own
+about 48.5 s, and took 54 s with the C recompilation, where the game's own
 renderer and the GTE were about a fifth each. (The translator gives that
-renderer registers of its own.) The rasterizer sets triangles up in the console's own
+renderer registers of its own.) By now it waits for the drawing in places:
+about 5 s of that. The rasterizer sets triangles up in the console's own
 arithmetic (psyz, the model Mednafen and DuckStation document); the frame's
 clear runs on the P4's PPA and its conversion for the panel on the vector
 unit (PIE). Next: a native renderer for the game's drawing code and the
