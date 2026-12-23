@@ -1512,7 +1512,12 @@ void plat_vblank(void) {
       const auto *w = reinterpret_cast<const uint32_t *>(g_ram);
       uint32_t h = 2166136261u;
       for (size_t i = 0; i < 2 * 1024 * 1024 / 4; i++) {
-        h = (h ^ w[i]) * 16777619u;
+        // (not the game's two stacks: decompiled C passes twelve arguments to
+        // whatever it calls there, and those that are none are whatever a
+        // register had)
+        if (i - 0x7B460 / 4 >= 0x1000 / 4 && i < 0x1FF800 / 4) {
+          h = (h ^ w[i]) * 16777619u;
+        }
       }
       printf("TPMHASH %u %08x\n", static_cast<unsigned>(n), static_cast<unsigned>(h));
     }
