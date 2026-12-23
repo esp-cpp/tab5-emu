@@ -1,67 +1,25 @@
 menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
 
-    config TPM_ENGINE
-        bool "Build the game (static recompilation of your SLUS_008.84)"
-        default y
-        help
-            Recompile the game's executable to C at configure time
-            (tpm-decomp/tools/recomp.py) and build it with tpm-decomp's
-            runtime on psyz, as the emulator-SDK core tpm.core (sdk/), for
-            your card only. Needs your USA Rev 1 disc image at
-            TPM_DISC_PATH (or the executable at TPM_EXE_PATH); without it the
-            build carries on and the core shows the game's load screens (the
-            data and display path) instead.
-
-    config TPM_DISC_PATH
-        string "Path of your disc image (.bin)"
-        default ""
-        depends on TPM_ENGINE
-        help
-            Your own raw image of the game's disc, USA Rev 1 (the .bin of a
-            bin/cue rip, 2352-byte sectors), absolute or relative to the
-            project. This is the only setting a build needs: the executable
-            (SLUS_008.84) is extracted from it into the build directory, and
-            the movie player overlay (FMV.CPE) is recompiled from it. It is
-            only read at build time; nothing derived from it is committed.
-            Empty: give TPM_EXE_PATH instead, and the core skips the movies.
-
-    config TPM_EXE_PATH
-        string "Path of SLUS_008.84 (optional, relative to the project)"
-        default "components/tpm/tpm-decomp/disks/us/SLUS_008.84"
-        depends on TPM_ENGINE
-        help
-            The game's executable (USA Rev 1), when you have it on its own,
-            e.g. extracted with tpm-decomp/tools/extract_disc.py. Used when
-            the file exists; otherwise it is extracted from TPM_DISC_PATH.
-            Only read at build time; nothing derived from it is committed.
-
     config TPM_MOVIES
         bool "Play the cutscene movies"
         default y
-        depends on TPM_ENGINE
         help
             The movies play natively (tpm-decomp's rt_movie.c); Start or Cross
-            skips one. Needs TPM_DISC_PATH. Builds with TPM_AUTOPRESS skip them
-            regardless, for a fixed timeline.
-
-    config TPM_SLIDE_SECONDS
-        int "Seconds per load screen in the data viewer"
-        default 4
+            skips one. Builds with TPM_AUTOPRESS skip them regardless, for a
+            fixed timeline.
 
     config TPM_GPU_WORKERS
         int "GPU workers (1: core 1 draws; 2: both cores, a band of rows each)"
         default 1
         range 1 2
-        depends on TPM_ENGINE
         help
             With 2 the second worker runs on the game's core above it. On
             this board it measured slower: both cores then contend for PSRAM
-            and the cache with the game's recompiled code.
+            and the cache with the game's code.
 
     config TPM_PPA_FILL
         bool "VRAM fills on the PPA"
         default y
-        depends on TPM_ENGINE
         help
             The GPU's fills (the full-screen clear of each frame) and large
             opaque tiles go to the P4's PPA fill engine instead of the CPU,
@@ -73,7 +31,6 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
         int "Frameskip: most frames in a row the GPU may leave undrawn (0 = off)"
         default 2
         range 0 4
-        depends on TPM_ENGINE
         help
             When the game has queued a whole frame more than the GPU worker
             has drawn, the worker drops the next frame's primitives into the
@@ -86,7 +43,6 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
     config TPM_GPU_BENCH_FILE
         string "Test: GPU benchmark recording to embed (rt_gpu_record file)"
         default ""
-        depends on TPM_ENGINE
         help
             A recording made by tpm-decomp's desktop runner (--gpu-record):
             embedded in the core and replayed through the rasterizer on
@@ -96,7 +52,6 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
     config TPM_TEST_STATE
         string "Test: save a state at vblank A, load it at vblank B (\"A:B\")"
         default ""
-        depends on TPM_ENGINE
         help
             Bring-up aid: at vblank A pauses, saves a state to
             /sdcard/tpm_state_test.sav and resumes; at B pauses, loads it and
@@ -107,7 +62,6 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
     config TPM_TEST_PAUSE_VBLANK
         int "Test: pause at this vblank and log the paused frame (0: off)"
         default 0
-        depends on TPM_ENGINE
         help
             Bring-up aid: does what the emulator's pause menu does to the
             engine (pause, read the last frame for the screenshot), logs how
@@ -116,7 +70,6 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
     config TPM_AUTOPRESS
         string "Test: scripted button presses (vblank:button,...)"
         default ""
-        depends on TPM_ENGINE
         help
             Bring-up aid: press pad buttons at given vblanks without anyone
             at the board, e.g. "300:cross,600:cross,900:start". Each press
@@ -126,7 +79,6 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
     config TPM_SERIAL_SCREENSHOT_SECONDS
         int "Test: print the screen on the console every N seconds (0 = off)"
         default 0
-        depends on TPM_ENGINE
         help
             Bring-up aid: the presented 320x240 RGB565 frame as base64 lines
             ("TPMFB ..."), for tools/serial_screenshots.py to turn into
@@ -140,19 +92,16 @@ menu "Star Wars Episode I: The Phantom Menace (tpm-decomp)"
     config TPM_GPU_TRACE_VBLANK
         int "Test: log the GPU state commands of this frame (0 = off)"
         default 0
-        depends on TPM_ENGINE
         help
             Compare with the desktop runner's --gpu-trace N.
 
     config TPM_PROFILE_VBLANK
         int "Test: sample the game thread's PC for 8000 ticks from this vblank (0 = off)"
         default 0
-        depends on TPM_ENGINE
 
     config TPM_BENCH_FROM
         int "Test: run unpaced and time the vblanks from this one (0 = off)"
         default 0
-        depends on TPM_ENGINE
         help
             Emulated time runs as fast as the board can (no pacing to real
             time; audio that does not fit is dropped), so with

@@ -1,18 +1,18 @@
-// The Phantom Menace as an emulator-SDK core: the game API (../include/tpm.hpp,
-// ../src) behind emu::sdk::Core. The ROM is a file in the game's folder (its
-// disc image, or the data viewer's); the recompiled game runs on its own
-// tasks (the port's FreeRTOS calls on emu-sdk's compat layer), its arena is
-// the core's scratch block, and its memory card is the firmware's file for
-// it, in the firmware's saves folder.
+// The Phantom Menace as an emulator-SDK core: the game (../src/tpm_engine.hpp)
+// behind emu::sdk::Core. The ROM is a file in the game's folder, where its
+// disc image is; the game runs on its own tasks (the port's FreeRTOS calls on
+// emu-sdk's compat layer), its arena is the core's scratch block, and its
+// memory card is the firmware's file for it, in the firmware's saves folder.
 #include <cstdio>
 #include <string>
 
 #include "box-emu.hpp"
 #include "emu/sdk.hpp"
 #include "tab5-emu.hpp"
-#include "tpm.hpp"
+#include "tpm_engine.hpp"
 
 namespace sdk = emu::sdk;
+namespace engine = tpm::engine;
 
 namespace {
 
@@ -27,25 +27,34 @@ public:
     BoxEmu::get().launch(game);
     Tab5Emu::get().set_scratch(game.scratch, game.scratch ? game.scratch_size : 0);
     const std::string rom = game.rom_path;
-    const std::string data_dir = rom.substr(0, rom.rfind('/'));
+    data_dir_ = rom.substr(0, rom.rfind('/'));
     // (as the firmware names it: <saves>/<the game's folder>_card1.mcd)
-    const std::string folder = data_dir.substr(data_dir.rfind('/') + 1);
+    const std::string folder = data_dir_.substr(data_dir_.rfind('/') + 1);
     const char *saves = game.size >= offsetof(sdk::LaunchInfo, save_dir) + sizeof(game.save_dir) && game.save_dir
                             ? game.save_dir
                             : "/sdcard/saves";
-    if (!tpm::init({.data_dir = data_dir, .memory_card = std::string(saves) + "/" + folder + "_card1.mcd"})) {
-      // (what it started: stop() is not called after a failed start)
-      tpm::deinit();
-      tpm::release_arena();
+    memory_card_ = std::string(saves) + "/" + folder + "_card1.mcd";
+    const engine::Start started = engine::init(data_dir_, memory_card_);
+    if (started != engine::Start::Ok) {
+      engine::release_arena(); // (stop() is not called after a failed start)
+    }
+    switch (started) {
+    case engine::Start::Ok:
+      return sdk::Status::Ok;
+    case engine::Start::NoDisc:
+      return sdk::Status::NotFound;
+    case engine::Start::WrongDisc:
+      return sdk::Status::Unsupported;
+    case engine::Start::NoMemory:
+      return sdk::Status::NoMemory;
+    default:
       return sdk::Status::Error;
     }
-    return sdk::Status::Ok;
   }
 
   void run() noexcept override {
-    // (the game runs on its own tasks: this keeps its slides going and
-    // watches for its end)
-    if (!tpm::update() && !ended_) {
+    // (the game runs on its own tasks: this watches for its end)
+    if (!engine::running() && !ended_) {
       ended_ = true;
       sdk::host::end_game();
     }
@@ -53,19 +62,20 @@ public:
   }
 
   void reset() noexcept override {
-    if (!tpm::reset() && !ended_) {
+    engine::deinit();
+    if (engine::init(data_dir_, memory_card_) != engine::Start::Ok && !ended_) {
       printf("tpm: could not restart the game\n");
       ended_ = true;
       sdk::host::end_game();
     }
   }
 
-  bool save_state(const char *path) noexcept override { return path && *path && tpm::save_state(path); }
+  bool save_state(const char *path) noexcept override { return path && *path && engine::save_state(path); }
 
-  bool load_state(const char *path) noexcept override { return path && *path && tpm::load_state(path); }
+  bool load_state(const char *path) noexcept override { return path && *path && engine::load_state(path); }
 
   sdk::Frame frame() noexcept override {
-    const auto buffer = tpm::video_buffer_rgb565();
+    const auto buffer = engine::last_frame();
     if (buffer.size() < size_t{kWidth} * kHeight * 2) {
       return {};
     }
@@ -74,18 +84,19 @@ public:
 
   void paused(bool on) noexcept override {
     if (on) {
-      tpm::pause();
+      engine::pause();
     } else {
-      tpm::resume();
+      engine::resume();
     }
   }
 
   void stop() noexcept override {
-    tpm::deinit();
-    tpm::release_arena(); // (the scratch block: the firmware takes it back)
+    engine::deinit();
+    engine::release_arena(); // (the scratch block: the firmware takes it back)
   }
 
 private:
+  std::string data_dir_, memory_card_;
   bool ended_ = false;
 };
 

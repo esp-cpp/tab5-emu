@@ -27,7 +27,7 @@
 
 - [Highlights](#highlights)
 - [What it plays](#what-it-plays)
-- [Native ports](#native-ports): [Metal Gear Solid](#metal-gear-solid-natively), [The Phantom Menace](#star-wars-episode-i-the-phantom-menace-recompiled), [Jedi Knight](#star-wars-jedi-knight--dark-forces-ii)
+- [Native ports](#native-ports): [Metal Gear Solid](#metal-gear-solid-natively), [The Phantom Menace](#star-wars-episode-i-the-phantom-menace-translated), [Jedi Knight](#star-wars-jedi-knight--dark-forces-ii)
 - [Gallery](#gallery)
 - [The launcher](#the-launcher)
 - [Web console](#web-console)
@@ -47,9 +47,9 @@
   plus the native ports below. Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
-  decompilation, The Phantom Menace through a static recompiler, Jedi Knight
-  through OpenJKDF2 and Quake through quakegeneric, all running as C on the
-  P4's two 360 MHz RISC-V cores. And a PC for Windows 95 games: tiny386, its
+  decompilation, Jedi Knight through OpenJKDF2 and Quake through
+  quakegeneric, running as C on the P4's two 360 MHz RISC-V cores, and The
+  Phantom Menace, translated to RISC-V from your disc when it starts. And a PC for Windows 95 games: tiny386, its
   x86 code recompiled to RISC-V as it runs.
 - 🖼️ **Launcher with boxart**: games grouped by console in each console's
   colors, save counts, a console picker and filter, a settings panel, touch
@@ -79,7 +79,7 @@
 | System | Core | Status |
 |---|---|---|
 | Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native ² | ~28 fps against the game's 30 fps cap |
-| Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), statically recompiled ² | ~27 fps in game, movies at their full 15 fps |
+| Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), translated from your disc when it starts ² | 25–30 fps in game, movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
@@ -112,10 +112,10 @@ on any firmware build with that API's version (see
 ## Native ports
 
 Three of the carts are not emulators. They are native ports of PC and
-PlayStation games, running the games' own code as C on the two 360 MHz
-RISC-V cores with a software rasterizer: Jedi Knight and Metal Gear Solid
-from decompiled source, The Phantom Menace from a static recompilation of
-your own copy of the game.
+PlayStation games, running the games' own code on the two 360 MHz RISC-V
+cores with a software rasterizer: Jedi Knight and Metal Gear Solid from
+decompiled source, as C, The Phantom Menace translated from your own disc
+when it starts.
 
 ### Metal Gear Solid, natively
 
@@ -137,7 +137,7 @@ drawn by two rasterizer workers, one per core, taking bands of rows as they come
 Save and load states from the pause menu. See
 [components/mgs/README.md](components/mgs/README.md).
 
-### Star Wars Episode I: The Phantom Menace, recompiled
+### Star Wars Episode I: The Phantom Menace, translated
 
 https://github.com/user-attachments/assets/a1001e13-553d-4048-aa23-dba5409316e3
 
@@ -146,29 +146,26 @@ https://github.com/user-attachments/assets/a1001e13-553d-4048-aa23-dba5409316e3
 </p>
 
 The 1999 PlayStation game, USA Rev 1, through
-[tpm-decomp](https://github.com/esp-cpp/tpm-decomp): its static recompiler
-turns the game's executable into C at build time, and its runtime is the
-PlayStation around that C (BIOS, interrupts, DMA, CD-ROM, MDEC, GPU ports)
-on the same psyz rasterizer, GTE and SPU as the Metal Gear Solid port. It
-boots from the disc image on the card through the title, the full-motion
-movies (MDEC video with XA audio at the movies' full 15 fps) and the levels,
-at about 27 fps in game with sound effects, music and speech. Save and
-load states from the pause menu.
+[tpm-decomp](https://github.com/esp-cpp/tpm-decomp): when it starts, its
+translator turns the game's executable, read from your disc image on the
+card, into RISC-V machine code (about a second), and its runtime is the
+PlayStation around that code (BIOS, interrupts, DMA, CD-ROM, MDEC, GPU
+ports) on the same psyz rasterizer, GTE and SPU as the Metal Gear Solid port.
+It goes through the title, the full-motion movies (MDEC video with XA audio
+at the movies' full 15 fps) and the levels, at 25 to 30 fps in game with
+sound effects, music and speech. Save and load states from the pause menu.
 
-**Recompiled, not (yet) decompiled.** Unlike the other two ports, TPM does not
-run from decompiled source. `tpm-decomp/tools/recomp.py` translates every
-MIPS instruction of the executable into C, mechanically. That C is
-effectively Sony's executable in another form, so it is never committed or
-distributed. It is generated in the build directory from **your own** copy
-of the game (`CONFIG_TPM_DISC_PATH`, see [Build](#build)), so a playable TPM
-needs a local build. The firmware from CI, built without the executable,
-carries only the cart's load-screen viewer.
+**Translated, not (yet) decompiled.** Unlike the other two ports, TPM does not
+run from decompiled source: the translation is mechanical, instruction by
+instruction. It is made on the Tab5 from **your own** disc image and is only
+ever in its memory, so `tpm.core` has nothing of the game in it: the one CI
+builds is complete, and all you need is the disc.
 
 The goal is a real, matching decompilation: hand-written C that compiles back
 to the byte-identical executable, as mgs_reversing is for Metal Gear Solid.
 tpm-decomp has started one (the executable is split and rebuilds
 byte-identical, and the first functions are in C), and decompiled functions
-can replace recompiled ones one at a time. Once the decompilation is
+can replace translated ones one at a time. Once the decompilation is
 complete, TPM would build from source like the MGS port, with only the game
 data on the card. Contributions are very welcome. See
 [components/tpm/README.md](components/tpm/README.md).
@@ -280,8 +277,6 @@ server in between.
     does not list it.
   - NVS is left alone, and so is the SD card, except that the published
     build's game core files are copied to it once the Tab5 is back.
-  - The published build has no Phantom Menace game code, since that is
-    recompiled from your own disc: flash your own build to keep it.
 - 📜 **Console**: the log over Web Serial (pick the console's port),
   filtered, followed, saved to a file.
 
@@ -484,14 +479,6 @@ that itself.
 Don't use `--recursive`: the engines' own submodules are desktop-only
 dependencies (this is the list CI checks out).
 
-The Phantom Menace is recompiled from your own disc at build time: set
-`CONFIG_TPM_DISC_PATH` to your USA Rev 1 disc image (the `.bin` of a bin/cue
-rip) in `idf.py menuconfig`, under "Star Wars Episode I: The Phantom
-Menace", before building: the build makes `tpm.core` from it (only for your
-card: don't share it). Without it the build succeeds with a warning and
-the core only shows the game's load screens. See
-[components/tpm/README.md](components/tpm/README.md#building).
-
 ### Updates over USB
 
 The flash has two emulator slots of the same size (`ota_0` and `ota_1`,
@@ -631,7 +618,7 @@ components/
   emulink/          the USB link (shared with esp-box-emu; tools/emulink is its CLI)
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
-  tpm/              The Phantom Menace: tpm-decomp submodule (static recompiler + runtime) + glue
+  tpm/              The Phantom Menace: tpm-decomp submodule (translator + runtime) + glue
   scummvm/          ScummVM (startrek, mohawk's Myst, scumm's v7 games) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
   pc/               a PC: tiny386 submodule (with its recompiler) + the core's glue
@@ -675,14 +662,14 @@ firmware image, and call the firmware only through the SDK's versioned API:
 they run on any firmware with that API's version, whatever else changed.
 
 - **What the SDK gives them:** the GBA's RISC-V recompiler, the SuperFX's and
-  the 32X's SH-2 one run their code from the SDK's code memory; ScummVM's
+  the 32X's SH-2 one run their code from the SDK's code memory (The Phantom
+  Menace's translator from its core's own); ScummVM's
   games keep what they allocate in an arena, MGS and TPM their PSX's RAM and
   VRAM and Jedi Knight its engine heap in the core's scratch block (the ROM
   arena); the PlayStation games' VRAM fills run on the PPA, and their memory
   cards are the firmware's files for them; Jedi Knight's touch sticks and
   buttons are the SDK's touch layouts, drawn by the firmware, and its HUD a
-  layer the firmware draws over the 3D view. TPM's core is made at build
-  time from your disc (its recompiled executable).
+  layer the firmware draws over the 3D view.
 - **Loading:** when a game starts, the firmware reads its core file into
   PSRAM (about 14 MB/s), checks it, links its imports and maps it at its own
   address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),

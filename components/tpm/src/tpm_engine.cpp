@@ -1,9 +1,9 @@
-// The game itself: tpm-decomp's static recompilation of SLUS_008.84 (built
-// from the user's own executable at configure time, see CMakeLists.txt) and
-// its runtime, on the Tab5.
+// The game itself, on the Tab5: SLUS_008.84, translated from the user's own
+// disc to the P4's machine code when it starts (tpm-decomp's recomp/rv: there
+// is nothing of the game in the core), and tpm-decomp's runtime.
 //
 // Threads:
-//   tpm_game  (core 0) the recompiled code; the runtime's hardware model runs
+//   tpm_game  (core 0) the translated code; the runtime's hardware model runs
 //             inline at its loop back-edges (vblank, CD, SPU, interrupts)
 //   tpm_video (core 1) hands the frame the GPU worker converted at the
 //             vblank to the HAL
@@ -40,6 +40,7 @@
 
 #include "sdkconfig.h"
 
+#include "emu/sdk.hpp"
 #include "logger.hpp"
 #include "statistics.hpp"
 #include "tab5-emu.hpp"
@@ -47,7 +48,7 @@
 extern "C" {
 #include "rt_platform.h"
 #include "shared_memory.h"
-// tpm_rt.ld: the runtime's statics, for the reset between launches
+// the runtime's statics (sdk/tpm_statics_*.c), for the reset between launches
 extern uint8_t _tpm_bss_start[], _tpm_bss_end[], _tpm_data_start[], _tpm_data_end[];
 extern uint8_t *g_ram; // guest RAM (the save state test hashes it)
 // psyz's platform block fill (soft_raster.inc.c, in the runtime)
@@ -113,14 +114,14 @@ std::atomic<uint32_t> g_ring_w{0}, g_ring_r{0};
 //
 // The runtime's big buffers (guest RAM, VRAM, transfers, the GPU queue, the
 // SPU) and the game thread's stack, in one PSRAM block, as the MGS port
-// does: a save state is full of absolute pointers into them (the recompiled
-// code keeps host pointers in its stack frames), so it loads only while they
-// sit at the same addresses. The block is kept across the cart's quits for
-// that reason; the launcher releases it before it starts any other cart.
+// does: a save state is full of absolute pointers into them (the translated
+// code keeps host addresses in registers), so it loads only while they sit at
+// the same addresses. (The translated code itself is in the core's .bss,
+// which is at the same address in every run: tpm-decomp's rv_mem.c.)
 // It is the HAL's ROM arena when that is free (reserved at boot at a fixed
 // address, so it is the same block every launch and every boot, and no other
 // game can cut it up: SNES loads its ROM there and Jedi Knight borrows it,
-// both only after make_cart released this hold); otherwise a heap block.
+// both only when this one gave it back); otherwise a heap block.
 //
 // The stack is the block's first STACK bytes. Its lowest ALT bytes above the
 // canary are where the game thread waits while a state is put back over the
@@ -203,10 +204,9 @@ uint8_t *g_snap_sp{nullptr};
 // ---- a fresh machine for every launch ----
 //
 // The runtime's statics are put back before each boot, as the MGS port does
-// with the game's: .bss (in PSRAM, tpm_rt.ld) zeroed, .data restored from a
-// copy taken before the first launch. Its big buffers (guest RAM, VRAM, SPU,
-// transfers) come from the shared-memory pool (plat_alloc) and go back to it
-// when the cart quits.
+// with the game's: .bss zeroed, .data restored from a copy taken before the
+// first launch. Its big buffers (guest RAM, VRAM, SPU, transfers) are the
+// arena's (plat_alloc).
 std::vector<uint8_t> g_data_snapshot;
 
 void reset_statics() {
@@ -473,11 +473,17 @@ bool exe_from_disc(std::vector<uint8_t> &exe) {
     const uint8_t *d = sec.data() + 24;
     for (size_t p = 0; p < 2048 && d[p];) {
       const uint8_t len = d[p];
+      if (len < 34 || p + len > 2048 || 33 + d[p + 32] > len) {
+        return false; // (not a directory)
+      }
       const uint8_t name_len = d[p + 32];
       const std::string name(reinterpret_cast<const char *>(d + p + 33), name_len);
       if (name.rfind("SLUS_008.84", 0) == 0) {
         const uint32_t f_lba = d[p + 2] | (d[p + 3] << 8) | (d[p + 4] << 16) | (d[p + 5] << 24);
         const uint32_t f_size = d[p + 10] | (d[p + 11] << 8) | (d[p + 12] << 16) | (d[p + 13] << 24);
+        if (f_size > 1024 * 1024) {
+          return false; // (guest RAM is 2 MB: not a program of this game's)
+        }
         exe.resize(f_size);
         for (uint32_t o = 0; o < f_size; o += 2048) {
           if (!read_sector(f_lba + o / 2048, sec.data())) {
@@ -812,8 +818,8 @@ void game_task(void *) {
   rt_gpu_set_async(g_gpu_task ? (g_gpu0_task ? 2 : 1) : 0);
   rt_gpu_set_list_walker(g_list_task && g_gpu_task && !g_gpu0_task ? 1 : 0);
   rt_gpu_set_frameskip(CONFIG_TPM_FRAMESKIP);
-  // the movies (when the overlay was recompiled: CONFIG_TPM_DISC_PATH); a
-  // test build's scripted presses assume the fixed timeline without them
+  // the movies; a test build's scripted presses assume the fixed timeline
+  // without them
 #if CONFIG_TPM_MOVIES
   rt_set_movies(g_presses.empty() ? 1 : 0);
 #else
@@ -860,17 +866,22 @@ std::string find_disc(const std::string &dir) {
 
 } // namespace
 
-bool init(const std::string &data_dir, const std::string &memory_card) {
+Start init(const std::string &data_dir, const std::string &memory_card) {
+  // (every way out but the last: what there is, stopped and freed)
+  const auto fail = [](Start why) {
+    deinit();
+    return why;
+  };
   g_memory_card = memory_card;
   const auto disc = find_disc(data_dir);
   if (disc.empty()) {
     logger.error("no disc image (.bin, raw 2352-byte sectors) in {}", data_dir);
-    return false;
+    return fail(Start::NoDisc);
   }
   g_disc = fopen(disc.c_str(), "rb");
   if (!g_disc) {
     logger.error("cannot open {}", disc);
-    return false;
+    return fail(Start::NoDisc);
   }
   setvbuf(g_disc, nullptr, _IONBF, 0); // the read-ahead buffers instead
   g_ra = static_cast<uint8_t *>(heap_caps_aligned_alloc(128, RA_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
@@ -879,20 +890,16 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   g_disc_sectors = static_cast<uint32_t>(ftell(g_disc) / 2352);
   logger.info("disc {}: {} sectors", disc, g_disc_sectors);
 
+  // the disc's own executable: what is translated, and checked to be the one
+  // the translator knows
   g_exe.clear();
-  if (FILE *f = fopen((data_dir + "/SLUS_008.84").c_str(), "rb")) {
-    fseek(f, 0, SEEK_END);
-    g_exe.resize(ftell(f));
-    fseek(f, 0, SEEK_SET);
-    if (fread(g_exe.data(), 1, g_exe.size(), f) != g_exe.size()) {
-      g_exe.clear();
-    }
-    fclose(f);
+  if (!g_ra) {
+    return fail(Start::NoMemory);
   }
-  if (g_exe.empty() && !exe_from_disc(g_exe)) {
-    logger.error("SLUS_008.84 not found (neither in {} nor on the disc)", data_dir);
-    deinit();
-    return false;
+  if (!exe_from_disc(g_exe) || !rt_exe_ok(g_exe.data(), static_cast<uint32_t>(g_exe.size()))) {
+    logger.error("{} is not the game's USA disc, Rev 1, in raw 2352-byte sectors ({})", disc,
+                 g_exe.empty() ? "no SLUS_008.84 on it" : "its SLUS_008.84 is another one");
+    return fail(Start::WrongDisc);
   }
 
   auto &emu = Tab5Emu::get();
@@ -900,8 +907,7 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   g_frames[1] = emu.frame_buffer1();
   if (!g_frames[0] || !g_frames[1]) {
     logger.error("no frame buffers");
-    deinit();
-    return false;
+    return fail(Start::NoMemory);
   }
   emu.palette(nullptr, 0);
   emu.native_size(FRAME_W, FRAME_H);
@@ -909,8 +915,7 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   emu.audio_max_wait_ms(30);
 
   if (!acquire_arena()) {
-    deinit();
-    return false;
+    return fail(Start::NoMemory);
   }
   g_ring = static_cast<int16_t *>(heap_caps_calloc(RING_FRAMES * 2, sizeof(int16_t), MALLOC_CAP_SPIRAM));
   g_resume = xSemaphoreCreateBinary();
@@ -948,8 +953,7 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   g_gpu_done[0] = false;
   g_gpu_done[1] = false;
   // stacks in PSRAM: on the P4 the cores reach internal RAM more slowly than
-  // cached PSRAM, and these stacks are hot (the recompiled code spills guest
-  // registers to its stack all the time)
+  // cached PSRAM, and these stacks are hot
   if (xTaskCreatePinnedToCoreWithCaps(gpu_task, "tpm_gpu", 8192, reinterpret_cast<void *>(1), 4, &g_gpu_task, 1,
                                       MALLOC_CAP_SPIRAM) != pdPASS) {
     g_gpu_task = nullptr;
@@ -995,18 +999,17 @@ bool init(const std::string &data_dir, const std::string &memory_card) {
   if (TPM_STATE_TEST) {
     xTaskCreatePinnedToCore(state_test_task, "tpm_stest", 8192, nullptr, 5, nullptr, 0);
   }
-  // The recompiled code nests a C frame per guest call (<= 304 bytes on
-  // RV32, guest chains seen up to 25 deep including interrupts): 32 KB, the
-  // arena's first part (PSRAM: on the P4 the cores reach cached PSRAM faster
-  // than internal RAM, and save states need it at a fixed address)
+  // 32 KB: the runtime's own calls, and the interrupts' (the game's code has
+  // its stack in guest RAM); the arena's first part (PSRAM: on the P4 the
+  // cores reach cached PSRAM faster than internal RAM, and save states need
+  // it at a fixed address)
   g_game_task = xTaskCreateStaticPinnedToCore(game_task, "tpm_game", STACK, nullptr, 5,
                                               reinterpret_cast<StackType_t *>(g_arena), &g_game_tcb, 0);
   if (!g_game_task) {
     logger.error("could not create the game task");
-    deinit();
-    return false;
+    return fail(Start::Error);
   }
-  return true;
+  return Start::Ok;
 }
 
 void deinit() {
@@ -1112,12 +1115,13 @@ void release_arena() {
 
 namespace {
 
-constexpr uint32_t kSnapVersion = 2;
+constexpr uint32_t kSnapVersion = 3;
 constexpr int kSnapSkips = 4;
 struct SnapHeader {
   char magic[4];
   uint32_t version;
   uint8_t elf_sha[32]; // the build that wrote it: return addresses in the stack
+  uint32_t code_id;    // the translated code, likewise (rt_code_id)
   uint32_t arena, arena_size, arena_used;
   uint32_t bss, bss_size, data, data_size;
   uint32_t stack_lo; // the saved part of the stack: [stack_lo, arena + STACK)
@@ -1327,6 +1331,7 @@ bool save_state(const std::string &path) {
   memcpy(h.magic, "TPMS", 4);
   h.version = kSnapVersion;
   memcpy(h.elf_sha, esp_app_get_description()->app_elf_sha256, sizeof h.elf_sha);
+  h.code_id = rt_code_id();
   h.arena = reinterpret_cast<uint32_t>(g_arena);
   h.arena_size = g_arena_size;
   h.arena_used = g_arena_used;
@@ -1366,6 +1371,12 @@ bool load_state(const std::string &path) {
     logger.error("load state: the game must be running and paused");
     return false;
   }
+  // (the launcher resumes a game right after its start: its code comes first,
+  // and rt_boot may have dropped the pause)
+  for (int i = 0; i < 1000 && rt_code_id() == 0 && !g_game_done.load(); i++) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  rt_pause(1);
   const int64_t t0 = esp_timer_get_time();
   StateFile f(path, false);
   if (!f.is_open()) {
@@ -1382,7 +1393,10 @@ bool load_state(const std::string &path) {
     return refuse("not a save state of this format");
   }
   if (memcmp(h.elf_sha, esp_app_get_description()->app_elf_sha256, sizeof h.elf_sha) != 0) {
-    return refuse("written by another firmware build; states load only into the build that wrote them");
+    return refuse("written by another build of the core; states load only into the build that wrote them");
+  }
+  if (h.code_id != rt_code_id()) {
+    return refuse("written with other translated code (another disc image?)");
   }
   if (h.arena != reinterpret_cast<uint32_t>(g_arena) || h.arena_size != g_arena_size ||
       h.arena_used != g_arena_used) {
@@ -1670,6 +1684,9 @@ void plat_audio(const int16_t *samples, int frames) {
 }
 
 uint64_t plat_time_us(void) { return static_cast<uint64_t>(esp_timer_get_time()); }
+
+// (the translator's: written and run at the same addresses)
+void plat_code_sync(void *code, uint32_t bytes) { emu::sdk::memory::sync_code(code, bytes); }
 
 void *plat_alloc(uint32_t size) {
   using namespace tpm::engine;

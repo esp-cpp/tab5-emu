@@ -32,8 +32,8 @@ set(GBA_SDK_CORE ON)
 ### from components/mgs/sdk ###
 set(MGS_SDK_CORE ON)
 ### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native):
-### tpm.core, from components/tpm/sdk, made from YOUR disc (components/tpm's
-### Kconfig: its path) ###
+### tpm.core, from components/tpm/sdk (it translates the game's code from the
+### player's own disc image when it starts) ###
 set(TPM_SDK_CORE ON)
 set(TPM_COMPONENTS tpm) # (its Kconfig only)
 ### PICO-8 (femto8, shared with esp-box-emu): pico8.core, from
@@ -209,14 +209,14 @@ if(JK_SDK_CORE)
   list(APPEND sdk_cores jk ${CMAKE_CURRENT_LIST_DIR}/components/jk/sdk)
 endif()
 if(TPM_SDK_CORE)
-  # (your disc image and the other menuconfig choices: components/tpm/Kconfig's
-  # CONFIG_TPM_*, the core project's settings of the same names less CONFIG_)
+  # (the menuconfig choices: components/tpm/Kconfig's CONFIG_TPM_*, the core
+  # project's settings of the same names less CONFIG_)
   set(EMU_SDK_CORE_ARGS_tpm)
-  foreach(v ENGINE DISC_PATH EXE_PATH GPU_BENCH_FILE MOVIES SLIDE_SECONDS GPU_WORKERS PPA_FILL FRAMESKIP
+  foreach(v GPU_BENCH_FILE MOVIES GPU_WORKERS PPA_FILL FRAMESKIP
           TEST_STATE TEST_PAUSE_VBLANK AUTOPRESS SERIAL_SCREENSHOT_SECONDS SERIAL_FULL_SHOT_VBLANK
           GPU_TRACE_VBLANK PROFILE_VBLANK BENCH_FROM BENCH_TO)
     set(x "${CONFIG_TPM_${v}}")
-    if(v MATCHES "_PATH$|_FILE$")
+    if(v MATCHES "_FILE$")
       if(x AND NOT IS_ABSOLUTE "${x}")
         set(x "${CMAKE_CURRENT_LIST_DIR}/${x}")
       endif()
