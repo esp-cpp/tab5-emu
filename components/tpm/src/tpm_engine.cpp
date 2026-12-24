@@ -78,10 +78,12 @@ TaskHandle_t g_game_task{nullptr};
 TaskHandle_t g_video_task{nullptr};
 TaskHandle_t g_gpu_task{nullptr};  // core 1: the GPU's command stream, top band
 TaskHandle_t g_gpu0_task{nullptr}; // core 0: the bottom band, in the game's idle time
+TaskHandle_t g_helper_task{nullptr}; // core 0: bands of a list, in the game's idle time (rt_gpu_helper)
+volatile bool g_helper_done{false};
 volatile int g_gpu_stop{0};
 volatile bool g_gpu_done[2]{};
 TaskHandle_t g_audio_task{nullptr};
-// core 1: the SPU's mixing. The game's thread (rt_hw.c) hands it one chunk at
+// core 0: the SPU's mixing. The game's thread (rt_hw.c) hands it one chunk at
 // a time and waits for it only before it touches the SPU again: ~10% of the
 // game's thread, which is what holds the game below full speed
 TaskHandle_t g_spu_task{nullptr};
@@ -741,16 +743,30 @@ void gpu_task(void *arg) {
   }
 }
 
+// core 0, below the game's thread (5): draws bands of the lists the worker
+// draws (front to back), in the time the game leaves
+void helper_task(void *) {
+  for (;;) {
+    rt_gpu_helper(&g_gpu_stop); // (returns after the band it is in)
+    g_helper_done = true;
+    while (g_gpu_stop) {
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
+    }
+    g_helper_done = false;
+  }
+}
+constexpr int HELPER_PRIORITY = 4;
 // the workers out of the GPU's state (each finishes what it took from the
 // queue; what is left stays queued, which is part of the state), and back
 bool gpu_stop_workers() {
   g_gpu_stop = 1;
   for (int i = 0; i < 300; i++) {
-    if ((!g_gpu_task || g_gpu_done[1]) && (!g_gpu0_task || g_gpu_done[0])) {
+    if ((!g_gpu_task || g_gpu_done[1]) && (!g_gpu0_task || g_gpu_done[0]) && (!g_helper_task || g_helper_done)) {
       return true;
     }
     if (g_gpu_task) xTaskNotifyGive(g_gpu_task);
     if (g_gpu0_task) xTaskNotifyGive(g_gpu0_task);
+    if (g_helper_task) xTaskNotifyGive(g_helper_task);
     vTaskDelay(pdMS_TO_TICKS(10));
   }
   logger.error("the GPU workers did not stop");
@@ -760,11 +776,12 @@ bool gpu_stop_workers() {
 void gpu_start_workers() {
   g_gpu_stop = 0;
   for (int i = 0; i < 300; i++) {
-    if ((!g_gpu_task || !g_gpu_done[1]) && (!g_gpu0_task || !g_gpu_done[0])) {
+    if ((!g_gpu_task || !g_gpu_done[1]) && (!g_gpu0_task || !g_gpu_done[0]) && (!g_helper_task || !g_helper_done)) {
       return;
     }
     if (g_gpu_task) xTaskNotifyGive(g_gpu_task);
     if (g_gpu0_task) xTaskNotifyGive(g_gpu0_task);
+    if (g_helper_task) xTaskNotifyGive(g_helper_task);
     vTaskDelay(pdMS_TO_TICKS(1));
   }
   logger.error("the GPU workers did not start again");
@@ -818,6 +835,10 @@ void game_task(void *) {
   rt_set_realtime(CONFIG_TPM_BENCH_FROM > 0 ? 0 : 1);
   rt_gpu_set_async(g_gpu_task ? (g_gpu0_task ? 2 : 1) : 0);
   rt_gpu_set_list_walker(g_list_task && g_gpu_task && !g_gpu0_task ? 1 : 0);
+  // the lists drawn front to back, each pixel once: less than half of the
+  // rasterizer's instructions, the same pictures
+  rt_gpu_set_front_to_back(g_list_task && g_gpu_task && !g_gpu0_task ? 1 : 0);
+  rt_gpu_set_helper(g_helper_task ? 1 : 0);
   rt_gpu_set_frameskip(CONFIG_TPM_FRAMESKIP);
   // the movies; a test build's scripted presses assume the fixed timeline
   // without them
@@ -968,23 +989,29 @@ Start init(const std::string &data_dir, const std::string &memory_card) {
     g_gpu0_task = nullptr;
     logger.warn("no second GPU worker: core 1 draws everything");
   }
+  g_helper_done = false;
+  if (g_gpu_task && CONFIG_TPM_GPU_WORKERS < 2 &&
+      xTaskCreatePinnedToCoreWithCaps(helper_task, "tpm_gpuh", 4096, nullptr, HELPER_PRIORITY, &g_helper_task, 0,
+                                      MALLOC_CAP_SPIRAM) != pdPASS) {
+    g_helper_task = nullptr;
+    logger.warn("no helper for the GPU worker: core 1 draws everything");
+  }
 #if CONFIG_TPM_PROFILE_VBLANK > 0
   xTaskCreatePinnedToCore(prof_task, "tpm_prof", 4096, nullptr, 10, nullptr, 0);
   xTaskCreatePinnedToCore(prof_task, "tpm_profg", 4096, reinterpret_cast<void *>(1), 10, nullptr, 1);
 #endif
   xTaskCreatePinnedToCoreWithCaps(audio_task, "tpm_audio", 4096, nullptr, 7, &g_audio_task, 1, MALLOC_CAP_SPIRAM);
-  // the SPU's mixer: above the rasterizer (4) and the audio and video helpers
-  // (7, 6) on core 1, so the game's thread seldom waits for a chunk
+  // the SPU's mixer: on the game's core, over the game (5): core 1 is full with
+  // the drawing in most levels, this one has a tenth to spare
   if (!g_spu_done) {
     g_spu_done = xSemaphoreCreateBinary();
   }
-  if (!g_spu_done || xTaskCreatePinnedToCoreWithCaps(spu_task, "tpm_spu", 4096, nullptr, 8, &g_spu_task, 1,
+  if (!g_spu_done || xTaskCreatePinnedToCoreWithCaps(spu_task, "tpm_spu", 4096, nullptr, 8, &g_spu_task, 0,
                                                      MALLOC_CAP_SPIRAM) != pdPASS) {
     g_spu_task = nullptr;
     logger.warn("no SPU worker: the game's thread mixes the sound");
   }
-  // the list walker: below the SPU's mixer (a chunk is waited for sooner),
-  // above the rasterizer, which draws what it walks
+  // the list walker: above the rasterizer, which draws what it walks
   if (!g_list_done) {
     g_list_done = xSemaphoreCreateBinary();
   }
@@ -1028,15 +1055,20 @@ void deinit() {
   }
   if (g_gpu_task || g_gpu0_task) {
     g_gpu_stop = 1;
-    for (int i = 0; i < 100 && ((g_gpu_task && !g_gpu_done[1]) || (g_gpu0_task && !g_gpu_done[0])); i++) {
+    for (int i = 0; i < 100 && ((g_gpu_task && !g_gpu_done[1]) || (g_gpu0_task && !g_gpu_done[0]) ||
+                                (g_helper_task && !g_helper_done));
+         i++) {
       if (g_gpu_task) xTaskNotifyGive(g_gpu_task);
       if (g_gpu0_task) xTaskNotifyGive(g_gpu0_task);
+      if (g_helper_task) xTaskNotifyGive(g_helper_task);
       vTaskDelay(pdMS_TO_TICKS(10));
     }
     if (g_gpu_task) vTaskDeleteWithCaps(g_gpu_task);
     if (g_gpu0_task) vTaskDeleteWithCaps(g_gpu0_task);
-    g_gpu_task = g_gpu0_task = nullptr;
+    if (g_helper_task) vTaskDeleteWithCaps(g_helper_task);
+    g_gpu_task = g_gpu0_task = g_helper_task = nullptr;
   }
+  Draw_FrontFree(); // (a game that did not get to rt_shutdown still has it)
   g_stop = true;
   if (g_video_task) {
     xTaskNotifyGive(g_video_task);
@@ -1626,6 +1658,21 @@ void plat_gpu_kick(void) {
 // queue, sleeps until a worker made some (it must not spin: the second
 // worker shares its core)
 void plat_gpu_idle(void) { ulTaskNotifyTake(pdTRUE, 1); }
+
+// The helper of the front-to-back drawing (rt_gpu_helper).
+void plat_gpu_helper_wake(void) {
+  if (tpm::engine::g_helper_task) {
+    xTaskNotifyGive(tpm::engine::g_helper_task);
+  }
+}
+void plat_gpu_helper_wait(void) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20)); }
+// The worker waits for the band the helper is in: over the game's thread with
+// it, until that is done
+void plat_gpu_boost_helper(int on) {
+  if (tpm::engine::g_helper_task) {
+    vTaskPrioritySet(tpm::engine::g_helper_task, on ? 6 : tpm::engine::HELPER_PRIORITY);
+  }
+}
 
 void plat_gpu_wake_producer(void) {
   if (tpm::engine::g_game_task) {
