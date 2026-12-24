@@ -62,7 +62,7 @@ file(GLOB native_srcs ${TPM_DECOMP}/src/*.c)
 set_source_files_properties(${native_srcs} PROPERTIES
   COMPILE_OPTIONS "-w;-fno-strict-aliasing;-fwrapv;-Wno-error;-fomit-frame-pointer"
   COMPILE_DEFINITIONS "TPM_PORT;NON_MATCHING;main=tpm_main"
-  INCLUDE_DIRECTORIES "${TPM_DECOMP}/include")
+  INCLUDE_DIRECTORIES "${TPM_DECOMP}/include;${rt};${rv}")
 set(guest_ram ${rv}/rv_syms_us.S)
 # (psyz's headers for these only: its setjmp.h is the PSX's, which the glue
 # must not get)
