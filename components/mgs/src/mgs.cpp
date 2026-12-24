@@ -119,6 +119,8 @@ void Mgs_ArenaBind(void);
 void Mgs_ArenaRelease(void);
 unsigned char *Mgs_ArenaBase(size_t *size);
 void Mgs_ThreadsPause(void); // port/esp32_threads.c: the live PSX thread
+void Mgs_LogStart(void);     // port/psyz_port.c
+void Mgs_LogShutdown(void);
 void Mgs_ThreadsResume(void);
 void Mgs_ThreadsStopAll(void);
 void Mgs_CdInit(void); // port/virtual_cd.c: open / close the disc files
@@ -413,6 +415,7 @@ bool init(const Config &config) {
     Mgs_CdDeinit();
     return false;
   }
+  Mgs_LogStart(); // (its lines go out from a task of their own)
   Mgs_StartVblank();
   // The game's main(): it builds the mts scheduler, opens its threads and
   // hands over to them, so this task mostly sleeps suspended afterwards.
@@ -429,6 +432,7 @@ bool init(const Config &config) {
     Mgs_StopVblank();
     mgs_platform_audio_stop();
     Mgs_CdDeinit();
+    Mgs_LogShutdown();
     return false;
   }
 #endif
@@ -446,6 +450,7 @@ bool init(const Config &config) {
     Mgs_StopVblank();
     mgs_platform_audio_stop();
     Mgs_CdDeinit();
+    Mgs_LogShutdown();
     return false;
   }
 #if defined(EMU_SDK_CORE_BUILD)

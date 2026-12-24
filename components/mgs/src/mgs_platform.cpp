@@ -40,6 +40,7 @@ void mgs_platform_init(const char *data_dir) { g_sd_root = data_dir ? data_dir :
 
 extern "C" {
 void Psyz_SpuInit(void);
+int Mgs_Printf(const char *fmt, ...);                                  // port/psyz_port.c
 extern int psyz_spu_by_voice; // psyz_spu.c: 1 mixes a block a voice at a time
 void Psyz_SpuPullSamples(short *out, int num_frames);
 extern volatile unsigned psyz_spu_irq_raised, psyz_spu_voices_active, psyz_spu_irq_caught_up; // psyz_spu.c
@@ -102,7 +103,8 @@ void audio_task(void *) {
     if (now - last_report > 5000000) {
       unsigned cnt, irq, cur, act;
       Psyz_SpuDebug(&cnt, &irq, 23, &cur, &act);
-      printf("[audio] pulls %u loud-samples %u voices %u spu-irq raised %u delivered %u | spucnt %04x irq_addr %04x "
+      // (not stdio: its UART held the mixer, and the game below it, for 16 ms)
+      Mgs_Printf("[audio] pulls %u loud-samples %u voices %u spu-irq raised %u delivered %u | spucnt %04x irq_addr %04x "
              "v23 cur %05x active %u | mix %u ms present %u ms caught-up %u late %u short %u\n",
              pulls, loud, psyz_spu_voices_active, psyz_spu_irq_raised, mgs_spu_irq_delivered, cnt, irq, cur, act,
              (unsigned)(mix_us / 1000), mgs_prof_present_us / 1000u, psyz_spu_irq_caught_up, late_pulls,
