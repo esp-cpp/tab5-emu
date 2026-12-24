@@ -9,6 +9,7 @@
 
 #include "esp_app_desc.h"
 #include "esp_attr.h"
+#include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -40,14 +41,21 @@ mgs::Config g_config;
 bool g_initialized{false};
 bool g_paused{false};
 std::atomic<bool> g_main_returned{false};
+// This start of the game, in an emulator-SDK core. The game's parked threads
+// wait inside the firmware there, on a semaphore from its heap (compat's task
+// notifications), and a state holds them with that address: in another start
+// it is somebody else's memory, and a thread that wakes on it hangs the
+// device. So a state only loads into the start that saved it. (Linked into the
+// firmware, they wait on their control blocks alone, and it always does: 0.)
+uint32_t g_session{0};
 TaskHandle_t g_main_task{nullptr};
 // The main game task's stack at a fixed address, so a save state can hold
 // its context (the mts "system" thread parks on this stack).
 constexpr size_t kMainStackBytes = 16 * 1024;
 #if defined(EMU_SDK_CORE_BUILD)
 // (FreeRTOS takes a task's stack only in memory it maps itself, not an
-// emulator-SDK core's statics: from the heap)
-StackType_t *g_main_stack{nullptr};
+// emulator-SDK core's statics: a part of the arena, port/esp32_arena.c)
+#define g_main_stack (reinterpret_cast<StackType_t *>(mgs_main_stack))
 #define G_MAIN_STACK_BYTES kMainStackBytes
 #else
 EXT_RAM_BSS_ATTR StackType_t g_main_stack[kMainStackBytes / sizeof(StackType_t)];
@@ -100,6 +108,11 @@ unsigned char *Mgs_ArenaBorrow(size_t bytes) {
 }
 unsigned char *mgs_main_ram{nullptr};
 unsigned char *mgs_face_group{nullptr};
+#if defined(EMU_SDK_CORE_BUILD)
+extern const unsigned mgs_main_stack_bytes;
+const unsigned mgs_main_stack_bytes = kMainStackBytes;
+unsigned char *mgs_main_stack{nullptr};
+#endif
 unsigned short *g_RawVram{nullptr};
 int Mgs_ArenaAcquire(void);
 void Mgs_ArenaBind(void);
@@ -118,6 +131,7 @@ extern unsigned mgs_frame_seq;         // port/esp32_vblank.c
 extern unsigned mgs_vblank_count;
 extern volatile const char *mgs_tick_phase;
 extern volatile int mgs_in_printf;     // port/psyz_port.c
+extern volatile int mgs_cd_pump_busy;  // port/virtual_cd.c
 int Mgs_CurrentThread(void);
 void Mgs_ThreadsReport(const char *when);
 void Mgs_HeapCheck(const char *where);
@@ -179,12 +193,23 @@ bool reset_statics() {
   return true;
 }
 
+// Does somebody a freeze would suspend hold a lock? A game thread in printf
+// (the next log line of any other task would wait forever: holding stdout's
+// lock meanwhile, flockfile, does nothing in an emulator-SDK core, where the
+// printf is the firmware's), or whoever delivers from the CD, the tick or a
+// game thread, and may wait for the card with the card's locks.
+bool holds_lock() { return mgs_in_printf != 0 || mgs_cd_pump_busy != 0; }
+
+bool is_idle() {
+  return mts_active_task_800C0DB0 == MTS_TASK_IDLE && psyz_critical_depth == 0 && !holds_lock();
+}
+
 // Wait (up to max_ms) for the mts scheduler to reach its idle task outside a
 // critical section: at that point no game thread holds a lock (file, heap,
 // stdio) and the whole thing can be frozen or torn down safely.
 bool wait_for_idle(int max_ms) {
   for (int waited = 0; waited < max_ms; waited += 2) {
-    if (mts_active_task_800C0DB0 == MTS_TASK_IDLE && psyz_critical_depth == 0) {
+    if (is_idle()) {
       return true;
     }
     vTaskDelay(pdMS_TO_TICKS(2));
@@ -192,27 +217,28 @@ bool wait_for_idle(int max_ms) {
   return false;
 }
 
-// Freeze the game at a quiescent point: hold the vblank tick first (nothing
-// can wake an mts thread without it), then the running thread.
-void freeze() {
-  wait_for_idle(500);
-  Mgs_PauseVblank();
-  // the observation above could have been undone by the tick before it was
-  // held (it may have woken a game thread in the gap): look again now that
-  // nothing wakes a thread any more, and give a running one a last chance
-  // to park
-  if (!(mts_active_task_800C0DB0 == MTS_TASK_IDLE && psyz_critical_depth == 0)) {
-    wait_for_idle(200);
+// ... or at least for the locks (a card read or a line takes milliseconds)
+void wait_for_locks() {
+  for (int waited = 0; holds_lock() && waited < 5000; waited++) {
+    vTaskDelay(pdMS_TO_TICKS(1));
   }
-  // the running thread is suspended wherever it is: holding stdout's and
-  // stderr's locks meanwhile keeps that from being inside printf (the game
-  // prints a lot while it boots), where it would keep the lock and the next
-  // log line from any other task would wait forever
-  flockfile(stdout);
-  flockfile(stderr);
+}
+
+// Freeze the game at a quiescent point: hold the vblank tick first (nothing
+// can wake an mts thread without it), then the running thread. The caller is
+// above both on their core: what it has seen at the end of a wait is still so
+// when it suspends them.
+void freeze() {
+  if (!wait_for_idle(500)) {
+    wait_for_locks();
+  }
+  Mgs_PauseVblank();
+  // not idle: the running thread gets a last chance to park, now that nothing
+  // wakes another one; if it does not, it is suspended wherever it is
+  if (!is_idle() && !wait_for_idle(200)) {
+    wait_for_locks();
+  }
   Mgs_ThreadsPause();
-  funlockfile(stderr);
-  funlockfile(stdout);
   if (mts_active_task_800C0DB0 != MTS_TASK_IDLE) {
     logger.warn("frozen with mts task {} active (not idle)", mts_active_task_800C0DB0);
   }
@@ -222,7 +248,8 @@ void freeze() {
 // reports a wedged game; this timer watches that the vblank tick and the
 // game's frames keep advancing and, when they stop, prints the scheduler
 // state through esp_rom_printf (which bypasses the stdio locks a wedged
-// printf would hold).
+// printf would hold; not in an emulator-SDK core, where it is the firmware's
+// printf).
 esp_timer_handle_t g_hang_timer{nullptr};
 std::atomic<bool> g_hang_enabled{false}; // written by the cart task, read by the timer callback
 unsigned g_hang_vbl{0}, g_hang_frame{0};
@@ -397,9 +424,6 @@ bool init(const Config &config) {
   if (!g_main_tcb_p) {
     g_main_tcb_p = static_cast<StaticTask_t *>(heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL));
   }
-  if (!g_main_stack) {
-    g_main_stack = static_cast<StackType_t *>(heap_caps_malloc(kMainStackBytes, MALLOC_CAP_SPIRAM));
-  }
   if (!g_main_tcb_p || !g_main_stack) {
     logger.error("no memory for the game task's stack and control block");
     Mgs_StopVblank();
@@ -424,6 +448,10 @@ bool init(const Config &config) {
     Mgs_CdDeinit();
     return false;
   }
+#if defined(EMU_SDK_CORE_BUILD)
+  // (the time since the device's start, to the CPU's cycle: no two alike)
+  g_session = (static_cast<uint32_t>(esp_timer_get_time()) * 2654435761u ^ esp_cpu_get_cycle_count()) | 1u;
+#endif
   g_initialized = true;
   start_hang_detector();
   Mgs_HeapCheck("init: done");
@@ -456,8 +484,9 @@ struct SnapHeader {
   uint32_t n_threads;
   MgsThreadSnap threads[MGS_SNAPSHOT_THREADS];
   uint32_t layout[12];     // what the state really depends on, see layout_signature()
+  uint32_t session;        // which start of the game wrote it, see g_session
 };
-constexpr uint32_t kSnapVersion = 4; // 4: the arena (main RAM, VRAM, SPU, queues, stacks) is a region
+constexpr uint32_t kSnapVersion = 5; // 4: the arena (main RAM, VRAM, SPU, queues, stacks) is a region; 5: session
 
 // A state is raw memory full of absolute addresses: pointers into the game's
 // statics and into its code (actor callbacks, scheduler entries). It loads
@@ -499,7 +528,9 @@ std::vector<SnapRegion> snapshot_regions() {
       {reinterpret_cast<uint32_t>(_mgs_data_start), static_cast<uint32_t>(_mgs_data_end - _mgs_data_start)},
       {reinterpret_cast<uint32_t>(_mgs_sbss_start), static_cast<uint32_t>(_mgs_sbss_end - _mgs_sbss_start)},
       {reinterpret_cast<uint32_t>(_mgs_sdata_start), static_cast<uint32_t>(_mgs_sdata_end - _mgs_sdata_start)},
+#if !defined(EMU_SDK_CORE_BUILD) // (a core's is in the arena)
       {reinterpret_cast<uint32_t>(g_main_stack), static_cast<uint32_t>(G_MAIN_STACK_BYTES)},
+#endif
       {reinterpret_cast<uint32_t>(Mgs_ArenaBase(&arena_size)), static_cast<uint32_t>(arena_size)},
   };
 }
@@ -539,6 +570,7 @@ bool save_state(const std::string &path) {
   h.n_threads = MGS_SNAPSHOT_THREADS;
   Mgs_ThreadsSnapshot(h.threads, MGS_SNAPSHOT_THREADS);
   layout_signature(h.layout);
+  h.session = g_session;
   FILE *f = fopen(path.c_str(), "wb");
   if (!f) {
     logger.error("save state: cannot open {}", path);
@@ -588,6 +620,11 @@ bool load_state(const std::string &path) {
     fclose(f);
     return false;
   }
+  if (h.session != g_session) {
+    logger.error("load state: {} is from another start of the game; it cannot be loaded into this one", path);
+    fclose(f);
+    return false;
+  }
   const auto regions = snapshot_regions();
   if (h.n_regions != regions.size() || h.n_threads != MGS_SNAPSHOT_THREADS) {
     logger.error("load state: layout mismatch");
@@ -618,6 +655,12 @@ bool load_state(const std::string &path) {
       fclose(f);
       return false;
     }
+  }
+  if (!Mgs_ThreadsMatch(h.threads, MGS_SNAPSHOT_THREADS)) {
+    logger.error("load state: {} was saved in a screen that has been left since (a codec call); it cannot be loaded now",
+                 path);
+    fclose(f);
+    return false;
   }
   Psyz_GpuSync();
   // the one platform task that runs during a pause and reads this file's
@@ -747,8 +790,6 @@ void deinit() {
 #if defined(EMU_SDK_CORE_BUILD)
     heap_caps_free(g_main_tcb_p); // (the task is gone: compat stopped it first)
     g_main_tcb_p = nullptr;
-    heap_caps_free(g_main_stack);
-    g_main_stack = nullptr;
 #endif
   }
   // let the scheduler retire the deleted tasks before their memory goes away
@@ -758,15 +799,9 @@ void deinit() {
   Mgs_CdDeinit();
   Mgs_LogShutdown();
   Mgs_TextShutdown();
-#if defined(EMU_SDK_CORE_BUILD)
-  // (an emulator-SDK core goes away with its game, and its next load starts
-  // from the core file: no statics to put back, and no copy of them to keep)
-  heap_caps_free(g_data_snapshot);
-  g_data_snapshot = nullptr;
-#else
-  // the game is gone: its statics can be put back for the next launch
+  // the game is gone: its statics can be put back for the next launch (an
+  // emulator-SDK core's: for the menu's Reset)
   reset_statics();
-#endif
   Mgs_HeapCheck("deinit: done");
   logger.info("stopped; internal free {} B, PSRAM free {} B", heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
               heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -779,6 +814,12 @@ void release_arena() {
     return; // in use
   }
   Mgs_ArenaRelease();
+#if defined(EMU_SDK_CORE_BUILD)
+  // (an emulator-SDK core goes away with its game, and its next load starts
+  // from the core file: no copy of the statics to keep)
+  heap_caps_free(g_data_snapshot);
+  g_data_snapshot = nullptr;
+#endif
 #endif
 }
 

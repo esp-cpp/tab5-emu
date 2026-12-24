@@ -54,14 +54,19 @@ constexpr int kAudioFrames = 221; // 5 ms: the SPU interrupt is raised at pull t
 TaskHandle_t g_audio_task{nullptr};
 std::atomic<bool> g_audio_stop{false};
 std::atomic<bool> g_audio_done{false};
+std::atomic<bool> g_audio_hold{false};
 
 void audio_task(void *) {
   // MGS clocks its sound driver off the SPU interrupt (voice 23 loops a blank
-  // sample, the IRQ address toggled ahead of it): mixed a voice at a time,
-  // the beats came irregularly (a third of them re-armed behind the voice
-  // and caught up, against a tenth sample by sample) and the opening's
-  // streamed audio was choppier. Sample by sample costs ~2.5x the mixing.
-  psyz_spu_by_voice = 0;
+  // sample, the IRQ address toggled ahead of it, ~98 Hz). The queue takes
+  // samples in bursts: mixed a voice at a time (2.5x faster than sample by
+  // sample) two or three chunks were done back to back, the voice passed the
+  // next address before the driver had set it, a third of the beats came late
+  // and the opening's streamed audio was choppy. So a chunk (5 ms) is not
+  // begun before the 4th tick after the last one: still fast enough to catch up.
+  psyz_spu_by_voice = 1;
+  constexpr TickType_t kPace = pdMS_TO_TICKS(4);
+  TickType_t begun = xTaskGetTickCount();
   auto &emu = Tab5Emu::get();
   static int16_t buf[kAudioFrames * 2];
   int64_t last_report = esp_timer_get_time();
@@ -69,6 +74,14 @@ void audio_task(void *) {
   int64_t mix_us = 0, last_pull = 0;
   unsigned late_pulls = 0, short_writes = 0;
   while (!g_audio_stop.load()) {
+    if (g_audio_hold.load()) {
+      vTaskSuspend(nullptr); // (mgs_platform_audio_pause)
+      continue;
+    }
+    if (const TickType_t since = xTaskGetTickCount() - begun; since < kPace) {
+      vTaskDelay(kPace - since);
+    }
+    begun = xTaskGetTickCount();
     const int64_t t0 = esp_timer_get_time();
     Psyz_SpuPullSamples(buf, kAudioFrames);
     mix_us += esp_timer_get_time() - t0;
@@ -116,8 +129,10 @@ bool mgs_platform_audio_start() {
   emu.audio_max_wait_ms(30);
   g_audio_stop = false;
   g_audio_done = false;
-  // Core 0: the game core has slack while it waits for the rasterizer on
-  // core 1, and the mixer (13-30% of a core) was eating into drawing time.
+  g_audio_hold = false;
+  // Core 0, above the game: a voice the game keys on, or a register it writes,
+  // never comes in the middle of a chunk (voice_run has the voice in locals and
+  // would write the old note back over it).
   // Its stack in PSRAM: created per session, it would otherwise take the LP
   // SRAM once the internal heap is fragmented (see snes.cpp).
   if (xTaskCreatePinnedToCoreWithCaps(audio_task, "mgs_audio", 4096, nullptr, 7, &g_audio_task, 0,
@@ -133,6 +148,7 @@ void mgs_platform_audio_stop() {
     return;
   }
   g_audio_stop = true;
+  g_audio_hold = false;
   vTaskResume(g_audio_task); // in case it was paused
   // it parks itself once done: then free its TCB and PSRAM stack
   while (!g_audio_done.load() || eTaskGetState(g_audio_task) != eSuspended) {
@@ -142,14 +158,21 @@ void mgs_platform_audio_stop() {
   g_audio_task = nullptr;
 }
 
+// The mixer suspends itself, between two chunks: suspended from here it could
+// be in its report's printf, whose lock it would keep, or in the middle of a
+// voice, which it would finish after a save state has put another in its place.
 void mgs_platform_audio_pause() {
   if (g_audio_task) {
-    vTaskSuspend(g_audio_task);
+    g_audio_hold = true;
+    while (eTaskGetState(g_audio_task) != eSuspended) {
+      vTaskDelay(pdMS_TO_TICKS(1));
+    }
   }
 }
 
 void mgs_platform_audio_resume() {
   if (g_audio_task) {
+    g_audio_hold = false;
     vTaskResume(g_audio_task);
   }
 }

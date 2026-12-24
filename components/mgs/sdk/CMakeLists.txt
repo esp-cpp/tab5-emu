@@ -78,6 +78,6 @@ emu_sdk_add_core(mgs
   INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}/include" "${M}/include" "${M}/src" "${M}/shim"
                ${MGS_ROOT}/source ${MGS_ROOT}/source/include ${PSYZ}/include ${PSYZ}/src
   # (the Kconfig options the firmware sets: CONFIG_MGS_*)
-  DEFINITIONS CONFIG_MGS_ENGINE=1 CONFIG_MGS_PPA_FILL=1 "CONFIG_MGS_START_STAGE=\"title\""
+  DEFINITIONS CONFIG_MGS_ENGINE=1 CONFIG_MGS_PPA_FILL=1 PSYZ_SOFT_FRONT=1 "CONFIG_MGS_START_STAGE=\"title\""
               "MGS_CORE_VERSION=\"${version}\""
   OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-Wno-error>)
