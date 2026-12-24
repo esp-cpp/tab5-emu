@@ -41,6 +41,7 @@ mgs::Config g_config;
 bool g_initialized{false};
 bool g_paused{false};
 std::atomic<bool> g_main_returned{false};
+bool g_broken{false}; // half a state was loaded: running() says it is over
 // This start of the game, in an emulator-SDK core. The game's parked threads
 // wait inside the firmware there, on a semaphore from its heap (compat's task
 // notifications), and a state holds them with that address: in another start
@@ -134,6 +135,7 @@ extern unsigned mgs_vblank_count;
 extern volatile const char *mgs_tick_phase;
 extern volatile int mgs_in_printf;     // port/psyz_port.c
 extern volatile int mgs_cd_pump_busy;  // port/virtual_cd.c
+extern volatile int mgs_in_file;       // port/platform_headless.c
 int Mgs_CurrentThread(void);
 void Mgs_ThreadsReport(const char *when);
 void Mgs_HeapCheck(const char *where);
@@ -198,9 +200,10 @@ bool reset_statics() {
 // Does somebody a freeze would suspend hold a lock? A game thread in printf
 // (the next log line of any other task would wait forever: holding stdout's
 // lock meanwhile, flockfile, does nothing in an emulator-SDK core, where the
-// printf is the firmware's), or whoever delivers from the CD, the tick or a
-// game thread, and may wait for the card with the card's locks.
-bool holds_lock() { return mgs_in_printf != 0 || mgs_cd_pump_busy != 0; }
+// printf is the firmware's), or in a file (its own save to the memory card), or
+// whoever delivers from the CD, the tick or a game thread, and may wait for the
+// card with the card's locks.
+bool holds_lock() { return mgs_in_printf != 0 || mgs_cd_pump_busy != 0 || mgs_in_file != 0; }
 
 bool is_idle() {
   return mts_active_task_800C0DB0 == MTS_TASK_IDLE && psyz_critical_depth == 0 && !holds_lock();
@@ -227,9 +230,9 @@ void wait_for_locks() {
 }
 
 // Freeze the game at a quiescent point: hold the vblank tick first (nothing
-// can wake an mts thread without it), then the running thread. The caller is
-// above both on their core: what it has seen at the end of a wait is still so
-// when it suspends them.
+// can wake an mts thread without it; it stops itself between two rounds), then
+// the running thread. The caller is above both on their core: what it has seen
+// at the end of the last wait is still so when it suspends that thread.
 void freeze() {
   if (!wait_for_idle(500)) {
     wait_for_locks();
@@ -392,6 +395,7 @@ bool init(const Config &config) {
   Mgs_PrintfSnapshotSetup();
   Psyz_GpuSnapshotSetup();
   g_main_returned = false;
+  g_broken = false;
   g_paused = false;
   // The game opens "cdrom:\MGS\NAME;1"; the translator maps that onto
   // <root>/MGS/NAME, so the root is the directory *above* the data dir, and
@@ -467,7 +471,7 @@ bool init(const Config &config) {
 #endif
 }
 
-bool running() { return g_initialized && !g_main_returned.load(); }
+bool running() { return g_initialized && !g_main_returned.load() && !g_broken; }
 
 extern "C" void Mgs_SnapshotPreserve(void *p, size_t n) { g_preserve.emplace_back(p, n); }
 extern "C" void Mgs_MainTaskStack(void **base, size_t *size) {
@@ -557,8 +561,8 @@ bool io_chunked(FILE *f, void *p, size_t n, bool writing) {
 
 bool save_state(const std::string &path) {
 #if defined(CONFIG_MGS_ENGINE)
-  if (!g_initialized || !g_paused) {
-    logger.error("save state: the game must be paused");
+  if (!g_initialized || !g_paused || g_broken) {
+    logger.error("save state: {}", g_broken ? "half a state was loaded, there is no game to save" : "the game must be paused");
     return false;
   }
   const int64_t t0 = esp_timer_get_time();
@@ -587,7 +591,7 @@ bool save_state(const std::string &path) {
     ok = ok && io_chunked(f, reinterpret_cast<void *>(r.addr), r.size, true);
     total += r.size;
   }
-  fclose(f);
+  ok = fclose(f) == 0 && ok;
   logger.info("save state: {} {} ({} KB in {} ms)", ok ? "wrote" : "FAILED", path, total / 1024,
               (esp_timer_get_time() - t0) / 1000);
   return ok;
@@ -685,20 +689,24 @@ bool load_state(const std::string &path) {
   for (size_t i = 0; i < g_preserve.size(); i++) {
     memcpy(g_preserve[i].first, kept[i].data(), kept[i].size());
   }
+  // (from here on there is no way back: the game ends, and is not resumed)
   if (!ok) {
     Mgs_CdReleaseReadAhead();
-    logger.error("load state: short read from {} -- the game memory is now inconsistent, reset", path);
+    logger.error("load state: {} could not be read to its end; the game cannot go on", path);
+    g_broken = true;
     return false;
   }
   if (!Mgs_ThreadsRestore(h.threads, MGS_SNAPSHOT_THREADS)) {
     Mgs_CdReleaseReadAhead();
-    logger.error("load state: could not restore the game threads -- reset");
+    logger.error("load state: the game's threads could not be restored; the game cannot go on");
+    g_broken = true;
     return false;
   }
   Mgs_CdAfterRestore();
   Mgs_CdReleaseReadAhead();
   Psyz_GpuAfterRestore();
   Mgs_PrintfAfterRestore();
+  g_broken = false; // (this one is whole, whatever the last one was)
   mgs_frame_seq++; // show the restored frame
   g_hang_vbl = mgs_vblank_count;
   g_hang_frame = mgs_frame_seq;
@@ -762,7 +770,7 @@ void pause() {
 
 void resume() {
 #if defined(CONFIG_MGS_ENGINE)
-  if (!g_initialized || !g_paused) {
+  if (!g_initialized || !g_paused || g_broken) {
     return;
   }
   g_paused = false;

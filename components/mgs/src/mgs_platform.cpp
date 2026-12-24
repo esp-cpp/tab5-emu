@@ -166,7 +166,12 @@ void mgs_platform_audio_stop() {
 void mgs_platform_audio_pause() {
   if (g_audio_task) {
     g_audio_hold = true;
+    int waited = 0;
     while (eTaskGetState(g_audio_task) != eSuspended) {
+      if (++waited > 1000) { // (never seen; the menu opens all the same)
+        vTaskSuspend(g_audio_task);
+        break;
+      }
       vTaskDelay(pdMS_TO_TICKS(1));
     }
   }
