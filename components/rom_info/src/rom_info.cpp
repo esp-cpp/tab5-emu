@@ -6,6 +6,10 @@
 
 #include "tab5-emu.hpp"
 
+// The application's, if it has one: the list goes on (every few games, some of
+// which are opened to see what they are)
+extern "C" __attribute__((weak)) void rom_info_progress(void);
+
 static std::string trim(const std::string &s) {
   auto b = s.find_first_not_of(" \t\r\n");
   if (b == std::string::npos) return "";
@@ -43,7 +47,11 @@ std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
   }
   // csv: rom_path, boxart_path, name (name last since it may contain commas)
   std::string line;
+  int rows = 0;
   while (std::getline(metadata, line)) {
+    if (rom_info_progress && ++rows % 8 == 0) {
+      rom_info_progress();
+    }
     if (line.empty() || line[0] == '#') {
       continue;
     }

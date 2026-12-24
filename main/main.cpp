@@ -67,6 +67,12 @@ static Gui::UpdateView update_view(const UpdateStatus &u) {
   return {};
 }
 
+// The game list is read from the card, some of it file by file: for a large
+// collection longer than a stage of the start may take (boot_guard.hpp)
+extern "C" void rom_info_progress(void) { boot_guard::progress(); }
+// A restart is about to wait for the display (emulink's, for an update)
+extern "C" void emulink_restarting(void) { boot_guard::arm(10000); }
+
 // A failed C++ allocation would surface as std::bad_alloc in whoever did not
 // catch it, far from the cause. Fail here instead, with the size, the task
 // and the caller's backtrace on the console.
@@ -92,8 +98,7 @@ void operator delete(void *p, size_t) noexcept { free(p); }
 void operator delete[](void *p, size_t) noexcept { free(p); }
 
 extern "C" void app_main(void) {
-  // (a start takes about 10 s; a core dump printed first, some more)
-  boot_guard::arm(60000);
+  boot_guard::begin(); // (a start takes about 10 s)
   espp::Logger logger({.tag = "tab5-emu", .level = espp::Logger::Verbosity::INFO});
   logger.info("Bootup");
   // an exception nobody catches ends in abort(): say which one first, so the
@@ -123,6 +128,7 @@ extern "C" void app_main(void) {
 
   // initialize the hardware abstraction layer
   auto internal_free_log = [&](const char *stage) {
+    boot_guard::progress();
     multi_heap_info_t info;
     heap_caps_get_info(&info, MALLOC_CAP_INTERNAL);
     logger.info("internal RAM after {}: free {} (largest {}), dma-capable {}; {} blocks allocated ({} bytes)", stage,
@@ -140,6 +146,8 @@ extern "C" void app_main(void) {
   }
   internal_free_log("initialize_tab5");
 
+  // (a large card without a free count has its whole table read)
+  boot_guard::progress(180000);
   if (!emu.initialize_sdcard()) {
     logger.warn("Failed to initialize SD card!");
     logger.warn("This may happen if the SD card is not inserted.");
