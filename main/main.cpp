@@ -18,6 +18,7 @@
 #include "logger.hpp"
 #include "task_monitor.hpp"
 
+#include "boot_guard.hpp"
 #include "carts.hpp"
 #include "devlink.hpp"
 #include "gui.hpp"
@@ -91,6 +92,8 @@ void operator delete(void *p, size_t) noexcept { free(p); }
 void operator delete[](void *p, size_t) noexcept { free(p); }
 
 extern "C" void app_main(void) {
+  // (a start takes about 10 s; a core dump printed first, some more)
+  boot_guard::arm(60000);
   espp::Logger logger({.tag = "tab5-emu", .level = espp::Logger::Verbosity::INFO});
   logger.info("Bootup");
   // an exception nobody catches ends in abort(): say which one first, so the
@@ -235,6 +238,9 @@ extern "C" void app_main(void) {
   // rolls back to the firmware it was updated from on the next reset)
   // (not without USB: no other update could come in to fix that)
   if (usb_up) DevLink::mark_app_valid();
+  if (boot_guard::started() != ESP_OK) {
+    logger.warn("restarts are not watched: no room for the shutdown handler");
+  }
 
   print_heap_state();
 
