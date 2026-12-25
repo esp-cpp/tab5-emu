@@ -50,7 +50,7 @@ list(FILTER SRC_PSYQ EXCLUDE REGEX "/libsnd/(ssinit|vm_init|vm_f)\\.c$")
 set(SRC_PORT
   ${MGS_ROOT}/port/psyz_port.c ${MGS_ROOT}/port/psyq_compat.c ${MGS_ROOT}/port/soft_render.c
   ${MGS_ROOT}/port/platform_headless.c ${MGS_ROOT}/port/stage_stubs.c ${MGS_ROOT}/port/spu_compat.c
-  ${MGS_ROOT}/port/esp32_threads.c ${MGS_ROOT}/port/esp32_vblank.c ${MGS_ROOT}/port/esp32_text.c
+  ${MGS_ROOT}/port/esp32_threads.c ${MGS_ROOT}/port/esp32_context.c ${MGS_ROOT}/port/esp32_vblank.c ${MGS_ROOT}/port/esp32_text.c
   ${MGS_ROOT}/port/esp32_arena.c ${MGS_ROOT}/port/virtual_cd.c)
 set(MGS_C_SRCS ${SRC_GAME} ${SRC_OVERLAYS} ${SRC_PORT} ${SRC_PSYZ} ${SRC_PSYQ})
 
@@ -78,6 +78,6 @@ emu_sdk_add_core(mgs
   INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}/include" "${M}/include" "${M}/src" "${M}/shim"
                ${MGS_ROOT}/source ${MGS_ROOT}/source/include ${PSYZ}/include ${PSYZ}/src
   # (the Kconfig options the firmware sets: CONFIG_MGS_*)
-  DEFINITIONS CONFIG_MGS_ENGINE=1 CONFIG_MGS_PPA_FILL=1 "CONFIG_MGS_START_STAGE=\"title\""
+  DEFINITIONS CONFIG_MGS_ENGINE=1 CONFIG_MGS_PPA_FILL=1 PSYZ_SOFT_FRONT=1 "CONFIG_MGS_START_STAGE=\"title\""
               "MGS_CORE_VERSION=\"${version}\""
   OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-Wno-error>)
