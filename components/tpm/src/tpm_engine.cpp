@@ -131,7 +131,11 @@ std::atomic<uint32_t> g_ring_w{0}, g_ring_r{0};
 // rest (the P4's stack guard faults on a stack pointer outside the task's
 // stack, so the spare stack is inside it); a save point is far above them.
 constexpr uint32_t STACK = 32 * 1024;
-constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024;
+// Its last KB is the firmware's: FreeRTOS keeps the task's thread-local variables
+// and where its FPU registers are saved there, which are another start's in a
+// state (put back, they had FreeRTOS see a stack overflow, or worse). The game's
+// frames begin below it, and only they are in a state.
+constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024, GAME_TOP = STACK - 1024;
 constexpr size_t GUEST_RAM = 2 * 1024 * 1024;
 constexpr size_t ARENA_ALIGN = 128; // a PSRAM cache line (L2): VRAM on one for the PPA's fills
 uint8_t *g_arena{nullptr};
@@ -847,7 +851,7 @@ void bench_task(void *arg) {
 }
 #endif
 
-void game_task(void *) {
+[[noreturn]] void game_body() {
 #if TPM_GPU_BENCH
   TaskHandle_t bench = nullptr;
   xTaskCreatePinnedToCoreWithCaps(bench_task, "tpm_bench", 8192, xTaskGetCurrentTaskHandle(), 4, &bench, 1,
@@ -880,7 +884,15 @@ void game_task(void *) {
   rt_shutdown();
   logger.info("game stopped");
   g_game_done = true;
-  vTaskSuspend(nullptr);
+  for (;;) {
+    vTaskSuspend(nullptr);
+  }
+}
+
+// (the game's frames below the firmware's part of the stack, see STACK)
+void game_task(void *) {
+  asm volatile("mv sp, %0\n\tjr %1" : : "r"(g_arena + GAME_TOP), "r"(&game_body) : "memory");
+  __builtin_unreachable();
 }
 
 // (opendir / stat, not std::filesystem: whose library code an emulator-SDK
@@ -1175,7 +1187,7 @@ void release_arena() {
 
 namespace {
 
-constexpr uint32_t kSnapVersion = 4;
+constexpr uint32_t kSnapVersion = 5; // 5: the stack without its last KB
 constexpr int kSnapSkips = 4;
 struct SnapHeader {
   char magic[4];
@@ -1184,7 +1196,7 @@ struct SnapHeader {
   uint32_t code_id;    // the translated code, likewise (rt_code_id)
   uint32_t arena, arena_size, arena_used;
   uint32_t bss, bss_size, data, data_size;
-  uint32_t stack_lo; // the saved part of the stack: [stack_lo, arena + STACK)
+  uint32_t stack_lo; // the saved part of the stack: [stack_lo, arena + GAME_TOP)
   uint32_t jb_size;
   uint8_t jb[sizeof(jmp_buf)];
   // arena ranges not in the file (rt_snap_dead: the drained GPU queue, the
@@ -1216,7 +1228,7 @@ std::vector<SnapRegion> snap_regions(uint8_t *stack_lo, const SnapHeader &h) {
   if (g_arena_used > at) {
     r.push_back({g_arena + at, g_arena_used - at});
   }
-  r.push_back({stack_lo, static_cast<size_t>(g_arena + STACK - stack_lo)});
+  r.push_back({stack_lo, static_cast<size_t>(g_arena + GAME_TOP - stack_lo)});
   return r;
 }
 
@@ -1384,7 +1396,7 @@ bool save_state(const std::string &path) {
   // the game's thread is at its checkpoint, waiting below it
   uint8_t *const stack_lo = reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(g_snap_sp - 256) & ~uintptr_t{15});
   if (stack_lo < g_arena + ALT_HI) {
-    logger.error("save state: the game's stack is too deep here ({} bytes)", g_arena + STACK - g_snap_sp);
+    logger.error("save state: the game's stack is too deep here ({} bytes)", g_arena + GAME_TOP - g_snap_sp);
     snap_release();
     return false;
   }
@@ -1423,7 +1435,7 @@ bool save_state(const std::string &path) {
   gpu_start_workers();
   snap_release();
   logger.info("save state: {} {} ({} KB, stack {} B, in {} ms)", ok ? "wrote" : "FAILED to write", path,
-              total / 1024, g_arena + STACK - stack_lo, (esp_timer_get_time() - t0) / 1000);
+              total / 1024, g_arena + GAME_TOP - stack_lo, (esp_timer_get_time() - t0) / 1000);
   return ok;
 }
 
@@ -1466,7 +1478,7 @@ bool load_state(const std::string &path) {
   }
   auto *const stack_lo = reinterpret_cast<uint8_t *>(h.stack_lo);
   if (h.bss != reinterpret_cast<uint32_t>(_tpm_bss_start) || h.data != reinterpret_cast<uint32_t>(_tpm_data_start) ||
-      stack_lo < g_arena + ALT_HI || stack_lo >= g_arena + STACK) {
+      stack_lo < g_arena + ALT_HI || stack_lo >= g_arena + GAME_TOP) {
     return refuse("layout mismatch");
   }
   for (uint32_t i = 0; i < h.n_skip; i++) {
