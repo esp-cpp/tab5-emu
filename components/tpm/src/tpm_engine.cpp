@@ -76,6 +76,7 @@ std::vector<uint8_t> g_exe;
 
 TaskHandle_t g_game_task{nullptr};
 TaskHandle_t g_video_task{nullptr};
+TaskHandle_t g_report_task{nullptr};
 TaskHandle_t g_gpu_task{nullptr};  // core 1: the GPU's command stream, top band
 TaskHandle_t g_gpu0_task{nullptr}; // core 0: the bottom band, in the game's idle time
 TaskHandle_t g_helper_task{nullptr}; // core 0: bands of a list, in the game's idle time (rt_gpu_helper)
@@ -130,7 +131,11 @@ std::atomic<uint32_t> g_ring_w{0}, g_ring_r{0};
 // rest (the P4's stack guard faults on a stack pointer outside the task's
 // stack, so the spare stack is inside it); a save point is far above them.
 constexpr uint32_t STACK = 32 * 1024;
-constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024;
+// Its last KB is the firmware's: FreeRTOS keeps the task's thread-local variables
+// and where its FPU registers are saved there, which are another start's in a
+// state (put back, they had FreeRTOS see a stack overflow, or worse). The game's
+// frames begin below it, and only they are in a state.
+constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024, GAME_TOP = STACK - 1024;
 constexpr size_t GUEST_RAM = 2 * 1024 * 1024;
 constexpr size_t ARENA_ALIGN = 128; // a PSRAM cache line (L2): VRAM on one for the PPA's fills
 uint8_t *g_arena{nullptr};
@@ -589,12 +594,66 @@ void convert_frame(const RtDisplay &d, uint16_t *dst) {
   }
 }
 
+// Every 5 s how the game runs, from a task of its own below everything else on
+// core 1: the console goes out on a UART as well, 87 us a character, and from
+// the video task, which is above the rasterizer, each report cost a frame.
+std::atomic<uint32_t> g_presented{0};
+void report_task(void *) {
+  // (all of the window before the first line: it may take a while to go out)
+  struct Seen {
+    int64_t us;
+    uint32_t flips, skipped;
+    RtProf prof;
+    uint64_t wait[2];
+  };
+  const auto look = [] {
+    return Seen{esp_timer_get_time(), g_flips.load(), g_rt_gpu_skipped, g_rt_prof,
+                {g_rt_gpu_wait_us[0], g_rt_gpu_wait_us[1]}};
+  };
+  Seen last = look();
+  while (!g_stop.load()) {
+    vTaskDelay(pdMS_TO_TICKS(100));
+    if (esp_timer_get_time() - last.us < 5000000 || g_paused.load()) {
+      continue;
+    }
+    const Seen seen = look();
+    const RtDisplay d = g_display;
+    const uint32_t vblank = rt_frame_count(), presented = g_presented.load();
+    const float us = static_cast<float>(seen.us - last.us), win = us / 100.0f; // -> percent
+    const int flips = static_cast<int>(seen.flips - last.flips);
+    const int drawn = flips - static_cast<int>(seen.skipped - last.skipped);
+    logger.info("vblank {} | presented {} | game {:.1f} fps, drawn {:.1f} | {}x{} at ({},{}){}{}", vblank, presented,
+                flips * 1e6f / us, drawn * 1e6f / us, d.w, d.h, d.x, d.y, d.rgb24 ? " 24-bit" : "",
+                d.enabled ? "" : " (display off)");
+    // (between the lines: the quit waits for this task)
+    if (g_stop.load()) {
+      break;
+    }
+    // the game thread's time over the same window
+    const RtProf &p = seen.prof, &q = last.prof;
+    logger.info("  gpu worker (core 1) {:.0f}% busy, band split row {}; game thread: spu {:.0f}% cd {:.0f}% "
+                "sleep {:.0f}%",
+                (p.gpu - q.gpu) / win, g_rt_gpu_split, (p.spu - q.spu) / win, (p.cd - q.cd) / win,
+                (p.sleep - q.sleep) / win);
+    if (g_stop.load()) {
+      break;
+    }
+    logger.info("  rendezvous waits: worker 1 {:.0f}%, worker 0 {:.0f}%", (seen.wait[1] - last.wait[1]) / win,
+                (seen.wait[0] - last.wait[0]) / win);
+    if (g_stop.load()) {
+      break;
+    }
+    log_task_load();
+    last = seen;
+  }
+  vTaskSuspend(nullptr);
+}
+
 void video_task(void *) {
   while (!g_stop.load()) {
     if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) == 0) {
       continue;
     }
-    const RtDisplay d = g_display;
     auto *dst = reinterpret_cast<uint16_t *>(g_frames[g_frame_index]);
     if (g_paused.load()) { // converted just before the pause: keep the menu
       g_video_busy = false;
@@ -609,38 +668,10 @@ void video_task(void *) {
       update_frame_time(static_cast<uint64_t>(now - last_us));
     }
     last_us = now;
-    static int64_t last_status_us = 0, last_shot_us = 0;
-    static uint32_t presented = 0;
-    presented++;
-    if (now - last_status_us >= 5000000) {
-      static uint32_t last_flips = 0;
-      const uint32_t flips = g_flips.load();
-      static uint32_t last_skipped = 0;
-      const uint32_t skipped = g_rt_gpu_skipped;
-      logger.info("vblank {} | presented {} | game {:.1f} fps, drawn {:.1f} | {}x{} at ({},{}){}{}", rt_frame_count(),
-                  presented, (flips - last_flips) * 1e6f / (now - last_status_us),
-                  (static_cast<int>(flips - last_flips) - static_cast<int>(skipped - last_skipped)) * 1e6f /
-                      (now - last_status_us),
-                  d.w, d.h, d.x, d.y, d.rgb24 ? " 24-bit" : "", d.enabled ? "" : " (display off)");
-      last_flips = flips;
-      last_skipped = skipped;
-      // the game thread's time over the same window
-      static RtProf last_prof{};
-      const RtProf p = g_rt_prof;
-      const float win = static_cast<float>(now - last_status_us) / 100.0f; // -> percent
-      logger.info("  gpu worker (core 1) {:.0f}% busy, band split row {}; game thread: spu {:.0f}% cd {:.0f}% "
-                  "sleep {:.0f}%",
-                  (p.gpu - last_prof.gpu) / win, g_rt_gpu_split, (p.spu - last_prof.spu) / win,
-                  (p.cd - last_prof.cd) / win, (p.sleep - last_prof.sleep) / win);
-      last_prof = p;
-      static uint64_t last_wait[2];
-      logger.info("  rendezvous waits: worker 1 {:.0f}%, worker 0 {:.0f}%",
-                  (g_rt_gpu_wait_us[1] - last_wait[1]) / win, (g_rt_gpu_wait_us[0] - last_wait[0]) / win);
-      last_wait[0] = g_rt_gpu_wait_us[0];
-      last_wait[1] = g_rt_gpu_wait_us[1];
-      log_task_load();
-      last_status_us = now;
-    }
+#if CONFIG_TPM_SERIAL_SCREENSHOT_SECONDS > 0
+    static int64_t last_shot_us = 0;
+#endif
+    g_presented++;
 #if CONFIG_TPM_SERIAL_SCREENSHOT_SECONDS > 0
     static bool full_done = CONFIG_TPM_SERIAL_FULL_SHOT_VBLANK == 0;
     if (g_shot && g_shot_task && !full_done &&
@@ -673,7 +704,6 @@ void video_task(void *) {
       last_shot_us = now;
     }
 #endif
-    (void)last_shot_us;
     g_video_busy = false;
   }
   vTaskSuspend(nullptr); // parked: deinit frees its TCB and PSRAM stack
@@ -821,7 +851,7 @@ void bench_task(void *arg) {
 }
 #endif
 
-void game_task(void *) {
+[[noreturn]] void game_body() {
 #if TPM_GPU_BENCH
   TaskHandle_t bench = nullptr;
   xTaskCreatePinnedToCoreWithCaps(bench_task, "tpm_bench", 8192, xTaskGetCurrentTaskHandle(), 4, &bench, 1,
@@ -854,7 +884,15 @@ void game_task(void *) {
   rt_shutdown();
   logger.info("game stopped");
   g_game_done = true;
-  vTaskSuspend(nullptr);
+  for (;;) {
+    vTaskSuspend(nullptr);
+  }
+}
+
+// (the game's frames below the firmware's part of the stack, see STACK)
+void game_task(void *) {
+  asm volatile("mv sp, %0\n\tjr %1" : : "r"(g_arena + GAME_TOP), "r"(&game_body) : "memory");
+  __builtin_unreachable();
 }
 
 // (opendir / stat, not std::filesystem: whose library code an emulator-SDK
@@ -962,6 +1000,7 @@ Start init(const std::string &data_dir, const std::string &memory_card) {
   // session, they would otherwise take the LP SRAM the internal heap hands
   // out once it is fragmented, which is far slower (see snes.cpp)
   xTaskCreatePinnedToCoreWithCaps(video_task, "tpm_video", 8192, nullptr, 6, &g_video_task, 1, MALLOC_CAP_SPIRAM);
+  xTaskCreatePinnedToCoreWithCaps(report_task, "tpm_report", 8192, nullptr, 1, &g_report_task, 1, MALLOC_CAP_SPIRAM);
 #if CONFIG_TPM_SERIAL_SCREENSHOT_SECONDS > 0
   if (!g_shot) {
     g_shot = static_cast<uint16_t *>(heap_caps_malloc(512 * 256 * 2, MALLOC_CAP_SPIRAM));
@@ -1075,7 +1114,7 @@ void deinit() {
   }
   // the helpers notice g_stop and park; then free them (bounded: a helper that
   // never parks is left rather than deleted mid-call)
-  for (TaskHandle_t *t : {&g_video_task, &g_audio_task, &g_spu_task, &g_list_task}) {
+  for (TaskHandle_t *t : {&g_video_task, &g_report_task, &g_audio_task, &g_spu_task, &g_list_task}) {
     if (!*t) {
       continue;
     }
@@ -1148,7 +1187,7 @@ void release_arena() {
 
 namespace {
 
-constexpr uint32_t kSnapVersion = 4;
+constexpr uint32_t kSnapVersion = 5; // 5: the stack without its last KB
 constexpr int kSnapSkips = 4;
 struct SnapHeader {
   char magic[4];
@@ -1157,7 +1196,7 @@ struct SnapHeader {
   uint32_t code_id;    // the translated code, likewise (rt_code_id)
   uint32_t arena, arena_size, arena_used;
   uint32_t bss, bss_size, data, data_size;
-  uint32_t stack_lo; // the saved part of the stack: [stack_lo, arena + STACK)
+  uint32_t stack_lo; // the saved part of the stack: [stack_lo, arena + GAME_TOP)
   uint32_t jb_size;
   uint8_t jb[sizeof(jmp_buf)];
   // arena ranges not in the file (rt_snap_dead: the drained GPU queue, the
@@ -1189,7 +1228,7 @@ std::vector<SnapRegion> snap_regions(uint8_t *stack_lo, const SnapHeader &h) {
   if (g_arena_used > at) {
     r.push_back({g_arena + at, g_arena_used - at});
   }
-  r.push_back({stack_lo, static_cast<size_t>(g_arena + STACK - stack_lo)});
+  r.push_back({stack_lo, static_cast<size_t>(g_arena + GAME_TOP - stack_lo)});
   return r;
 }
 
@@ -1357,7 +1396,7 @@ bool save_state(const std::string &path) {
   // the game's thread is at its checkpoint, waiting below it
   uint8_t *const stack_lo = reinterpret_cast<uint8_t *>(reinterpret_cast<uintptr_t>(g_snap_sp - 256) & ~uintptr_t{15});
   if (stack_lo < g_arena + ALT_HI) {
-    logger.error("save state: the game's stack is too deep here ({} bytes)", g_arena + STACK - g_snap_sp);
+    logger.error("save state: the game's stack is too deep here ({} bytes)", g_arena + GAME_TOP - g_snap_sp);
     snap_release();
     return false;
   }
@@ -1396,7 +1435,7 @@ bool save_state(const std::string &path) {
   gpu_start_workers();
   snap_release();
   logger.info("save state: {} {} ({} KB, stack {} B, in {} ms)", ok ? "wrote" : "FAILED to write", path,
-              total / 1024, g_arena + STACK - stack_lo, (esp_timer_get_time() - t0) / 1000);
+              total / 1024, g_arena + GAME_TOP - stack_lo, (esp_timer_get_time() - t0) / 1000);
   return ok;
 }
 
@@ -1439,7 +1478,7 @@ bool load_state(const std::string &path) {
   }
   auto *const stack_lo = reinterpret_cast<uint8_t *>(h.stack_lo);
   if (h.bss != reinterpret_cast<uint32_t>(_tpm_bss_start) || h.data != reinterpret_cast<uint32_t>(_tpm_data_start) ||
-      stack_lo < g_arena + ALT_HI || stack_lo >= g_arena + STACK) {
+      stack_lo < g_arena + ALT_HI || stack_lo >= g_arena + GAME_TOP) {
     return refuse("layout mismatch");
   }
   for (uint32_t i = 0; i < h.n_skip; i++) {
