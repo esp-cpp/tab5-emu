@@ -53,6 +53,10 @@ public:
   void pause();
   void resume();
 
+  /// A message in the open menu (why a state was not loaded), until the
+  /// player taps it or does something else
+  void show_notice(const std::string &text);
+
   /// Do an action as a tap on its row would (the automated launch tests)
   void click(Action action);
 

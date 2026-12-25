@@ -56,7 +56,8 @@
   or gamepad.
 - 💾 **Save states everywhere**: the pause menu (BOOT button or the top-right
   corner) saves and loads slots with screenshots; the PlayStation games keep
-  their own memory-card saves too.
+  their own memory-card saves too. When a state cannot be loaded or saved,
+  the menu says why.
 - 🌐 **Web console**: plug into a computer and Chrome or Edge offers a control
   panel to watch and play the screen, manage games and boxart, browse the
   SD card, change settings and update the firmware. Nothing to install.

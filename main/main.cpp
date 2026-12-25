@@ -339,13 +339,15 @@ extern "C" void app_main(void) {
       // Cart handles platform specific code, state management, etc.
       {
         std::string error;
+        // (nobody there to answer the pause menu: a launch over USB, or by itself)
+        const bool host_launch = control.take_host_launch() || CONFIG_TAB5_EMU_AUTOSTART_DELAY_MS > 0;
         std::unique_ptr<Cart> cart(make_cart(selected_rom, error));
         if (cart) {
           control.set_cart(cart.get());
           // start from the save state this game was last saved to / loaded from
           if (AppSettings::get().get_settings().resume_last_save) {
             if (const auto slot = AppSettings::get().last_slot(selected_rom.rom_path)) {
-              cart->resume_from_slot(*slot);
+              cart->resume_from_slot(*slot, host_launch);
             }
           }
 #if CONFIG_TAB5_EMU_AUTOSTART_DELAY_MS > 0 && CONFIG_TAB5_EMU_AUTOQUIT_SECONDS > 0

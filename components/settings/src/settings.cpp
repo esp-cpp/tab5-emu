@@ -67,6 +67,10 @@ void AppSettings::set_last_slot(const std::string &rom_path, int slot) {
   modify([&](Settings &s) { s.last_slot[rom_path] = static_cast<uint8_t>(slot); });
 }
 
+void AppSettings::clear_last_slot(const std::string &rom_path) {
+  modify([&](Settings &s) { s.last_slot.erase(rom_path); });
+}
+
 std::pair<int, int> AppSettings::touch_sensitivity(const std::string &rom_path) const {
   std::lock_guard<std::mutex> lk(mutex_);
   const Settings s = data_ ? data_->get() : fallback_;

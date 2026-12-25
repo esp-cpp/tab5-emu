@@ -135,6 +135,11 @@ void Menu::resume() {
   paused_ = false;
 }
 
+void Menu::show_notice(const std::string &text) {
+  std::lock_guard<std::recursive_mutex> lk(mutex_);
+  view_->show_notice(text);
+}
+
 void Menu::click(Action action) {
   std::lock_guard<std::recursive_mutex> lk(mutex_);
   view_->click(static_cast<emu_ui::PauseMenu::Action>(action));
