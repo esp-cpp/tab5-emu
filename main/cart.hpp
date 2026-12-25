@@ -136,10 +136,15 @@ public:
   /// to / loaded from), if the cart supports that and the slot holds a
   /// state. The load is done the way the pause menu does it, on the first
   /// frame for which resume_after_frames() has passed.
-  void resume_from_slot(int slot) {
+  /// A state the core refuses: the pause menu opens and says why, once (the
+  /// slot is no longer the resume slot then). Not with `quiet`, for a launch
+  /// over USB: nobody may be there to close the menu, and a test must not
+  /// change what the player's next launch does.
+  void resume_from_slot(int slot, bool quiet = false) {
     if (!supports_resume()) {
       return;
     }
+    resume_quiet_ = quiet;
     menu_->select_slot(slot);
     if (get_save_path().empty()) {
       logger_.info("resume: no state in slot {}", slot);
@@ -163,31 +168,35 @@ public:
     menu_->select_slot(slot);
     pre_menu();
     screenshot(get_paused_image_path());
-    state_done_ = false;
-    save();
-    if (state_done_)
+    const bool done = change_state(true);
+    if (done)
       remember_slot();
     if (running_)
       post_menu();
-    return state_done_;
+    return done;
   }
 
   /// Load the state in `slot` the way the pause menu's Load does; false if
-  /// the slot is empty. Same rules as save_from_host().
+  /// the slot is empty or the core refused it. Same rules as save_from_host().
   bool load_from_host(int slot) {
     menu_->select_slot(slot);
-    if (get_save_path().empty()) {
-      return false;
+    if (slot_is_empty()) {
+      return false; // (the game is not held for that)
     }
     pre_menu();
-    state_done_ = false;
-    load();
-    if (state_done_)
+    const bool done = change_state(false);
+    if (done)
       remember_slot();
     if (running_)
       post_menu();
-    return state_done_;
+    return done;
   }
+
+  /// Why the last save or load did not happen, for the player (empty: it did)
+  const std::string &state_error() const { return state_error_; }
+
+  /// The game ended by itself (its core stopped it)
+  virtual bool game_over() const { return false; }
 
   const RomInfo &rom_info() const { return info_; }
   /// Frames the game has drawn so far (for the USB link's status: frame-rate
@@ -245,8 +254,13 @@ public:
       resume_pending_ = false;
       logger_.info("resume: loading slot {}", get_selected_save_slot());
       pre_menu();
-      load();
-      post_menu();
+      if (change_state(false) || resume_quiet_ || game_over()) {
+        post_menu();
+      } else {
+        forget_slot();
+        open_menu(state_error_);
+        return running_;
+      }
     }
     // the menu is requested by the boot button, by the touch "menu" hot corner
     // or by start+select on a gamepad
@@ -255,26 +269,73 @@ public:
     if (show_menu) {
       logger_.info("Menu pressed!");
       pre_menu();
-      screenshot(get_paused_image_path());
-      menu_->resume();
-      while (!menu_->is_paused()) {
-        using namespace std::chrono_literals;
-        std::this_thread::sleep_for(100ms);
-      }
-      // taps on the menu also reach the in-game touch handler (and its
-      // "menu" hot corner); drop any request they generated
-      (void)emu.menu_requested();
-      // settings changed in the menu (the per-game ones are not in the
-      // launcher's save after the game)
-      AppSettings::get().save();
-      emu.clear_screen();
-      if (running_)
-        post_menu();
+      open_menu();
     }
     return running_;
   }
 
 protected:
+  /// The pause menu over the game (after pre_menu()), until the player closes
+  /// it; with a message in it, if there is one
+  void open_menu(const std::string &notice = {}) {
+    auto &emu = Tab5Emu::get();
+    if (!screenshot(get_paused_image_path())) {
+      // (no frame yet: not the last game's)
+      std::error_code ec;
+      std::filesystem::remove(get_paused_image_path(), ec);
+    }
+    menu_->resume();
+    if (!notice.empty())
+      menu_->show_notice(notice);
+    while (!menu_->is_paused()) {
+      using namespace std::chrono_literals;
+      std::this_thread::sleep_for(100ms);
+    }
+    // taps on the menu also reach the in-game touch handler (and its
+    // "menu" hot corner); drop any request they generated
+    (void)emu.menu_requested();
+    // settings changed in the menu (the per-game ones are not in the
+    // launcher's save after the game)
+    AppSettings::get().save();
+    emu.clear_screen();
+    if (running_)
+      post_menu();
+  }
+
+  /// No state in the selected slot (state_error() says so, then)
+  bool slot_is_empty() {
+    if (!get_save_path().empty()) {
+      return false;
+    }
+    state_error_ = fmt::format("Slot {} is empty.", get_selected_save_slot());
+    return true;
+  }
+
+  /// save() or load() with the selected slot; false, and state_error() says
+  /// why, if the slot is empty or the core did not do it
+  bool change_state(bool saving) {
+    const int slot = get_selected_save_slot();
+    state_done_ = false;
+    state_error_.clear();
+    if (!saving && slot_is_empty()) {
+      return false;
+    }
+    saving ? save() : load();
+    if (!state_done_) {
+      const std::string reason = state_error_reason();
+      state_error_ = saving ? fmt::format("Nothing was saved to slot {}. ", slot)
+                            : fmt::format("The save state in slot {} was not loaded. ", slot);
+      state_error_ += !reason.empty() ? reason
+                      : saving        ? "Some games cannot save at every moment: try again a little later."
+                                      : "It may be damaged, or from another version of the emulator.";
+      logger_.warn("{}", state_error_);
+    }
+    return state_done_;
+  }
+
+  /// The core's own words for the save or load it just refused (empty: none)
+  virtual std::string state_error_reason() { return {}; }
+
   static constexpr size_t SCREEN_WIDTH = Tab5Emu::lcd_width();
   static constexpr size_t SCREEN_HEIGHT = Tab5Emu::lcd_height();
   static inline const std::string FS_PREFIX = Tab5Emu::mount_point;
@@ -323,10 +384,11 @@ protected:
     case Menu::Action::SAVE:
     case Menu::Action::LOAD:
       // (the slot becomes the resume slot only if the core took it)
-      state_done_ = false;
-      action == Menu::Action::SAVE ? save() : load();
-      if (state_done_)
+      if (change_state(action == Menu::Action::SAVE)) {
         remember_slot();
+      } else {
+        menu_->show_notice(state_error_);
+      }
       break;
     default:
       break;
@@ -345,6 +407,13 @@ protected:
   void remember_slot() const {
     auto &settings = AppSettings::get();
     settings.set_last_slot(get_rom_filename(), get_selected_save_slot());
+    settings.save();
+  }
+
+  /// The game starts from its beginning next time (its state is kept).
+  void forget_slot() const {
+    auto &settings = AppSettings::get();
+    settings.clear_last_slot(get_rom_filename());
     settings.save();
   }
 
@@ -444,7 +513,9 @@ protected:
   // set by the base save() / load(), which a failing override does not call
   bool state_done_{false};
   std::atomic<bool> running_{false};
+  std::string state_error_;
   bool resume_pending_{false};
+  bool resume_quiet_{false};
   std::atomic<bool> quit_requested_{false};
   int frames_run_{0};
   size_t rom_size_bytes_{0};
