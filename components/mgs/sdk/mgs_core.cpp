@@ -65,6 +65,8 @@ public:
 
   bool load_state(const char *path) noexcept override { return path && *path && mgs::load_state(path); }
 
+  const char *state_error() noexcept override { return mgs::state_error(); }
+
   sdk::Frame frame() noexcept override {
     const auto buffer = mgs::video_buffer_rgb565();
     if (buffer.size() < size_t{kWidth} * kHeight * 2) {
