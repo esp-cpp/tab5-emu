@@ -172,6 +172,7 @@ void flush_translation_cache_ram(void);
 void dump_translation_cache(void);
 void init_dynarec_caches(void);
 void flush_dynarec_caches(void);
+void term_dynarec(void);
 void init_emitter(bool);
 void init_bios_hooks(void);
 

@@ -729,6 +729,9 @@ void retro_deinit(void)
 {
    perf_cb.perf_log();
    memory_term();
+#ifdef HAVE_DYNAREC
+   term_dynarec();
+#endif
 
 #if defined(MMAP_JIT_CACHE) && defined(HAVE_DYNAREC)
    if (rom_translation_cache)

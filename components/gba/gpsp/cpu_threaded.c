@@ -3500,6 +3500,16 @@ void flush_translation_cache_rom(void)
   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
 }
 
+/* tab5-emu: what the translator took from the heap goes back with the game
+   (a process that ends does not need to; a core that is unloaded does) */
+void term_dynarec(void)
+{
+  free(deferred_exits);
+  deferred_exits = NULL;
+  deferred_exit_count = 0;
+  deferred_exit_capacity = 0;
+}
+
 void init_dynarec_caches(void)
 {
   /* Initialize caches so that we can start initalizing the emitter. */
