@@ -95,6 +95,7 @@ emu_sdk_add_core(tpm
   COMPAT
   ESPP logger task
   SOURCES ${guest_ram} ${game} ${native_srcs} ${glue} "${CMAKE_CURRENT_LIST_DIR}/tpm_core.cpp"
+          "${T}/../mgs/sdk/bgr555.cpp" "${T}/../mgs/sdk/bgr555.S"
   INCLUDE_DIRS "${T}/../mgs/sdk/include" "${T}/src" ${rt}
   DEFINITIONS ${defs} ${config_defs} "TPM_CORE_VERSION=\"${version}\""
   OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-Wno-error>)

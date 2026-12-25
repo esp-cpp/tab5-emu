@@ -47,14 +47,9 @@ public:
     return fill_works_;
   }
 
-  /// PSX BGR555 (bit 15 ignored) to RGB565, n pixels (the firmware's is on
-  /// the P4's vector extension: the same values)
-  static void bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-      const unsigned v = src[i], r = v & 0x1F, g = (v >> 5) & 0x1F, b = (v >> 10) & 0x1F;
-      dst[i] = static_cast<uint16_t>((r << 11) | (((g << 1) | (g >> 4)) << 5) | b);
-    }
-  }
+  /// PSX BGR555 (bit 15 ignored) to RGB565, n pixels: on the P4's vector unit
+  /// where src and dst are both on 16 bytes (../bgr555.cpp)
+  static void bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n);
 
   // compat's BoxEmu, for the rest
   size_t play_audio(const uint8_t *data, size_t bytes) { return BoxEmu::get().play_audio(data, bytes); }

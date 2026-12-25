@@ -88,9 +88,6 @@ public:
   }
   uint8_t *rom_arena(size_t bytes) const { return bytes <= scratch_size_ ? scratch_ : nullptr; }
   size_t rom_arena_size() const { return scratch_size_; }
-  static constexpr size_t SMALL_OBJECT_SLAB_BYTES = 2 * 1024 * 1024;
-  /// (the firmware's is reserved at boot; a core takes its pool from the heap)
-  uint8_t *small_object_slab() const { return nullptr; }
 
   // -- the screen --
   static size_t lcd_width() { return emu::sdk::video::screen().width; }

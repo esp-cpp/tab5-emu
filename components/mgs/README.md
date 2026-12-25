@@ -77,7 +77,8 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
     moves, or a primitive reading VRAM the segment drew (the frame-buffer
     effects). So the frames are those of one worker, drawn in order.
   - Triangles are set up in the console's own arithmetic (the model Mednafen and
-    DuckStation document). The frame's clear is on the P4's PPA.
+    DuckStation document). The frame's clear is on the P4's PPA, and its conversion
+    for the panel on the vector unit.
 - Save and load states from the pause menu (the game's static regions, its
   arena with every thread's stack, and where each thread goes on). A state
   loads in any later start of the game, also after a firmware update that

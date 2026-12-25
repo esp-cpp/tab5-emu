@@ -119,11 +119,6 @@ public:
   /// as they are done, before the GUI can fragment the heap.
   void release_rom_arena();
   bool reserve_rom_arena();
-  /// A permanent 2 MB PSRAM slab reserved at boot right after the ROM arena,
-  /// for a game's small-object pool (JK): allocating it later would land it
-  /// inside the released arena's hole and split it for good.
-  uint8_t *small_object_slab() const { return small_object_slab_; }
-  static constexpr size_t SMALL_OBJECT_SLAB_BYTES = 2 * 1024 * 1024;
 
   /////////////////////////////////////////////////////////////////////////////
   // Audio
@@ -468,11 +463,6 @@ public:
   /// Set fill16() up on first use (a PPA fill client and its self-test) and
   /// say whether it works; call before handing fill16() to a core.
   bool fill16_ready();
-  /// PSX BGR555 (bit 15 ignored) to RGB565, n pixels: on the P4's vector
-  /// extension (PIE) where src and dst share their 16-byte alignment, checked
-  /// against the scalar form over every value on first use (scalar if it
-  /// differs). The scalar form is TPM's and MGS's frame conversion.
-  static void bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n);
 
 protected:
   Tab5Emu();
@@ -631,7 +621,6 @@ protected:
   static constexpr size_t ROM_ARENA_BYTES = 0x600000 + 0x200 + 0x8000; // snes9x MAX_ROM_SIZE + slack
   uint8_t *rom_arena_{nullptr};
   bool romdata_in_arena_{false};
-  uint8_t *small_object_slab_{nullptr};
 
   // display
   std::shared_ptr<espp::Display<Pixel>> display_;

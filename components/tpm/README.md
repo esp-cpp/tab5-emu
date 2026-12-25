@@ -88,7 +88,8 @@ Status (2026-12-24, on the Tab5): plays from the card through the
 memory-card notice, the intro movie, the title menu and the levels, with
 sound effects, music, speech and the full-motion movies. In the levels it draws
 **28 to 30 frames a second** against the game's 30: 29.4 on average over all 11,
-28.3 in the slowest. A level loads in about 4 s. Save and load states from the
+28.3 in the slowest, level 3. (That one draws 29.3 since the frame's conversion is
+on the vector unit again, 2026-12-25.) A level loads in about 4 s. Save and load states from the
 pause menu (3.8 MB each; save 1 s, load 0.4 s).
 
 - Threads on CPU 0:
@@ -149,7 +150,8 @@ game's thread leaves the helper some of CPU 0. What brought
 it from 13 to 15 drawn frames a second to 28 and more, in December 2026: drawing
 front to back, both CPUs drawing, and narrow bands that stay in the L2 cache. The rasterizer sets triangles up in the console's own arithmetic
 (psyz, the model Mednafen and DuckStation document). The frame's clear only fills
-what the list has left uncovered.
+what the list has left uncovered. Its conversion for the panel runs on the vector
+unit (PIE).
 
 ### Bring-up aids (menuconfig, "Test:" options)
 

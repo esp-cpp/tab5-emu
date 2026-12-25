@@ -776,11 +776,7 @@ void jk_pool_free(void *p) {
 
 void jk_esp_pool_create() {
   if (g_pool_base) return;
-  static_assert(POOL_BYTES == Tab5Emu::SMALL_OBJECT_SLAB_BYTES);
-  g_pool_base = Tab5Emu::get().small_object_slab(); // reserved at boot, next to the ROM arena
-  if (!g_pool_base) {
-    g_pool_base = static_cast<uint8_t *>(heap_caps_malloc(POOL_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  }
+  g_pool_base = static_cast<uint8_t *>(heap_caps_malloc(POOL_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   g_pool_bump = 0;
   memset(g_pool_free, 0, sizeof(g_pool_free));
   g_pool_allocs = g_pool_fallbacks = 0;
