@@ -2,49 +2,52 @@
 
 The PlayStation game (Big Ape Productions / LucasArts, 1999), USA Rev 1
 (`SLUS_008.84`), running natively on the ESP32-P4 through
-[tpm-decomp](https://github.com/esp-cpp/tpm-decomp) (submodule `tpm-decomp/`):
-when it starts, its translator turns the game's executable, read from **your**
-disc image on the card, into RISC-V machine code, and its runtime is the
-PlayStation around that code (BIOS, interrupts, DMA, CD-ROM, GPU ports) on
-psyz's software rasterizer, GTE and SPU, the same pieces the Metal Gear Solid
-port in `components/mgs` uses. It is an
+[tpm-decomp](https://github.com/esp-cpp/tpm-decomp) (submodule `tpm-decomp/`).
+The game's functions are C. What is left of its executable, Sony's libraries and
+the start code, is read from **your** disc image on the card and translated to
+RISC-V machine code when the game starts. The runtime around both is the
+PlayStation (BIOS, interrupts, DMA, CD-ROM, GPU ports), on psyz's software
+rasterizer, GTE and SPU, the same pieces the Metal Gear Solid port in
+`components/mgs` uses. It is an
 [emulator SDK](https://github.com/esp-cpp/emu-sdk) core: `tpm.core` (`sdk/`),
 which the firmware loads from the card when the game starts.
 
-## Translated, not (yet) decompiled
+How it works, with diagrams: [docs/PLAYSTATION.md](../../docs/PLAYSTATION.md).
 
-Nearly all of the game's code in this cart is **not** decompiled source. The
-translator (`tpm-decomp/recomp/rv`) goes through the executable instruction by
-instruction, about a second each time the game starts, and the result is only
-ever in the Tab5's memory. So:
+## Decompiled C and translated code
 
-- `tpm.core` has nothing taken from the disc in it: it can be shared, and the
-  ones CI builds and the web page installs are complete. To play you need the
-  disc image, on the card.
-- tpm-decomp holds only original work: the translator, the runtime (BIOS,
-  interrupts, DMA, CD-ROM, MDEC, GPU ports), the replacements for some
-  functions, the functions decompiled so far, and configuration that names
-  addresses in the executable.
+All 869 functions of the game are decompiled (2026-12-24). Each was checked
+against the original, and read a second time. They run in place of the
+translated ones (`tpm-decomp/recomp/native.us.txt`). The two kinds of code share
+the game's data as it is, because the game's pointers are the Tab5's own
+addresses.
+
+The translator (`tpm-decomp/recomp/rv`) still goes through the whole executable
+each time the game starts, in about a second. Its result is only ever in the
+Tab5's memory. So:
+
+- `tpm.core` has nothing read from the disc in it: the ones CI builds and the web
+  page installs are complete. To play you need the disc image, on the card.
+- tpm-decomp holds only original work: the decompiled C, the translator, the
+  runtime, and configuration that names addresses in the executable.
+
+**What is left to do:**
+
+- **A matching decompilation**: C that compiles with the original toolchain
+  (PSY-Q 4.3, GCC 2.8.1) back to the byte-identical executable, as
+  [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) does for Metal Gear
+  Solid. Today's C does the same as the original, but not with the same
+  instructions yet.
+- **A build without the executable's code**: the libraries' functions that are
+  left replaced by psyz's, so that only the game's data comes from the disc.
+
+Help is very welcome. See tpm-decomp's
+[docs/PLAN.md](https://github.com/esp-cpp/tpm-decomp/blob/main/docs/PLAN.md) and
+[docs/DECOMPILING.md](https://github.com/esp-cpp/tpm-decomp/blob/main/docs/DECOMPILING.md).
 
 (Until 2026-12 the executable was recompiled to C on your PC, by
 `tools/recomp.py`, and `tpm.core` was yours alone. That C is still what the
 translator is checked against, frame by frame.)
-
-**Where we want to go:** a real **matching decompilation**, hand-written C
-that compiles with the original toolchain (PSY-Q 4.3, GCC 2.8.1) back to the
-byte-identical executable. That is how
-[mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) works for the
-Metal Gear Solid port. tpm-decomp has started on this: the executable is
-split with splat and rebuilds byte-identical from `INCLUDE_ASM` stubs, the
-PSY-Q library functions are identified, and the first functions (`main`, the
-file layer, the sound channels, some animation and text) are in C. Those run
-here: the translated game keeps its data at the Tab5's own addresses, so C
-and translated code share it as it is, and a decompiled function takes the
-translated one's place (`tpm-decomp/recomp/native.us.txt`), checked against it
-call by call. The port keeps running while the decompilation grows. When it is
-complete, this cart can build from source like `components/mgs`, with only
-the game data read from the card. Help is very welcome; see tpm-decomp's
-[docs/PLAN.md](https://github.com/esp-cpp/tpm-decomp/blob/main/docs/PLAN.md).
 
 ## Building
 
@@ -81,24 +84,33 @@ the image is missing or another one, the launcher says so.
 
 https://github.com/user-attachments/assets/a1001e13-553d-4048-aa23-dba5409316e3
 
-Status (2026-12-22, on the Tab5): plays from the card through the
+Status (2026-12-24, on the Tab5): plays from the card through the
 memory-card notice, the intro movie, the title menu and the levels, with
-sound effects, music, speech and the full-motion movies. In the levels the
-game runs at **25 to 30 fps** against its 30 (with frameskip; both cores
-~95% busy); a level loads in about 4 s. Save and load states from the pause
-menu (3.8 MB each; save 1 s, load 0.4 s).
+sound effects, music, speech and the full-motion movies. In the levels it draws
+**28 to 30 frames a second** against the game's 30: 29.4 on average over all 11,
+28.3 in the slowest. A level loads in about 4 s. Save and load states from the
+pause menu (3.8 MB each; save 1 s, load 0.4 s).
 
-- Threads: the game on core 0; the GPU's command
-  stream on core 1 (`tpm_gpu`: the rasterizer, behind the game's back like
-  the real GPU's FIFO; a vblank marker in the queue copies the displayed
-  rows once the drawing before it is done); the SPU's mixing on core 1
-  (`tpm_spu`: the game's thread still picks every chunk, and waits for one
-  only before it touches the SPU again); DrawOTag's lists walked on core 1
-  (`tpm_list`: the game's thread hands each over unwalked and waits only
-  when it clears that table again, a vblank later, or a transfer would
-  write the pages of packets not walked yet); RGB565 conversion and the
-  audio output there too.
-- Code: the translated game (583 KB, and 480 KB of tables to find it by) is
+- Threads on CPU 0:
+  - the game (`tpm_game`);
+  - the SPU's mixing (`tpm_spu`): the game's thread still picks every chunk, and
+    waits for one only before it touches the SPU again;
+  - a helper for the drawing (`tpm_gpuh`), below the game: it draws bands of
+    rows in the time the game leaves.
+- Threads on CPU 1:
+  - the GPU's command stream (`tpm_gpu`): the rasterizer, behind the game's back
+    like the real GPU's FIFO. A vblank marker in the queue converts the displayed
+    rows to RGB565 once the drawing before it is done;
+  - DrawOTag's lists (`tpm_list`): the game's thread hands each over unwalked. It
+    waits only when it clears that table again, a vblank later, or when a transfer
+    would write the pages of packets not walked yet;
+  - the picture and the sound to the firmware (`tpm_video`, `tpm_audio`), and a
+    status line for the log (`tpm_report`).
+- Drawing: a list is drawn from front to back, each solid pixel once, then the
+  see-through things over it. The picture is the same to the last bit, for less
+  than half of the instructions. The rows are drawn in bands of 16, which both
+  CPUs take.
+- Code: the translated code (583 KB, and 480 KB of tables to find it by) is
   in the core's `.bss`, so it is at the same address in every run, as save
   states need, and goes back to the heap with the core when the game quits.
 - Guest RAM is there too, at `0x4A200000`: the game's pointers are the P4's,
@@ -132,17 +144,12 @@ menu (3.8 MB each; save 1 s, load 0.4 s).
   without room for the game's arena (a scratch block too small, and no
   PSRAM block that big) the game still runs, without save states.
 
-Where the time goes (in game): the game's thread is the limit (the GPU's
-frameskip keeps the drawing from holding it). Over the conference cutscene
-and the fight after it (vblanks 1000..4600, 60 s of game, unpaced) it takes
-about 48.5 s, and took 54 s with the C recompilation, where the game's own
-renderer and the GTE were about a fifth each. (The translator gives that
-renderer registers of its own.) By now it waits for the drawing in places:
-about 5 s of that. The rasterizer sets triangles up in the console's own
-arithmetic (psyz, the model Mednafen and DuckStation document); the frame's
-clear runs on the P4's PPA and its conversion for the panel on the vector
-unit (PIE). Next: a native renderer for the game's drawing code and the
-rasterizer's spans.
+Where the time goes: the drawing on CPU 1 is the limit in most levels, and the
+game's thread leaves the helper some of CPU 0. What brought
+it from 13 to 15 drawn frames a second to 28 and more, in December 2026: drawing
+front to back, both CPUs drawing, and narrow bands that stay in the L2 cache. The rasterizer sets triangles up in the console's own arithmetic
+(psyz, the model Mednafen and DuckStation document). The frame's clear only fills
+what the list has left uncovered.
 
 ### Bring-up aids (menuconfig, "Test:" options)
 

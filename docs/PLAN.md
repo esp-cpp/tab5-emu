@@ -1,5 +1,8 @@
 # tab5-emu: plan
 
+> This is the plan the project started with, for Jedi Knight, and its log up to
+> December 2026. How things work now is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 Goal: a Jedi Knight (Dark Forces II) port running on the M5Stack Tab5, in a
 project shaped like esp-box-emu so game/emulator glue can move between the two.
 
@@ -358,3 +361,7 @@ Where it stands:
    and decompiled functions run in place of translated ones, 19 of them so
    far. Next: function pointers for C, then the decompilation itself, by
    subsystem.
+6. **All of the game in C** (2026-12-24): its 869 functions, each checked against
+   the original. The PSY-Q libraries and the start code are still translated.
+   The drawing goes front to back, on both cores: 28 to 30 drawn frames a
+   second in all levels.

@@ -27,13 +27,15 @@
 
 - [Highlights](#highlights)
 - [What it plays](#what-it-plays)
-- [Native ports](#native-ports): [Metal Gear Solid](#metal-gear-solid-natively), [The Phantom Menace](#star-wars-episode-i-the-phantom-menace-translated), [Jedi Knight](#star-wars-jedi-knight--dark-forces-ii)
+- [Native ports](#native-ports): [Metal Gear Solid](#metal-gear-solid-natively), [The Phantom Menace](#star-wars-episode-i-the-phantom-menace-decompiled), [Jedi Knight](#star-wars-jedi-knight--dark-forces-ii)
 - [Gallery](#gallery)
 - [The launcher](#the-launcher)
+- [Saves](#saves)
 - [Web console](#web-console)
 - [Hardware](#hardware)
 - [Get started](#get-started): [SD card](#sd-card-layout), [build](#build)
 - [Controls](#controls)
+- [How it works](#how-it-works)
 - [Development](#development)
 - [The esp-cpp handhelds](#the-esp-cpp-handhelds)
 - [License](#license)
@@ -42,22 +44,23 @@
 
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
-  MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th Anniversary, Myst,
-  Rebel Assault I and II),
-  plus the native ports below. Each game picks its core from the ROM's
+  Sega 32X, MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th
+  Anniversary, Myst, Rebel Assault I and II), plus the native ports below.
+  Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
-- 🧠 **Native PlayStation and PC games**: Metal Gear Solid from its
-  decompilation, Jedi Knight through OpenJKDF2 and Quake through
-  quakegeneric, running as C on the P4's two 360 MHz RISC-V cores, and The
-  Phantom Menace, translated to RISC-V from your disc when it starts. And a PC for Windows 95 games: tiny386, its
-  x86 code recompiled to RISC-V as it runs.
+- 🧠 **Native PlayStation and PC games**: Metal Gear Solid and The Phantom
+  Menace from their decompilations, Jedi Knight through OpenJKDF2 and Quake
+  through quakegeneric, running as C on the P4's two 360 MHz RISC-V cores. And
+  a PC for Windows 95 games: tiny386, its x86 code recompiled to RISC-V as it
+  runs.
 - 🖼️ **Launcher with boxart**: games grouped by console in each console's
   colors, save counts, a console picker and filter, a settings panel, touch
   or gamepad.
-- 💾 **Save states everywhere**: the pause menu (BOOT button or the top-right
-  corner) saves and loads slots with screenshots; the PlayStation games keep
-  their own memory-card saves too. When a state cannot be loaded or saved,
-  the menu says why.
+- 💾 **Save states** for every console and port except the PC: the pause menu
+  (BOOT button or the top-right corner) saves and loads slots with screenshots,
+  and a game goes on from your last one when you start it again, also after the
+  Tab5 was off. The PlayStation games keep their own memory-card saves too. When
+  a state cannot be loaded or saved, the menu says why ([Saves](#saves)).
 - 🌐 **Web console**: plug into a computer and Chrome or Edge offers a control
   panel to watch and play the screen, manage games and boxart, browse the
   SD card, change settings and update the firmware. Nothing to install.
@@ -71,16 +74,18 @@
   start rolls back to the firmware it came from. The web console's **Full
   flash** also writes the bootloader and partition table from the browser,
   Android included.
-- 💾 **Game cores on the SD card**: each emulator's code loads from the card
-  when its game starts, so the firmware is 3 MB and the flash has room for
-  more ([Core files](#core-files-on-the-sd-card)).
+- 🩹 **Restarts itself when stuck**: when a CPU locks up, or a start or restart
+  stands still, the Tab5 starts again by itself instead of staying dead.
+- 🧩 **Game cores on the SD card**: each emulator's code loads from the card
+  when its game starts, so the firmware is about 2.5 MB, and a core can be
+  updated without it ([Core files](#core-files-on-the-sd-card)).
 
 ## What it plays
 
 | System | Core | Status |
 |---|---|---|
 | Metal Gear Solid (PlayStation) | [mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing) + [psyz](https://github.com/Xeeynamo/psyz), native ² | ~28 fps against the game's 30 fps cap |
-| Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp), translated from your disc when it starts ² | 25–30 fps in game, movies at their full 15 fps |
+| Star Wars Episode I: The Phantom Menace (PlayStation) | [tpm-decomp](https://github.com/esp-cpp/tpm-decomp) + psyz, native; Sony's library code is translated from your disc when it starts ² | 28–30 fps against the game's 30, measured in all 11 levels; movies at their full 15 fps |
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
@@ -112,11 +117,11 @@ on any firmware build with that API's version (see
 
 ## Native ports
 
-Three of the carts are not emulators. They are native ports of PC and
-PlayStation games, running the games' own code on the two 360 MHz RISC-V
-cores with a software rasterizer: Jedi Knight and Metal Gear Solid from
-decompiled source, as C, The Phantom Menace translated from your own disc
-when it starts.
+Some of the carts are not emulators. They are native ports of PC and
+PlayStation games: the games' own code, as C, on the two 360 MHz RISC-V cores,
+with a software rasterizer. The three below come from decompiled source. Quake,
+Doom and Dark Forces are ports of this kind too, from released or rebuilt engine
+source.
 
 ### Metal Gear Solid, natively
 
@@ -133,12 +138,13 @@ the PSY-Q SDK, the GPU, the GTE and the SPU. Both on `esp32p4` branches of
 esp-cpp forks. It boots the retail chain from the extracted US disc on the
 card: the title, the opening, the dock, the elevator, topside; cutscenes
 with the frame-buffer effects, codec calls, sound effects, music and
-speech. Gameplay runs at about 28 fps against the game's own 30 fps cap,
-drawn by two rasterizer workers, one per core, taking bands of rows as they come free.
-Save and load states from the pause menu. See
-[components/mgs/README.md](components/mgs/README.md).
+speech. Gameplay runs at about 28 fps against the game's own 30 fps cap. Both
+cores draw, from front to back, so that nothing is drawn that something nearer
+covers. Save states from the pause menu, the game's own memory card, and both
+discs work. See [components/mgs/README.md](components/mgs/README.md), and
+[docs/PLAYSTATION.md](docs/PLAYSTATION.md) for how it works.
 
-### Star Wars Episode I: The Phantom Menace, translated
+### Star Wars Episode I: The Phantom Menace, decompiled
 
 https://github.com/user-attachments/assets/a1001e13-553d-4048-aa23-dba5409316e3
 
@@ -147,30 +153,27 @@ https://github.com/user-attachments/assets/a1001e13-553d-4048-aa23-dba5409316e3
 </p>
 
 The 1999 PlayStation game, USA Rev 1, through
-[tpm-decomp](https://github.com/esp-cpp/tpm-decomp): when it starts, its
-translator turns the game's executable, read from your disc image on the
-card, into RISC-V machine code (about a second), and its runtime is the
-PlayStation around that code (BIOS, interrupts, DMA, CD-ROM, MDEC, GPU
-ports) on the same psyz rasterizer, GTE and SPU as the Metal Gear Solid port.
-It goes through the title, the full-motion movies (MDEC video with XA audio
-at the movies' full 15 fps) and the levels, at 25 to 30 fps in game with
-sound effects, music and speech. Save and load states from the pause menu.
+[tpm-decomp](https://github.com/esp-cpp/tpm-decomp). All 869 functions of the
+game are C now, each checked against the original. What is left,
+Sony's library functions and the start code, is translated from your disc image
+to RISC-V when the game starts, in about a second. The runtime around it is the
+PlayStation (BIOS, interrupts, DMA, CD-ROM, MDEC, GPU ports), on the same psyz
+rasterizer, GTE and SPU as the Metal Gear Solid port.
 
-**Translated, not (yet) decompiled.** Unlike the other two ports, TPM does not
-run from decompiled source, but for a few functions: the translation is
-mechanical, instruction by instruction. It is made on the Tab5 from **your
-own** disc image and is only ever in its memory, so `tpm.core` has nothing
-taken from the disc in it: the one CI builds is complete, and all you need is
-the disc.
+It goes through the title, the full-motion movies (MDEC video with XA audio at
+the movies' full 15 fps) and the levels, at 28 to 30 fps with sound effects,
+music and speech. Save states from the pause menu and the game's own memory card
+work.
 
-The goal is a real, matching decompilation: hand-written C that compiles back
-to the byte-identical executable, as mgs_reversing is for Metal Gear Solid.
-tpm-decomp has started one (the executable is split and rebuilds
-byte-identical, and the first functions are in C), and decompiled functions
-take the translated ones' place one at a time. Once the decompilation is
-complete, TPM would build from source like the MGS port, with only the game
-data on the card. Contributions are very welcome. See
-[components/tpm/README.md](components/tpm/README.md).
+All you need is **your own disc image**. Nothing read from the disc is in
+`tpm.core`, so the one CI builds is complete.
+
+The next goal is a matching decompilation: C that compiles back to the
+byte-identical executable, as mgs_reversing is for Metal Gear Solid. Today's C
+does the same as the original, but not yet with the same instructions.
+Contributions are very welcome. See
+[components/tpm/README.md](components/tpm/README.md), and
+[docs/PLAYSTATION.md](docs/PLAYSTATION.md) for how it works.
 
 ### Star Wars: Jedi Knight – Dark Forces II
 
@@ -232,7 +235,31 @@ https://github.com/user-attachments/assets/641a64b0-b3af-429b-8582-a38fc9a5cdad
   fill) and resume last save.
 - **Pause menu** in game (BOOT button, the top-right corner, select+start on
   a gamepad): resume, save and load slots with screenshots, reset, quit,
-  and the same settings.
+  the same settings, and those of the game's core.
+
+## Saves
+
+- **Save states**: six slots a game in the pause menu, each with its picture.
+  They are on the SD card, so they are still there after a restart. With
+  **Resume last save** on, a game starts from the state you last saved or
+  loaded.
+- **Memory cards**: Metal Gear Solid (Mei Ling's codec frequency, 140.85) and The
+  Phantom Menace (its own pause menu) save as on the PlayStation, to
+  `saves/mgs_card1.mcd` and `saves/tpm_card1.mcd`. PC emulators read these files
+  too.
+
+What an update does to them:
+
+| | After an update of the game's core |
+|---|---|
+| Memory cards | always load |
+| Save states of the emulators, Jedi Knight, Quake, Doom, Dark Forces and ScummVM | are meant to load |
+| Save states of Metal Gear Solid and The Phantom Menace | **no longer load**: before you update, save in the game too |
+
+The states of these two hold the running game as it lies in memory. A firmware
+update usually leaves them usable, but may not. One from another version is
+refused before it changes anything, and the pause menu says why. The PC has no
+save states.
 
 ## Web console
 
@@ -289,12 +316,15 @@ server in between.
 **How it works:** the composite USB device has a vendor (WebUSB) interface
 that carries the same link as `tools/emulink`, and its descriptor names the
 landing page, which is how the browser knows where to go. The page is plain
-HTML, CSS and ES modules in [`web/`](./web) (shared with esp-box-emu, no
-build step), published to GitHub Pages from `main`. One program owns the
+HTML, CSS and ES modules in
+[emulink's `web/`](https://github.com/esp-cpp/emulink/tree/main/web) (shared with
+esp-box-emu, no build step), published to GitHub Pages from `main`. One program
+owns the
 link at a time, so close `emulink` before opening the page and the other way
 round. To work on the page, `python3 -m http.server -d web 8000` and open
 http://localhost:8000 (WebUSB needs https or localhost);
-[`web/README.md`](./web/README.md) has the details.
+[its README](https://github.com/esp-cpp/emulink/blob/main/web/README.md) has
+the details.
 
 ## Hardware
 
@@ -318,7 +348,8 @@ runs the firmware as it comes.
    Edge, on a desktop or Android). A Tab5 without this firmware yet goes into
    download mode when you hold its BOOT button while resetting it. After the
    first flash, updates can go over USB from the web console or `emulink ota`.
-   Both also put the build's game core files on the SD card
+   The game cores go on the SD card: the Full flash and `emulink ota` copy them
+   too, and the web console's System tab does it by itself
    ([Core files](#core-files-on-the-sd-card)).
 2. Put your games, their boxart and a `metadata.csv` on a microSD card
    ([SD card layout](#sd-card-layout)). The web console's **Library** tab can
@@ -330,8 +361,8 @@ runs the firmware as it comes.
 ```
 /sdcard/
   metadata.csv                # rom_path, boxart_path, name
-  cores/<build id>/*.bin      # the firmware's game core files (copied by
-                              # emulink ota / cores or the web console)
+  cores/*.core                # the game cores (copied by emulink ota / cores
+                              # or the web console)
   boxart/*.jpg                # baseline JPEG, ~400x400
   boxart/consoles/<key>.jpg   # optional per-console art for the launcher
   jk/                         # your Jedi Knight install (copy from CD / GOG)
@@ -356,6 +387,8 @@ runs the firmware as it comes.
   mgs/                        # Metal Gear Solid, extracted from your own US disc
     STAGE.DIR RADIO.DAT FACE.DAT ZMOVIE.STR VOX.DAT DEMO.DAT BRF.DAT
                               # (components/mgs/mgs_reversing/port/extract_disc.py)
+    TEXT.DAT                  # optional, the menus' English text (same script)
+    DISC2/                    # optional, the second disc's files
   tpm/                        # The Phantom Menace, USA Rev 1: the .bin of a bin/cue rip
     Star Wars - Episode I - The Phantom Menace (USA) (Rev 1).bin
   startrek/                   # Star Trek: 25th Anniversary data, plus a marker
@@ -383,17 +416,19 @@ runs the firmware as it comes.
     bios.bin vgabios.bin      # SeaBIOS's, from tiny386's release (tiny386.tar.xz)
     win95.img                 # the hard disk: your own Windows 95 installed on it
     ms_golf_3.iso             # a CD image (optional)
-  nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ msx/ pico8/
+  nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ 32x/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
                               # games' memory cards (tpm_card1.mcd, mgs_card1.mcd:
                               # raw 128 KB images, as PC emulators use)
+  settings.bin core_settings/ # the launcher's and the cores' settings (created)
 ```
 
 `metadata.csv` has one line per game: rom path, boxart, name. The platform
 comes from the path: `.nes` NES, `.sfc`/`.smc` SNES, `.gb`/`.gbc` Game Boy /
 Color, `.gba` Game Boy Advance, `.sms` Master System, `.gg` Game Gear,
-`.md`/`.gen` Genesis, `.rom` MSX, `.p8`/`.p8.png` PICO-8, `.wad` Doom,
+`.md`/`.gen` Genesis (or 32X, if the ROM says so), `.32x` Sega 32X, `.rom` MSX,
+`.p8`/`.p8.png` PICO-8, `.wad` Doom,
 `DARK.GOB` Dark Forces, `*.scummvm` ScummVM, `*.quake` Quake, `*.pc` PC, `jk.cd` Jedi Knight,
 `jkmots.cd` Mysteries of the Sith, `STAGE.DIR` Metal Gear Solid,
 `SLUS_008.84` The Phantom Menace.
@@ -447,17 +482,18 @@ VESA driver gives 256 colours (the "VESA ISA Adapter").
 
 ### Build
 
-Requires ESP-IDF v6.x.
+Requires ESP-IDF v6.1 or later.
 
 ```sh
 git clone https://github.com/esp-cpp/tab5-emu
 cd tab5-emu
-git submodule update --init components/emulink \
+git submodule update --init components/emulink components/emu-ui components/emu-sdk \
     components/jk/OpenJKDF2 components/mgs/mgs_reversing components/mgs/psyz \
     components/tpm/tpm-decomp components/genesis/gwenesis components/pico8/femto8 \
     components/nes/nofrendo components/gbc/gnuboy components/msx/fmsx \
     components/sms/smsplus components/doom/prboom components/darkforces/TheForceEngine \
-    components/emu-sdk components/quake/quakegeneric
+    components/picodrive/picodrive components/quake/quakegeneric components/pc/tiny386
+git -C components/picodrive/picodrive submodule update --init pico/sound/emu2413
 git submodule update --init --depth 1 components/scummvm/scummvm
 idf.py set-target esp32p4
 idf.py build flash monitor
@@ -604,6 +640,35 @@ New controllers: the console prints each device's decoded buttons on change
 espp's `hid-rp-report-map.hpp`.
 </details>
 
+## How it works
+
+```mermaid
+flowchart LR
+    card["SD card:<br/>games and cores"]
+    fw["Firmware:<br/>launcher, pause menu,<br/>hardware, USB link"]
+    core["The game's core,<br/>loaded while it plays"]
+    hw["Screen, sound,<br/>touch, USB pads"]
+    pc["Web console,<br/>emulink"]
+    card -- "one core file" --> core
+    fw <-- "versioned API" --> core
+    fw <--> hw
+    pc <-- "USB-C" --> fw
+```
+
+No emulator is in the firmware. It loads the one core that a game needs from the
+SD card, gives it the screen, sound, input and memory, and takes all of it back
+when the game ends. The details, with diagrams:
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the whole system. The start, the
+  main loop, the two CPUs, how a frame gets to the screen, sound, input, memory,
+  saves, and what happens after a hang.
+- [docs/CORES.md](docs/CORES.md): the game cores. How they are loaded, what each
+  does on which CPU, the recompilers, and how to add one.
+- [docs/PLAYSTATION.md](docs/PLAYSTATION.md): how Metal Gear Solid and The Phantom
+  Menace run without an emulator.
+- [docs/USB-LINK.md](docs/USB-LINK.md): the USB link, firmware updates and the web
+  console.
+
 ## Development
 
 ### Layout
@@ -617,20 +682,25 @@ components/
   menu/             the in-game pause menu (resume/reset/save/load/quit) on emu-ui
   rom_info/         metadata.csv parsing, consoles
   statistics/       frame timing
-  emulink/          the USB link (shared with esp-box-emu; tools/emulink is its CLI)
+  emulink/          the USB link (shared with esp-box-emu), with emulink and the web console
+  emu-sdk/          the emulator SDK: what cores are built against, and their loader
+  settings/         settings.bin: the launcher's settings, each game's last slot
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
   mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
-  tpm/              The Phantom Menace: tpm-decomp submodule (translator + runtime) + glue
+  tpm/              The Phantom Menace: tpm-decomp submodule (the game's C, translator, runtime) + glue
   scummvm/          ScummVM (startrek, mohawk's Myst, scumm's v7 games) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer
   pc/               a PC: tiny386 submodule (with its recompiler) + the core's glue
-  gba/ snes/        the Tab5-only emulator cores and their glue
+  gba/ snes/ picodrive/
+                    the Tab5-only emulator cores (picodrive: 32X) and their glue
   nes/ gbc/ sms/ msx/ genesis/ doom/ darkforces/ pico8/
                     the cores shared with esp-box-emu (submodules: core + port/ glue)
   pool_allocator/   the allocator MSX, Doom and Dark Forces run in their 4 MB block
-web/                the web console (shared with esp-box-emu)
+  shared_memory/    the allocator the shared cores use for their working memory
+tools/              build steps, music conversion; tools/emulink: a link into the submodule
+web/                the web console: a link into the emulink submodule
 updater/            the updater app of the older partition table (Tabs not moved yet; partitions-old.csv)
-docs/PLAN.md        the Jedi Knight plan and history
+docs/               how it works (above), and PLAN.md: the early plan and history
 ```
 
 ### emulink
@@ -709,15 +779,18 @@ not hand it back by itself: eject it there, then switch "USB drive" off to
 get the card and the updated ROM list back. `emulink drive on` / `emulink
 drive off` do the same from a script (drive off ejects it first on macOS).
 
-### Crashes
+### Hangs and crashes
 
-Core dumps go to flash (`coredump` partition) and are printed base64 on the
-console at the next boot, so a crash while the console is unavailable (the
-USB drive hand-over) can still be read; `emulink coredump` fetches the last
-one over USB. Decode with:
+A CPU that is locked up for five seconds, a restart that does not finish and a
+start that stands still all end in a new start
+([how](docs/ARCHITECTURE.md#when-something-hangs-or-crashes)). A game that only
+goes round in circles does not: `emulink reboot` ends that.
+
+Core dumps go to flash (`coredump` partition). The next start prints a short crash
+report on the console, and `emulink coredump` fetches the last dump over USB:
 
 ```sh
-base64 -d < dump.b64 > core.bin
+python -m emulink coredump -o core.bin       # in tools/emulink
 python -m esp_coredump --chip esp32p4 info_corefile -t raw -c core.bin build/tab5-emu.elf
 ```
 
@@ -737,7 +810,7 @@ and share the emulator cores, the USB link, `emulink` and the web console.
 | Chip | ESP32-P4, 2× RISC-V @ 360 MHz, 32 MB PSRAM | ESP32-S3, 2× Xtensa LX7 @ 240 MHz, PSRAM |
 | Screen | 5" 1280x720 touch | 2.4" 320x240 touch |
 | Controls | touch gamepad, USB gamepads / keyboards / mice | d-pad, A / B / X / Y, Start / Select, haptics |
-| Systems | everything on the right, plus SNES, GBA, ScummVM and native MGS, TPM, Jedi Knight and Quake | NES, Game Boy / Color, Master System / Game Gear, Genesis, MSX, PICO-8, Doom, Dark Forces |
+| Systems | everything on the right, plus SNES, GBA, Sega 32X, ScummVM, a Windows 95 PC, and native Metal Gear Solid, The Phantom Menace, Jedi Knight and Quake | NES, Game Boy / Color, Master System / Game Gear, Genesis, MSX, PICO-8, Doom, Dark Forces |
 | Web console | [esp-cpp.github.io/tab5-emu](https://esp-cpp.github.io/tab5-emu/) | [esp-cpp.github.io/esp-box-emu](https://esp-cpp.github.io/esp-box-emu/) |
 
 ## License
