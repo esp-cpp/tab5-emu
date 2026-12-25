@@ -38,37 +38,27 @@ current game is in memory. What the firmware knows of a console is a name, its
 file types, a touch pad and which core plays it.
 
 ```mermaid
-flowchart TB
+flowchart LR
+    pc["Web console,<br/>emulink"]
+    subgraph fw["Firmware, in the flash"]
+        link["USB link"]
+        ui["Launcher,<br/>pause menu"]
+        main["Main loop,<br/>core loader"]
+        hal["Hardware layer:<br/>Tab5Emu, on espp<br/>and ESP-IDF"]
+    end
+    subgraph psram["In PSRAM while it plays"]
+        core["The game's core"]
+    end
     subgraph card["microSD card"]
-        games["Games, boxart,<br/>metadata.csv"]
-        corefiles["cores/*.core<br/>one file per console or port"]
-        saves["saves/, settings.bin,<br/>core_settings/"]
+        corefiles["cores/*.core"]
+        games["games, boxart,<br/>saves, settings"]
     end
-
-    subgraph fw["Firmware (flash)"]
-        ui["Launcher and pause menu<br/>gui, menu, emu-ui, LVGL"]
-        main["Main loop and cart<br/>main/"]
-        host["Core loader and services<br/>emu-sdk host, sdk_host.cpp"]
-        link["USB link<br/>emulink"]
-        hal["Hardware layer, class Tab5Emu<br/>components/tab5-emu"]
-    end
-
-    core["The game's core<br/>(in PSRAM while it plays)"]
-    libs["espp (Tab5 board support, USB, tasks) on ESP-IDF"]
-    pc["Computer or phone:<br/>web console, emulink"]
-
-    games --> ui
+    pc <-- "USB-C" --> link --> main
     ui -- "Play" --> main
-    main --> host
-    corefiles -- "load" --> host
-    host <-- "versioned API" --> core
-    host --> hal
-    ui --> hal
-    link --> main
-    link --> hal
-    core <--> saves
-    hal --> libs
-    pc <-- "USB-C" --> link
+    main --> hal
+    main <-- "versioned<br/>API" --> core
+    corefiles -- "load" --> core
+    games <--> core
 ```
 
 Three ideas shape the rest:
@@ -332,9 +322,9 @@ flowchart TB
         direction TB
         subgraph heap["0x48000000 to 0x4A000000: the 32 MB heap"]
             direction LR
-            fixed["Fixed at boot: panel buffer 1.8 MB,<br/>launcher code and data,<br/>2 MB held in reserve"]
+            fixed["Fixed at boot:<br/>panel buffer 1.8 MB,<br/>launcher code and data"]
             arena["ROM arena<br/>6 MB"]
-            free["Free: about 21 MB<br/>in the launcher"]
+            free["Free: about 23 MB<br/>in the launcher"]
         end
         window["0x4A000000 to 0x4B000000: the core window<br/>(the running core's pages, mapped a second time)"]
     end
@@ -348,8 +338,6 @@ flowchart TB
 - **The ROM arena** is one block of about 6 MB, reserved at boot, because
   later the heap may have no piece that big. SNES keeps its ROM in it, Jedi
   Knight its heap, the PlayStation games most of their console's memory.
-- **The 2 MB in reserve** (`small_object_slab()`) were for Jedi Knight's small
-  objects. Its core has a pool of its own now, and nothing uses them.
 - **The scratch block.** A core that reads its own files says how much memory
   it wants for them (`CoreInfo::scratch_bytes`, 4 MB if it says nothing). It
   gets the ROM arena if that is big enough, or else a block of the heap. If the

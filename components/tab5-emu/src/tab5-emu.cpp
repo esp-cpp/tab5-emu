@@ -749,14 +749,9 @@ bool Tab5Emu::initialize_video() {
   if (!ensure_tile_buffer()) {
     return false;
   }
-  // likewise the big contiguous ROM arena (see rom_arena()) and, right after
-  // it, the small-object slab (see small_object_slab())
+  // likewise the big contiguous ROM arena (see rom_arena())
   reserve_rom_arena();
-  small_object_slab_ =
-      static_cast<uint8_t *>(heap_caps_malloc(SMALL_OBJECT_SLAB_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  logger_.info("PSRAM reservations: ROM arena at {} ({} KB), small-object slab at {} ({} KB)",
-               fmt::ptr(rom_arena_), ROM_ARENA_BYTES / 1024, fmt::ptr(small_object_slab_),
-               SMALL_OBJECT_SLAB_BYTES / 1024);
+  logger_.info("PSRAM reservation: ROM arena at {} ({} KB)", fmt::ptr(rom_arena_), ROM_ARENA_BYTES / 1024);
   // and the audio resampler's output buffer: sized once here instead of
   // growing during the first game (where it lands in the arena's hole)
   audio_resample_buf_.reserve(64 * 1024);
@@ -1088,81 +1083,6 @@ bool Tab5Emu::init_ppa_fill() {
   }
   logger_.info("PPA fill ready (PSRAM alignment {} B)", ppa_fill_align_);
   return true;
-}
-
-extern "C" void tab5_bgr555_to_rgb565_pie(const uint16_t *src, uint16_t *dst, size_t groups);
-
-static inline uint16_t bgr555_to_rgb565_px(uint16_t v) {
-  const unsigned r = v & 0x1F, g = (v >> 5) & 0x1F, b = (v >> 10) & 0x1F;
-  return static_cast<uint16_t>((r << 11) | (((g << 1) | (g >> 4)) << 5) | b);
-}
-static void bgr555_to_rgb565_scalar(const uint16_t *src, uint16_t *dst, size_t n) {
-  for (size_t i = 0; i < n; i++) {
-    dst[i] = bgr555_to_rgb565_px(src[i]);
-  }
-}
-
-// The vector form is used only after it matched the scalar one over all 65536
-// values once (the PIE's semantics are undocumented; a mismatch would show as
-// wrong colours on every frame), and the check times both on a frame's worth.
-static int s_pie_convert = -1; // -1 unchecked, 0 off, 1 on
-static void pie_convert_check() {
-  constexpr size_t N = 65536;     // every 16-bit value, for the check
-  constexpr size_t PX = 320 * 240; // a frame, for the timing
-  constexpr size_t CAP = PX > N ? PX : N;
-  auto *src = static_cast<uint16_t *>(heap_caps_aligned_alloc(16, CAP * 2, MALLOC_CAP_SPIRAM));
-  auto *a = static_cast<uint16_t *>(heap_caps_aligned_alloc(16, CAP * 2, MALLOC_CAP_SPIRAM));
-  auto *b = static_cast<uint16_t *>(heap_caps_aligned_alloc(16, CAP * 2, MALLOC_CAP_SPIRAM));
-  int ok = src && a && b;
-  if (ok) {
-    for (size_t i = 0; i < CAP; i++) {
-      src[i] = static_cast<uint16_t>(i);
-    }
-    bgr555_to_rgb565_scalar(src, a, N);
-    tab5_bgr555_to_rgb565_pie(src, b, N / 8);
-    for (size_t i = 0; i < N; i++) {
-      if (a[i] != b[i]) {
-        ESP_LOGW("tab5-emu", "PIE conversion differs at %04x: %04x, scalar %04x; scalar it is", (unsigned)i,
-                 (unsigned)b[i], (unsigned)a[i]);
-        ok = 0;
-        break;
-      }
-    }
-  }
-  if (ok) {
-    uint32_t t0 = esp_cpu_get_cycle_count();
-    bgr555_to_rgb565_scalar(src, a, PX);
-    const uint32_t ts = esp_cpu_get_cycle_count() - t0;
-    t0 = esp_cpu_get_cycle_count();
-    tab5_bgr555_to_rgb565_pie(src, b, PX / 8);
-    const uint32_t tp = esp_cpu_get_cycle_count() - t0;
-    ESP_LOGI("tab5-emu", "PIE BGR555 -> RGB565 conversion: a 320x240 frame in %u cycles (scalar %u)",
-             (unsigned)tp, (unsigned)ts);
-  }
-  heap_caps_free(src);
-  heap_caps_free(a);
-  heap_caps_free(b);
-  s_pie_convert = ok;
-}
-
-void Tab5Emu::bgr555_to_rgb565(const uint16_t *src, uint16_t *dst, size_t n) {
-  if (s_pie_convert < 0) {
-    pie_convert_check(); // (a race here only runs the check twice)
-  }
-  if (s_pie_convert && n >= 16 &&
-      ((reinterpret_cast<uintptr_t>(src) ^ reinterpret_cast<uintptr_t>(dst)) & 15) == 0) {
-    // scalar up to the 16-byte boundary, vector in the middle, scalar tail
-    const size_t head = ((16 - (reinterpret_cast<uintptr_t>(dst) & 15)) & 15) / 2;
-    bgr555_to_rgb565_scalar(src, dst, head);
-    const size_t groups = (n - head) / 8;
-    if (groups) {
-      tab5_bgr555_to_rgb565_pie(src + head, dst + head, groups);
-    }
-    const size_t done = head + groups * 8;
-    bgr555_to_rgb565_scalar(src + done, dst + done, n - done);
-    return;
-  }
-  bgr555_to_rgb565_scalar(src, dst, n);
 }
 
 bool Tab5Emu::fill16_ready() {

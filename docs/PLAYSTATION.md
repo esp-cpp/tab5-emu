@@ -118,6 +118,11 @@ because PSRAM is slow in comparison.
 engine. In The Phantom Menace, front to back, there is little to clear: the
 background colour only goes where the list has left something uncovered.
 
+**Colours.** Video memory has red and blue the other way round from what the
+firmware takes. The CPU's vector unit converts eight pixels at a time
+([bgr555.S](../components/mgs/sdk/bgr555.S)). It is compared with a plain loop
+once, over all 65536 values, and the plain loop is used if they differ.
+
 ## Metal Gear Solid
 
 ```mermaid

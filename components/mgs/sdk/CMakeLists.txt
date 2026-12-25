@@ -75,6 +75,7 @@ emu_sdk_add_core(mgs
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/mgs_statics_begin.c" ${MGS_C_SRCS}
           "${CMAKE_CURRENT_LIST_DIR}/mgs_statics_end.c"
           "${M}/src/mgs.cpp" "${M}/src/mgs_platform.cpp" "${CMAKE_CURRENT_LIST_DIR}/mgs_core.cpp"
+          "${CMAKE_CURRENT_LIST_DIR}/bgr555.cpp" "${CMAKE_CURRENT_LIST_DIR}/bgr555.S"
   INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}/include" "${M}/include" "${M}/src" "${M}/shim"
                ${MGS_ROOT}/source ${MGS_ROOT}/source/include ${PSYZ}/include ${PSYZ}/src
   # (the Kconfig options the firmware sets: CONFIG_MGS_*)
