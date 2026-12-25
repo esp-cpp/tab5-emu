@@ -8,6 +8,8 @@ PlayStation SDK reimplementation with a software GTE and GPU. The S3 port this
 follows is described at
 <https://velxio.dev/blog/posts/metal-gear-solid-on-esp32-s3/>.
 
+How it works, with diagrams: [docs/PLAYSTATION.md](../../docs/PLAYSTATION.md).
+
 Layout:
 
 | | |
@@ -63,27 +65,25 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
   dock, the elevator, topside. Cutscenes play with their cameras and the
   frame-buffer feedback effects (zoom blur, underwater refraction); codec
   calls with portraits and text; sound effects, music and streamed speech.
-- About 28 fps at the dock against the game's own 30 fps cap. Two
-  rasterizer workers, one per core: the lead (core 1) parses the command
-  stream into segments, and both draw them a band of 32 rows at a time,
-  whichever is free taking the next band (the helper on core 0 runs below
-  the game, in the time it leaves). A segment ends before anything the
-  bands could disagree on -- VRAM uploads and moves, a primitive reading
-  VRAM the segment drew (the frame-buffer effects) -- so the frames are
-  those of one worker. The intro's heavy effects run 1.5x faster than with
-  the fixed split row this replaced. Triangles are set up in the console's
-  own arithmetic (the model Mednafen and DuckStation document): a replayed
-  intro frame draws in 48 ms with two workers, 78 ms with one (52 and 84
-  with psyz's earlier setup). The game draws with the GPU's "set mask bit"
-  mode on, which used to keep it off all of psyz's fast paths; they take it
-  now (the frame's clear on the P4's PPA, the 4bpp sprites, the row loops,
-  long gouraud rows on the P4's vector unit): 40 ms and 59 ms, and the
-  intro plays about 10% faster. The frame's conversion for the panel runs
-  on the vector unit too (half the scanout's time on core 1).
+- About 28 fps in play (dock, cell and armory) against the game's own 30 fps cap.
+- Two rasterizer workers, one per CPU: the lead (CPU 1) parses the command stream
+  into segments, and both draw them in bands of rows. The helper on CPU 0 runs
+  below the game, in the time it leaves.
+  - **Front to back** (since 2026-12-24): a segment's solid primitives are drawn
+    from the nearest to the farthest, each pixel once, in bands of 16 rows. The
+    blended ones follow, in the list's order. What has to keep its order is drawn
+    in it, in bands of 32 rows.
+  - A segment ends before anything the bands could disagree on: VRAM uploads and
+    moves, or a primitive reading VRAM the segment drew (the frame-buffer
+    effects). So the frames are those of one worker, drawn in order.
+  - Triangles are set up in the console's own arithmetic (the model Mednafen and
+    DuckStation document). The frame's clear is on the P4's PPA.
 - Save and load states from the pause menu (the game's static regions, its
   arena with every thread's stack, and where each thread goes on). A state
   loads in any later start of the game, also after a firmware update that
-  leaves the arena where it was; not into another build of `mgs.core`.
+  leaves the arena where it was; not into another build of `mgs.core`. One from
+  another build is refused before it changes anything, and the pause menu says
+  why.
 - Pause, reset, relaunch and quit in place.
 - Memory card: the game's own saves (Mei Ling's codec frequency, 140.85;
   the title's load) go to `/sdcard/saves/mgs_card1.mcd`, a raw 128 KB card
