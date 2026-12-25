@@ -46,6 +46,8 @@ void resume();
 /// header); other builds are refused with a message.
 bool save_state(const std::string &path);
 bool load_state(const std::string &path);
+/// Why the last of these two calls failed, for the player (null: it did not).
+const char *state_error();
 /// Size of the presented frame (the PSX's 320x240).
 std::pair<size_t, size_t> video_size();
 /// The last presented frame as RGB565, for screenshots.

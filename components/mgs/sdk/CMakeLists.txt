@@ -50,7 +50,7 @@ list(FILTER SRC_PSYQ EXCLUDE REGEX "/libsnd/(ssinit|vm_init|vm_f)\\.c$")
 set(SRC_PORT
   ${MGS_ROOT}/port/psyz_port.c ${MGS_ROOT}/port/psyq_compat.c ${MGS_ROOT}/port/soft_render.c
   ${MGS_ROOT}/port/platform_headless.c ${MGS_ROOT}/port/stage_stubs.c ${MGS_ROOT}/port/spu_compat.c
-  ${MGS_ROOT}/port/esp32_threads.c ${MGS_ROOT}/port/esp32_vblank.c ${MGS_ROOT}/port/esp32_text.c
+  ${MGS_ROOT}/port/esp32_threads.c ${MGS_ROOT}/port/esp32_context.c ${MGS_ROOT}/port/esp32_vblank.c ${MGS_ROOT}/port/esp32_text.c
   ${MGS_ROOT}/port/esp32_arena.c ${MGS_ROOT}/port/virtual_cd.c)
 set(MGS_C_SRCS ${SRC_GAME} ${SRC_OVERLAYS} ${SRC_PORT} ${SRC_PSYZ} ${SRC_PSYQ})
 

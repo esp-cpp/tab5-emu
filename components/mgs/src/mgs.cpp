@@ -42,17 +42,10 @@ bool g_initialized{false};
 bool g_paused{false};
 std::atomic<bool> g_main_returned{false};
 bool g_broken{false}; // half a state was loaded: running() says it is over
-// This start of the game, in an emulator-SDK core. The game's parked threads
-// wait inside the firmware there, on a semaphore from its heap (compat's task
-// notifications), and a state holds them with that address: in another start
-// it is somebody else's memory, and a thread that wakes on it hangs the
-// device. So a state only loads into the start that saved it. (Linked into the
-// firmware, they wait on their control blocks alone, and it always does: 0.)
-uint32_t g_session{0};
 TaskHandle_t g_main_task{nullptr};
 // The main game task's stack at a fixed address, so a save state can hold
 // its context (the mts "system" thread parks on this stack).
-constexpr size_t kMainStackBytes = 16 * 1024;
+constexpr size_t kMainStackBytes = 17 * 1024; // (the last of it is the firmware's: MGS_STACK_TOP)
 #if defined(EMU_SDK_CORE_BUILD)
 // (FreeRTOS takes a task's stack only in memory it maps itself, not an
 // emulator-SDK core's statics: a part of the arena, port/esp32_arena.c)
@@ -83,6 +76,7 @@ void Mgs_SetDataRoot(const char *p); // port/platform_headless.c
 void Mgs_StartVblank(void);          // port/esp32_vblank.c: vblank tick + scanout tasks
 void Mgs_PauseVblank(void);
 void Mgs_ResumeVblank(void);
+void Mgs_ResumeTick(void);
 void Mgs_StopVblank(void);
 void Psyz_GpuSync(void);              // psyz libgpu.c: wait for the raster worker
 void Draw_ClutCacheInit(void);        // psyz soft_raster: the palette caches
@@ -101,11 +95,17 @@ int g_mgs_arena_borrowed{0};
 // block at a fixed address that other carts cannot fragment (SNES loads its
 // ROM there, Jedi Knight borrows it while it runs; both only while MGS is
 // not running, as make_cart releases MGS's hold first).
-// Aligned to a PSRAM cache line (L2, 128 B): VRAM inside it then is too, as
-// the PPA's fills need.
+// At a full MB, if there is room: where the block starts depends on the
+// firmware's own size, and a save state only loads with the arena where it was,
+// so that most firmware updates leave them usable. Else aligned to a PSRAM
+// cache line (L2, 128 B): VRAM inside it then is too, as the PPA's fills need.
 unsigned char *Mgs_ArenaBorrow(size_t bytes) {
-  auto *p = Tab5Emu::get().rom_arena(bytes + 128);
-  return p ? reinterpret_cast<unsigned char *>((reinterpret_cast<uintptr_t>(p) + 127) & ~uintptr_t{127}) : nullptr;
+  for (const uintptr_t align : {uintptr_t{1024 * 1024}, uintptr_t{128}}) {
+    if (auto *p = Tab5Emu::get().rom_arena(bytes + align)) {
+      return reinterpret_cast<unsigned char *>((reinterpret_cast<uintptr_t>(p) + align - 1) & ~(align - 1));
+    }
+  }
+  return nullptr;
 }
 unsigned char *mgs_main_ram{nullptr};
 unsigned char *mgs_face_group{nullptr};
@@ -337,12 +337,38 @@ void stop_hang_detector() {
     g_hang_timer = nullptr;
   }
 }
+
+void main_body(void *) {
+  logger.info("entering the game's main()");
+  const int rc = mgs_main();
+  logger.warn("the game's main() returned {}", rc);
+  g_main_returned = true;
+  for (;;) {
+    vTaskSuspend(nullptr);
+  }
+}
 } // namespace
+
+// The main game task, also for a save state's restore (port/esp32_threads.c).
+extern "C" void *Mgs_MainTaskMake(void (*fn)(void *), void *arg) {
+  g_main_task = xTaskCreateStaticPinnedToCore(fn, "mgs_main", kMainStackBytes / sizeof(StackType_t), arg, 5,
+                                              g_main_stack, &g_main_tcb, 0);
+  return g_main_task;
+}
+extern "C" void Mgs_MainTaskRemove(void) {
+  if (g_main_task) {
+    vTaskDelete(g_main_task);
+    g_main_task = nullptr;
+  }
+}
 #endif
 
 namespace mgs {
 
 const Config &config() { return g_config; }
+
+// <root> of <root>/MGS/NAME, see init()
+static std::string data_root() { return g_config.data_dir.substr(0, g_config.data_dir.find_last_of('/')); }
 
 bool init(const Config &config) {
   if (g_initialized) {
@@ -400,8 +426,7 @@ bool init(const Config &config) {
   // The game opens "cdrom:\MGS\NAME;1"; the translator maps that onto
   // <root>/MGS/NAME, so the root is the directory *above* the data dir, and
   // the directory must be called MGS (FAT is case-insensitive about it).
-  const std::string root = config.data_dir.substr(0, config.data_dir.find_last_of('/'));
-  Mgs_SetDataRoot(root.c_str());
+  Mgs_SetDataRoot(data_root().c_str());
   Mcd_SetPath(0, config.memory_card.c_str()); // the "bu00:" device (psyz/mcd.h)
   mgs_platform_init(config.data_dir.c_str());
   // the frame buffers the scanout converts VRAM into (the S3 port's app_main
@@ -440,16 +465,9 @@ bool init(const Config &config) {
     return false;
   }
 #endif
-  g_main_task = xTaskCreateStaticPinnedToCore(
-      [](void *) {
-        logger.info("entering the game's main()");
-        const int rc = mgs_main();
-        logger.warn("the game's main() returned {}", rc);
-        g_main_returned = true;
-        vTaskSuspend(nullptr);
-      },
-      "mgs_main", kMainStackBytes / sizeof(StackType_t), nullptr, 5, g_main_stack, &g_main_tcb, 0);
-  if (!g_main_task) {
+  if (!Mgs_MainTaskMake(
+          [](void *) { Mgs_ThreadStart(main_body, nullptr, g_main_stack, G_MAIN_STACK_BYTES); },
+          nullptr)) {
     logger.error("could not create the game task");
     Mgs_StopVblank();
     mgs_platform_audio_stop();
@@ -457,10 +475,6 @@ bool init(const Config &config) {
     Mgs_LogShutdown();
     return false;
   }
-#if defined(EMU_SDK_CORE_BUILD)
-  // (the time since the device's start, to the CPU's cycle: no two alike)
-  g_session = (static_cast<uint32_t>(esp_timer_get_time()) * 2654435761u ^ esp_cpu_get_cycle_count()) | 1u;
-#endif
   g_initialized = true;
   start_hang_detector();
   Mgs_HeapCheck("init: done");
@@ -487,21 +501,22 @@ struct SnapRegion {
 struct SnapHeader {
   char magic[4];
   uint32_t version;
-  uint8_t elf_sha[32];     // informational: which build wrote it
+  uint8_t elf_sha[32];     // which build wrote it
   uint32_t n_regions;
   SnapRegion regions[8];
   uint32_t n_threads;
   MgsThreadSnap threads[MGS_SNAPSHOT_THREADS];
   uint32_t layout[12];     // what the state really depends on, see layout_signature()
-  uint32_t session;        // which start of the game wrote it, see g_session
 };
-constexpr uint32_t kSnapVersion = 5; // 4: the arena (main RAM, VRAM, SPU, queues, stacks) is a region; 5: session
+// 4: the arena (main RAM, VRAM, SPU, queues, stacks) is a region; 6: MgsContext, a sum of the regions at the end
+constexpr uint32_t kSnapVersion = 6;
 
 // A state is raw memory full of absolute addresses: pointers into the game's
-// statics and into its code (actor callbacks, scheduler entries). It loads
-// correctly into any build in which those addresses are unchanged -- not only
-// the build that wrote it. The regions' addresses and sizes cover the data;
-// a sample of the game's and the port's functions covers the code.
+// statics and into its code (actor callbacks, scheduler entries, the threads'
+// return addresses). It loads into the build that wrote it, in any start of it
+// and with any firmware that has the arena in the same place. (Linked into a
+// firmware, whose every build is another: into those in which a sample of the
+// functions and the regions are where they were.)
 extern "C" {
 int mgs_main(void);
 void GV_ExecActorSystem(int);
@@ -544,12 +559,30 @@ std::vector<SnapRegion> snapshot_regions() {
   };
 }
 
-bool io_chunked(FILE *f, void *p, size_t n, bool writing) {
+// Memory to or from a state's file, through `buf` (kChunkBytes): `sum` is then of
+// what is in the file, whatever a task may do to the memory meanwhile.
+constexpr size_t kChunkBytes = 65536;
+bool io_chunked(FILE *f, void *p, size_t n, bool writing, uint8_t *buf, uint32_t &sum) {
   auto *b = static_cast<uint8_t *>(p);
   while (n > 0) {
-    const size_t chunk = n > 65536 ? 65536 : n;
-    const size_t got = writing ? fwrite(b, 1, chunk, f) : fread(b, 1, chunk, f);
-    if (got != chunk) {
+    const size_t chunk = n > kChunkBytes ? kChunkBytes : n;
+    if (writing) {
+      memcpy(buf, b, chunk);
+    } else if (fread(buf, 1, chunk, f) != chunk) {
+      return false;
+    }
+    size_t i = 0;
+    for (; i + 4 <= chunk; i += 4) {
+      uint32_t w;
+      memcpy(&w, buf + i, 4);
+      sum = ((sum << 5) | (sum >> 27)) + w;
+    }
+    for (; i < chunk; i++) {
+      sum = ((sum << 5) | (sum >> 27)) + buf[i];
+    }
+    if (!writing) {
+      memcpy(b, buf, chunk);
+    } else if (fwrite(buf, 1, chunk, f) != chunk) {
       return false;
     }
     b += chunk;
@@ -559,15 +592,53 @@ bool io_chunked(FILE *f, void *p, size_t n, bool writing) {
 }
 } // namespace
 
+namespace {
+// (this file's statics are no part of a state)
+const char *g_state_error = nullptr;
+bool refuse(const char *why) {
+  g_state_error = why;
+  return false;
+}
+constexpr const char *kNotNow = "The game is not ready for it: try again in a moment.";
+constexpr const char *kOtherVersion = "It is from another version of Metal Gear Solid for this device.";
+constexpr const char *kDamaged = "Its file is damaged.";
+constexpr const char *kNoMemory = "There is not enough memory.";
+constexpr const char *kStopped = "The game cannot go on after a state that was only loaded in part: quit and start it again.";
+// For a state, every thread of the paused game must be where one can hold it
+// (Mgs_ThreadsSettled), and none in the middle of something when a load ends
+// it. Paused elsewhere, the game goes on for a moment, behind the menu.
+bool come_to_rest() {
+#if defined(CONFIG_MGS_ENGINE)
+  for (int tries = 0; !Mgs_ThreadsSettled(); tries++) {
+    if (tries == 6) {
+      return false;
+    }
+    Mgs_ThreadsResume();
+    Mgs_ResumeTick();
+    freeze();
+  }
+#endif
+  return true;
+}
+} // namespace
+
+const char *state_error() { return g_state_error; }
+
 bool save_state(const std::string &path) {
+  g_state_error = nullptr;
 #if defined(CONFIG_MGS_ENGINE)
   if (!g_initialized || !g_paused || g_broken) {
     logger.error("save state: {}", g_broken ? "half a state was loaded, there is no game to save" : "the game must be paused");
-    return false;
+    return refuse(g_broken ? kStopped : kNotNow);
   }
   const int64_t t0 = esp_timer_get_time();
+  if (!come_to_rest()) {
+    logger.error("save state: the game does not come to rest");
+    return refuse(kNotNow);
+  }
   Psyz_GpuSync();
-  SnapHeader h{};
+  static SnapHeader h; // (1.2 KB: not on the stack of the task that runs the menu)
+  h = {};
   memcpy(h.magic, "MGSS", 4);
   h.version = kSnapVersion;
   memcpy(h.elf_sha, esp_app_get_description()->app_elf_sha256, sizeof h.elf_sha);
@@ -578,80 +649,100 @@ bool save_state(const std::string &path) {
   }
   h.n_threads = MGS_SNAPSHOT_THREADS;
   Mgs_ThreadsSnapshot(h.threads, MGS_SNAPSHOT_THREADS);
-  layout_signature(h.layout);
-  h.session = g_session;
-  FILE *f = fopen(path.c_str(), "wb");
-  if (!f) {
-    logger.error("save state: cannot open {}", path);
-    return false;
+  if (!Mgs_ThreadsValid(h.threads, MGS_SNAPSHOT_THREADS)) {
+    logger.error("save state: a thread waits where a load could not put it back");
+    return refuse(kNotNow);
   }
+  layout_signature(h.layout);
+  auto *buf = static_cast<uint8_t *>(heap_caps_malloc(kChunkBytes, MALLOC_CAP_SPIRAM));
+  if (!buf) {
+    return refuse(kNoMemory);
+  }
+  // (to a file of its own first: the slot's old state stays until this one is whole)
+  const std::string part = path + ".new";
+  FILE *f = fopen(part.c_str(), "wb");
+  if (!f) {
+    logger.error("save state: cannot open {}", part);
+    heap_caps_free(buf);
+    return refuse("The SD card could not be written.");
+  }
+  uint32_t sum = 0;
   bool ok = fwrite(&h, 1, sizeof h, f) == sizeof h;
   size_t total = sizeof h;
   for (const auto &r : regions) {
-    ok = ok && io_chunked(f, reinterpret_cast<void *>(r.addr), r.size, true);
+    ok = ok && io_chunked(f, reinterpret_cast<void *>(r.addr), r.size, true, buf, sum);
     total += r.size;
   }
+  ok = ok && fwrite(&sum, 1, sizeof sum, f) == sizeof sum;
   ok = fclose(f) == 0 && ok;
+  heap_caps_free(buf);
+  if (ok) {
+    remove(path.c_str());
+    ok = rename(part.c_str(), path.c_str()) == 0;
+  } else {
+    remove(part.c_str());
+  }
   logger.info("save state: {} {} ({} KB in {} ms)", ok ? "wrote" : "FAILED", path, total / 1024,
               (esp_timer_get_time() - t0) / 1000);
-  return ok;
+  return ok || refuse("The SD card could not be written: it may be full.");
 #else
   return false;
 #endif
 }
 
 bool load_state(const std::string &path) {
+  g_state_error = nullptr;
 #if defined(CONFIG_MGS_ENGINE)
   if (!g_initialized || !g_paused) {
     logger.error("load state: the game must be paused");
-    return false;
+    return refuse(kNotNow);
   }
   const int64_t t0 = esp_timer_get_time();
   FILE *f = fopen(path.c_str(), "rb");
   if (!f) {
     logger.error("load state: cannot open {}", path);
-    return false;
+    return refuse("Its file could not be read.");
   }
-  SnapHeader h{};
+  static SnapHeader h; // (as in save_state())
   if (fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "MGSS", 4) != 0 || h.version != kSnapVersion) {
     logger.error("load state: {} is not a save state of this format", path);
     fclose(f);
-    return false;
+    return refuse(kOtherVersion);
   }
   const bool same_build =
       memcmp(h.elf_sha, esp_app_get_description()->app_elf_sha256, sizeof h.elf_sha) == 0;
   uint32_t layout[12];
   layout_signature(layout);
-  if (memcmp(h.layout, layout, sizeof layout) != 0) {
+#if defined(EMU_SDK_CORE_BUILD)
+  const bool other_build = !same_build;
+#else
+  const bool other_build = false; // (the layout tells)
+#endif
+  if (other_build || memcmp(h.layout, layout, sizeof layout) != 0) {
     logger.error("load state: {} was saved by a build whose game code or data sits at other addresses; "
                  "it cannot be loaded here",
                  path);
     fclose(f);
-    return false;
-  }
-  if (h.session != g_session) {
-    logger.error("load state: {} is from another start of the game; it cannot be loaded into this one", path);
-    fclose(f);
-    return false;
+    return refuse(kOtherVersion);
   }
   const auto regions = snapshot_regions();
   if (h.n_regions != regions.size() || h.n_threads != MGS_SNAPSHOT_THREADS) {
     logger.error("load state: layout mismatch");
     fclose(f);
-    return false;
+    return refuse(kOtherVersion);
   }
   for (size_t i = 0; i < regions.size(); i++) {
     if (h.regions[i].addr != regions[i].addr || h.regions[i].size != regions[i].size) {
       logger.error("load state: region {} differs (file {:#x}+{} vs {:#x}+{})", i, h.regions[i].addr,
                    h.regions[i].size, regions[i].addr, regions[i].size);
       fclose(f);
-      return false;
+      return refuse(kOtherVersion);
     }
   }
   {
     // the whole payload must be there before the first region is overwritten:
     // a truncated file would leave the game memory half restored
-    size_t expected = sizeof h;
+    size_t expected = sizeof h + sizeof(uint32_t);
     for (const auto &r : regions) {
       expected += r.size;
     }
@@ -662,45 +753,80 @@ bool load_state(const std::string &path) {
       logger.error("load state: {} is {} bytes, expected {}: truncated or corrupt, not loaded", path, actual,
                    expected);
       fclose(f);
-      return false;
+      return refuse(kDamaged);
     }
   }
-  if (!Mgs_ThreadsMatch(h.threads, MGS_SNAPSHOT_THREADS)) {
-    logger.error("load state: {} was saved in a screen that has been left since (a codec call); it cannot be loaded now",
-                 path);
+  // (after a load that failed half way there is no thread left)
+  if (!g_broken && !come_to_rest()) {
+    logger.error("load state: the game does not come to rest");
     fclose(f);
-    return false;
+    return refuse(kNotNow);
   }
-  Psyz_GpuSync();
-  // the one platform task that runs during a pause and reads this file's
-  // statics: parked until the image and this run's handles are in place
-  Mgs_CdHoldReadAhead();
-  // this run's OS resources, out of the way of the memory image
-  std::vector<std::vector<uint8_t>> kept;
-  kept.reserve(g_preserve.size());
+  if (!Mgs_ThreadsValid(h.threads, MGS_SNAPSHOT_THREADS)) {
+    logger.error("load state: {}: its threads cannot go on", path);
+    fclose(f);
+    return refuse(kDamaged);
+  }
+  // all the memory this takes, before anything is changed: the file's chunks,
+  // the threads' stacks (one after the other), what is this run's
+  const size_t keep_bytes = Mgs_ThreadsKeepBytes();
+  size_t kept_bytes = 0;
   for (const auto &[p, n] : g_preserve) {
-    kept.emplace_back(static_cast<uint8_t *>(p), static_cast<uint8_t *>(p) + n);
+    kept_bytes += n;
+  }
+  auto *buf = static_cast<uint8_t *>(heap_caps_malloc(kChunkBytes + keep_bytes + kept_bytes, MALLOC_CAP_SPIRAM));
+  if (!buf) {
+    logger.error("load state: no memory");
+    fclose(f);
+    return refuse(kNoMemory);
+  }
+  uint8_t *const keep = buf + kChunkBytes;
+  uint8_t *const kept = keep + keep_bytes;
+  Psyz_GpuSync();
+  // The platform's tasks go on with this run's handles, which the image
+  // replaces for a while: the tick, the scanout and the mixer are held by the
+  // pause, the rasterizer's wait for work, the log's has its own; the
+  // read-ahead is parked here until the handles are back.
+  Mgs_CdHoldReadAhead();
+  // (from here on there is no way back: if it fails, the game ends, and is not
+  // resumed)
+  Mgs_ThreadsRemove();
+  // this run's OS resources, out of the way of the memory image
+  size_t at = 0;
+  for (const auto &[p, n] : g_preserve) {
+    memcpy(kept + at, p, n);
+    at += n;
   }
   bool ok = true;
+  uint32_t sum = 0, file_sum = 0;
   for (const auto &r : regions) {
-    ok = ok && io_chunked(f, reinterpret_cast<void *>(r.addr), r.size, false);
+    ok = ok && io_chunked(f, reinterpret_cast<void *>(r.addr), r.size, false, buf, sum);
   }
+  ok = ok && fread(&file_sum, 1, sizeof file_sum, f) == sizeof file_sum && file_sum == sum;
   fclose(f);
-  for (size_t i = 0; i < g_preserve.size(); i++) {
-    memcpy(g_preserve[i].first, kept[i].data(), kept[i].size());
+  at = 0;
+  for (const auto &[p, n] : g_preserve) {
+    memcpy(p, kept + at, n);
+    at += n;
   }
-  // (from here on there is no way back: the game ends, and is not resumed)
+  // (this run's, too)
+  Mgs_SetDataRoot(data_root().c_str());
+  Mcd_SetPath(0, g_config.memory_card.c_str());
   if (!ok) {
+    heap_caps_free(buf);
     Mgs_CdReleaseReadAhead();
-    logger.error("load state: {} could not be read to its end; the game cannot go on", path);
+    logger.error("load state: {} is damaged (sum {:08x}, {:08x} in the file) or could not be read; the game cannot go on",
+                 path, sum, file_sum);
     g_broken = true;
-    return false;
+    return refuse(kStopped);
   }
-  if (!Mgs_ThreadsRestore(h.threads, MGS_SNAPSHOT_THREADS)) {
+  const bool threads_ok = Mgs_ThreadsRestore(h.threads, MGS_SNAPSHOT_THREADS, keep);
+  heap_caps_free(buf);
+  if (!threads_ok) {
     Mgs_CdReleaseReadAhead();
     logger.error("load state: the game's threads could not be restored; the game cannot go on");
     g_broken = true;
-    return false;
+    return refuse(kStopped);
   }
   Mgs_CdAfterRestore();
   Mgs_CdReleaseReadAhead();
@@ -724,7 +850,6 @@ bool load_state(const std::string &path) {
 extern "C" void Psyz_GpuDumpFrame(const char *path);
 extern "C" void Mgs_ThreadsFreeTcbs(void);
 extern "C" void Mgs_LogShutdown(void);
-extern "C" void Mgs_TextShutdown(void);
 extern "C" void Mgs_DumpVram(const char *path) {
 #if defined(CONFIG_MGS_ENGINE)
   Psyz_GpuSync();
@@ -797,21 +922,17 @@ void deinit() {
   // nothing may wake an mts thread from here on
   Mgs_StopVblank();
   Mgs_ThreadsStopAll();
-  if (g_main_task) {
-    vTaskDelete(g_main_task);
-    g_main_task = nullptr;
+  Mgs_MainTaskRemove();
 #if defined(EMU_SDK_CORE_BUILD)
-    heap_caps_free(g_main_tcb_p); // (the task is gone: compat stopped it first)
-    g_main_tcb_p = nullptr;
+  heap_caps_free(g_main_tcb_p); // (the task is gone: compat stopped it first)
+  g_main_tcb_p = nullptr;
 #endif
-  }
   // let the scheduler retire the deleted tasks before their memory goes away
   vTaskDelay(pdMS_TO_TICKS(5));
   Mgs_ThreadsFreeTcbs();
   mgs_platform_audio_stop(); // before the SPU state below is wiped
   Mgs_CdDeinit();
   Mgs_LogShutdown();
-  Mgs_TextShutdown();
   // the game is gone: its statics can be put back for the next launch (an
   // emulator-SDK core's: for the menu's Reset)
   reset_statics();

@@ -80,9 +80,10 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
   long gouraud rows on the P4's vector unit): 40 ms and 59 ms, and the
   intro plays about 10% faster. The frame's conversion for the panel runs
   on the vector unit too (half the scanout's time on core 1).
-- Save and load states from the pause menu (the game's static regions,
-  every thread's stack and context), keyed on the memory layout so a
-  rebuild that leaves the game code in place keeps old states loadable.
+- Save and load states from the pause menu (the game's static regions, its
+  arena with every thread's stack, and where each thread goes on). A state
+  loads in any later start of the game, also after a firmware update that
+  leaves the arena where it was; not into another build of `mgs.core`.
 - Pause, reset, relaunch and quit in place.
 - Memory card: the game's own saves (Mei Ling's codec frequency, 140.85;
   the title's load) go to `/sdcard/saves/mgs_card1.mcd`, a raw 128 KB card
