@@ -38,9 +38,15 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_OFFSET=0x9000
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# disable the watchdogs; the game loop is allowed to hog a core
-CONFIG_ESP_INT_WDT=n
+# no task watchdog; the game loop is allowed to hog a core
 CONFIG_ESP_TASK_WDT_EN=n
+# but a CPU that takes no tick for 5 s is stuck for good (an erase of a flash
+# block takes 2 s at most, and the tick runs through it): a panic with its core
+# dump and a restart, or, if it cannot take even that interrupt, a reset 10 s
+# later without one
+CONFIG_ESP_INT_WDT=y
+CONFIG_ESP_INT_WDT_TIMEOUT_MS=5000
+CONFIG_ESP_INT_WDT_CHECK_CPU1=y
 
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
