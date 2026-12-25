@@ -24,7 +24,6 @@ std::string g_sd_root; // the directory with STAGE.DIR etc.
 uint8_t *g_frames[2]{nullptr, nullptr};
 int g_frame_index{0};
 std::atomic<uint8_t *> g_last_frame{nullptr};
-unsigned char *g_pad_buf[2]{nullptr, nullptr};
 } // namespace
 
 void mgs_platform_init(const char *data_dir) { g_sd_root = data_dir ? data_dir : ""; }
@@ -289,9 +288,11 @@ const char *Mgs_SdRoot(void) { return g_sd_root.c_str(); }
 // l2, so L1 is "l without l2": MGS opens the item and weapon menus on L2/R2.
 // ---------------------------------------------------------------------------
 
+extern unsigned char *mgs_pad_buf[2]; // port/platform_headless.c: a part of save states
+
 void PadInitDirect(unsigned char *pad1, unsigned char *pad2) {
-  g_pad_buf[0] = pad1;
-  g_pad_buf[1] = pad2;
+  mgs_pad_buf[0] = pad1;
+  mgs_pad_buf[1] = pad2;
   if (pad1) {
     pad1[0] = 0xFF; // nothing parsed yet
   }
@@ -323,7 +324,7 @@ int PadSetActAlign(int port, char *data) {
 // called by the vblank tick (port/esp32_vblank.c) right before the mts
 // callback, so the frame the game parses this field is this field's state
 void Mgs_PadsUpdate(void) {
-  if (!g_pad_buf[0]) {
+  if (!mgs_pad_buf[0]) {
     return;
   }
   const auto s = Tab5Emu::get().gamepad_state();
@@ -342,12 +343,12 @@ void Mgs_PadsUpdate(void) {
   if (s.l && !s.l2) pressed |= 0x0004; // L1
   if (s.r2) pressed |= 0x0002;         // R2: weapon menu
   if (s.l2) pressed |= 0x0001;         // L2: item menu
-  g_pad_buf[0][0] = 0x00;
-  g_pad_buf[0][1] = 0x41;
-  g_pad_buf[0][2] = static_cast<unsigned char>(~(pressed >> 8) & 0xFF);
-  g_pad_buf[0][3] = static_cast<unsigned char>(~pressed & 0xFF);
-  if (g_pad_buf[1]) {
-    g_pad_buf[1][0] = 0xFF;
+  mgs_pad_buf[0][0] = 0x00;
+  mgs_pad_buf[0][1] = 0x41;
+  mgs_pad_buf[0][2] = static_cast<unsigned char>(~(pressed >> 8) & 0xFF);
+  mgs_pad_buf[0][3] = static_cast<unsigned char>(~pressed & 0xFF);
+  if (mgs_pad_buf[1]) {
+    mgs_pad_buf[1][0] = 0xFF;
   }
 }
 
