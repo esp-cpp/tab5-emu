@@ -25,6 +25,9 @@ public:
       return sdk::Status::Unsupported;
     }
     BoxEmu::get().launch(game);
+    // (the mixer asks for this rate when the engine starts: it must be the
+    // firmware's too, or the sound plays at another speed)
+    Tab5Emu::get().audio_sample_rate(CONFIG_JK_AUDIO_SAMPLE_RATE);
     Tab5Emu::get().set_scratch(game.scratch, game.scratch ? game.scratch_size : 0);
     const std::string rom = game.rom_path;
     const char *saves = game.size >= offsetof(sdk::LaunchInfo, save_dir) + sizeof(game.save_dir) && game.save_dir
