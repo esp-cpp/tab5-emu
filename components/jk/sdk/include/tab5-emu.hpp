@@ -258,7 +258,7 @@ private:
   uint8_t *scratch_{nullptr};
   size_t scratch_size_{0};
   size_t frame_w_{0}, frame_h_{0};
-  uint32_t rate_{22050};
+  uint32_t rate_{48000}; // (the firmware's, until audio_sample_rate(hz))
   TouchControls::Mode mode_{TouchControls::Mode::GAMEPAD};
   MouseState mouse_{};
   emu::sdk::sync::Spinlock mouse_lock_ = emu::sdk::sync::kSpinlockFree;
