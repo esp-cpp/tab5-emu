@@ -94,7 +94,7 @@ public:
   std::string start_error(const Reasons &reasons) const {
     switch (status_) {
     case emu::sdk::Status::NoMemory:
-      return "Not enough memory to start the game.";
+      return "Not enough free memory in one piece. Restart the Tab5 and try again.";
     case emu::sdk::Status::NotFound:
       return reasons.not_found ? reasons.not_found : "A file the game needs is missing.";
     case emu::sdk::Status::Unsupported:

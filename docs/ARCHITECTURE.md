@@ -360,6 +360,10 @@ flowchart TB
   interface that is made while a game has its memory lies behind the game's, and
   stays there when the game is gone: one of 12 bytes once left the next game
   13 MB in one piece, where there had been 22.
+- **The firmware's own small blocks** have one too (`small_heap.cpp`, 384 KB):
+  from the end of the start on, `malloc()` and `new` take up to 4 KB from it. So
+  what is made during a game and stays (the USB driver's data about a gamepad
+  plugged in then, for example) is not in the middle of the free PSRAM.
 - **Fast sections.** A core can ask for its innermost loops and tables to be in
   internal RAM. They go there if there is room, or stay in PSRAM: the core
   works either way.
