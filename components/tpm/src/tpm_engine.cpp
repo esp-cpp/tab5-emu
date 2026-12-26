@@ -1114,6 +1114,7 @@ void deinit() {
   }
   // the helpers notice g_stop and park; then free them (bounded: a helper that
   // never parks is left rather than deleted mid-call)
+  bool all_parked = true;
   for (TaskHandle_t *t : {&g_video_task, &g_report_task, &g_audio_task, &g_spu_task, &g_list_task}) {
     if (!*t) {
       continue;
@@ -1127,8 +1128,17 @@ void deinit() {
       vTaskDeleteWithCaps(*t);
     } else {
       logger.warn("a helper task did not stop; leaving it");
+      all_parked = false;
     }
     *t = nullptr;
+  }
+  // and what they give when done: 16 bytes each, but left behind they split
+  // the free PSRAM (22 MB in one piece became 15)
+  for (SemaphoreHandle_t *s : {&g_spu_done, &g_list_done}) {
+    if (*s && all_parked) {
+      vSemaphoreDelete(*s);
+      *s = nullptr;
+    }
   }
   if (g_disc) {
     fclose(g_disc);
