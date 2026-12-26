@@ -434,6 +434,10 @@ public:
   /// so check frame_in_use() after it returns (as a poll that wakes when a
   /// frame is done, rather than at the next tick)
   void wait_frame(uint32_t timeout_ms = 100);
+  /// Block until the video task is done with every frame pushed: at once if
+  /// there is none (a game's first frame has none before it). False if
+  /// `timeout_ms` passed first.
+  bool wait_frames_done(uint32_t timeout_ms = 100);
   /// True while `frame` (given to push_frame()) is queued for the video task
   /// or being converted by it: a frame buffer may be drawn into or freed
   /// again once this is false (push_frame()'s contract keeps the last frame

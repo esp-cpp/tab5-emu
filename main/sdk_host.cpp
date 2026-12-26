@@ -68,9 +68,7 @@ void push_frame_overlay(const void *frame, const void *overlay, uint32_t row_beg
   Tab5Emu::get().push_frame(frame, overlay, row_begin, row_end);
 }
 bool wait_frame(uint32_t timeout_us) noexcept {
-  auto &emu = Tab5Emu::get();
-  emu.wait_frame(timeout_us < 1000 ? 1 : timeout_us / 1000);
-  return emu.frame_slot_free();
+  return Tab5Emu::get().wait_frames_done(timeout_us < 1000 ? 1 : timeout_us / 1000);
 }
 } // namespace video
 
