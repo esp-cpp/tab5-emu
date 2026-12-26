@@ -1,3 +1,4 @@
+#include <esp_attr.h>
 #include "shared_memory.h"
 #include "esp_heap_caps.h"
 #include <string.h>
@@ -12,7 +13,7 @@ typedef struct {
     shared_mem_storage_t storage;
 } shared_mem_allocation_t;
 
-static shared_mem_allocation_t allocations_[MAX_SHARED_ALLOCATIONS];
+static EXT_RAM_BSS_ATTR shared_mem_allocation_t allocations_[MAX_SHARED_ALLOCATIONS];
 static size_t allocation_count_ = 0;
 static size_t current_offset_ = 0;
 

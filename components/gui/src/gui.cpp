@@ -73,8 +73,14 @@ Gui::Gui(const Config &config)
   }
   task_.periodic(16 * 1000);
   using namespace std::placeholders;
-  espp::EventManager::get().add_subscriber(volume_changed_topic, "gui", std::bind(&Gui::on_volume, this, _1), 4 * 1024);
-  espp::EventManager::get().add_subscriber(battery_topic, "gui", std::bind(&Gui::on_battery, this, _1), 5 * 1024);
+  // (their stacks in PSRAM: they only update the status bar)
+  constexpr uint32_t stack_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  espp::EventManager::get().add_subscriber(
+      volume_changed_topic, "gui", std::bind(&Gui::on_volume, this, _1),
+      {.name = "gui volume", .stack_size_bytes = 4 * 1024, .stack_alloc_caps = stack_caps});
+  espp::EventManager::get().add_subscriber(
+      battery_topic, "gui", std::bind(&Gui::on_battery, this, _1),
+      {.name = "gui battery", .stack_size_bytes = 5 * 1024, .stack_alloc_caps = stack_caps});
 }
 
 Gui::~Gui() {
