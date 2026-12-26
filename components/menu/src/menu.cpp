@@ -80,7 +80,10 @@ Menu::Menu(const Config &config)
     view_->set_game(config.game_title, config.console_key);
   }
   using namespace std::placeholders;
-  espp::EventManager::get().add_subscriber(volume_changed_topic, "menu", std::bind(&Menu::on_volume, this, _1), 4 * 1024);
+  espp::EventManager::get().add_subscriber(volume_changed_topic, "menu", std::bind(&Menu::on_volume, this, _1),
+                                           {.name = "menu volume",
+                                            .stack_size_bytes = 4 * 1024,
+                                            .stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT});
   logger_.info("Menu created");
 }
 

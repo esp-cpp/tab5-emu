@@ -48,7 +48,9 @@ CONFIG_ESP_INT_WDT=y
 CONFIG_ESP_INT_WDT_TIMEOUT_MS=5000
 CONFIG_ESP_INT_WDT_CHECK_CPU1=y
 
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# (only the start's, the app has its own task: main/main.cpp. What is free in
+# one piece at the launcher depends on it: a game's frames need 2 x 16 KB)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 CONFIG_ESP_TIMER_TASK_STACK_SIZE=8192
 CONFIG_ESP_SYSTEM_USE_FRAME_POINTER=y
@@ -73,13 +75,10 @@ CONFIG_M5STACK_TAB5_AUDIO_TASK_STACK_SIZE=8192
 # PSRAM: 32 MB hex PSRAM on the Tab5; the game engine heap lives here.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_200M=y
-# Code executes from flash, not from a copy in PSRAM (CONFIG_SPIRAM_XIP_FROM_PSRAM,
-# which costs 12.7 MB of PSRAM: all of .text and .rodata). The game cores'
-# code and tables, which need the speed, share one PSRAM overlay instead:
-# only the running game's core is there (components/tab5-emu/overlay.ld,
-# about 1.1 MB). The cores' initialised data lives in PSRAM (.ext_ram.data,
-# components/tab5-emu/ext_ram_data.ld), kept out of the heap with the noinit
-# range.
+# The firmware's code runs from flash, not from a copy in PSRAM
+# (CONFIG_SPIRAM_XIP_FROM_PSRAM): the games are as fast either way (measured
+# with the L2 cache below), and the copy takes 2 MB of PSRAM, which the PC core
+# is short of, and 11 KB of internal RAM.
 CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_USE_MALLOC=y
 # Every plain malloc / new goes to PSRAM first, whatever its size (as on the
@@ -90,7 +89,7 @@ CONFIG_SPIRAM_USE_MALLOC=y
 # which left Metal Gear Solid without DMA memory.)
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 # reserve internal memory for DMA / task stacks
-CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=131072
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 # the game engine's static state is mapped to PSRAM (components/jk/linker.lf)
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
@@ -100,8 +99,41 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # read-only). Nothing untrusted runs here; it is only the W^X split that is
 # lost.
 CONFIG_ESP_SYSTEM_MEMPROT=n
-CONFIG_CACHE_L2_CACHE_256KB=y
+# The L2 cache as big as it can be: 512 KB of the 768 KB of internal RAM. All
+# that is big lives in PSRAM here, so what the CPUs wait for is this cache:
+# Windows 95 (Microsoft Golf) was 25 % slower with 128 KB than with 256, and is
+# some 20 % faster with 512. 64 byte lines were slower.
+#
+# It leaves about 45 KB of internal RAM free at the launcher. So: stacks in
+# PSRAM (stack_alloc_caps) but for tasks that write the flash or map memory (the
+# start's, devlink), no big buffers, and the IDF's functions not in internal RAM
+# where it leaves the choice: no interrupt here has to be served while the flash
+# is written (they wait), which is what those are there for.
+CONFIG_CACHE_L2_CACHE_512KB=y
 CONFIG_CACHE_L2_CACHE_LINE_128B=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH=y
+CONFIG_ESP_HW_SUPPORT_FUNC_IN_IRAM=n
+CONFIG_ESP_SYSTEM_IN_IRAM=n
+CONFIG_ESP_TIMER_IN_IRAM=n
+CONFIG_ESP_INTR_IN_IRAM=n
+CONFIG_ESP_ROM_PRINT_IN_IRAM=n
+CONFIG_ESP_PERIPH_CTRL_FUNC_IN_IRAM=n
+CONFIG_ESP_REGI2C_CTRL_FUNC_IN_IRAM=n
+CONFIG_ESP_SPI_BUS_LOCK_ISR_FUNCS_IN_IRAM=n
+CONFIG_RTC_CLK_FUNC_IN_IRAM=n
+CONFIG_RTC_TIME_FUNC_IN_IRAM=n
+CONFIG_LIBC_MISC_IN_IRAM=n
+CONFIG_LIBC_LOCKS_PLACE_IN_IRAM=n
+CONFIG_LOG_IN_IRAM=n
+CONFIG_GDMA_CTRL_FUNC_IN_IRAM=n
+CONFIG_GDMA_ISR_HANDLER_IN_IRAM=n
+CONFIG_I2C_MASTER_ISR_HANDLER_IN_IRAM=n
+CONFIG_PARLIO_TX_ISR_HANDLER_IN_IRAM=n
+CONFIG_PARLIO_RX_ISR_HANDLER_IN_IRAM=n
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+CONFIG_SPI_SLAVE_ISR_IN_IRAM=n
+CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM=n
 
 #
 # FATFS config

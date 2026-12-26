@@ -242,13 +242,13 @@ not PSRAM. Rules that keep everything booting:
   2026-11: every allocation of 256 bytes or less went to internal RAM first,
   and the emu-ui launcher's game list alone then left Metal Gear Solid with
   ~500 bytes of DMA memory and a black screen.)
-- The 64 KB video tile is allocated at boot and kept; allocating it at the
-  first frame fell back to PSRAM once the GUI had fragmented the heap (JK
-  dropped from 38 to 21 fps).
-- The 128 KB DMA reserve pool at boot must fit: watch the
-  "internal RAM after ..." log lines (currently ~76 KB free after the GUI).
-  Remaining levers: the GUI's ~48 KB (not small mallocs; likely task
-  stacks), JK's 60 KB of GUI tables in .data, L2 cache 256 -> 128 KB.
+- The strips for frames with a palette (2 x 16 KB of internal RAM) are taken when
+  a game sets its palette. At its first frame the heap may have no 16 KB in one
+  piece left, and with one of them in PSRAM Jedi Knight drew 41 frames a second,
+  not 49. (Until 2026-12 it was one tile of 64 KB, allocated at boot.)
+- Internal RAM after the start: watch the "internal RAM after ..." log lines, and
+  the largest piece as much as the sum. About 45 KB are free in the launcher, with
+  a DMA reserve of 32 KB (some of it in use) and a 512 KB L2 cache.
 
 ## USB drive (2026-09-20)
 
