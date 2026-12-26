@@ -97,8 +97,9 @@ void operator delete[](void *p) noexcept { free(p); }
 void operator delete(void *p, size_t) noexcept { free(p); }
 void operator delete[](void *p, size_t) noexcept { free(p); }
 
-extern "C" void app_main(void) {
-  boot_guard::begin(); // (a start takes about 10 s)
+/// The app: the start, the launcher and the games. A task of its own (see
+/// app_main), which tells `starter` once whether this firmware is good.
+static void run_app(TaskHandle_t starter) {
   espp::Logger logger({.tag = "tab5-emu", .level = espp::Logger::Verbosity::INFO});
   logger.info("Bootup");
   // an exception nobody catches ends in abort(): say which one first, so the
@@ -137,7 +138,6 @@ extern "C" void app_main(void) {
                 info.total_allocated_bytes);
   };
   internal_free_log("boot");
-  Tab5Emu::dump_core_dump_to_console();
   Tab5Emu &emu = Tab5Emu::get();
 
   if (!emu.initialize_tab5()) {
@@ -245,7 +245,7 @@ extern "C" void app_main(void) {
   // up and running: an update that got this far is good (else the bootloader
   // rolls back to the firmware it was updated from on the next reset)
   // (not without USB: no other update could come in to fix that)
-  if (usb_up) DevLink::mark_app_valid();
+  xTaskNotify(starter, usb_up, eSetValueWithOverwrite);
   if (boot_guard::started() != ESP_OK) {
     logger.warn("restarts are not watched: no room for the shutdown handler");
   }
@@ -454,4 +454,26 @@ extern "C" void app_main(void) {
       launch_error.clear();
     }
   }
+}
+
+// The start's task writes to the flash and maps it, and must have its stack in
+// internal RAM for that. The app needs a large stack, but not there: with a
+// 512 KB L2 cache the games have some 40 KB of it. So it is a task of its own,
+// with a stack in PSRAM, and this one ends when the start is over.
+extern "C" void app_main(void) {
+  boot_guard::begin(); // (a start takes about 10 s)
+  Tab5Emu::dump_core_dump_to_console();
+  const auto app = [](void *starter) {
+    run_app(static_cast<TaskHandle_t>(starter));
+    vTaskDelete(nullptr);
+  };
+  if (xTaskCreatePinnedToCoreWithCaps(app, "app", 16 * 1024, xTaskGetCurrentTaskHandle(),
+                                      uxTaskPriorityGet(nullptr), nullptr, xPortGetCoreID(),
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    esp_rom_printf("no memory for the app's task\n");
+    return;
+  }
+  uint32_t good = 0;
+  xTaskNotifyWait(0, 0, &good, portMAX_DELAY);
+  if (good) DevLink::mark_app_valid();
 }

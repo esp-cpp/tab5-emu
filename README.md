@@ -89,7 +89,7 @@
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
-| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in 30 s. Golf is slow, but can be played: the first hole is there about 80 s after Quick Start, and a shot takes about 50 s until its result, and 20 more until the next |
+| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in 30 s. Golf is slow, but can be played: the first hole is there about 70 s after Quick Start, and a shot takes about 40 s until its result, and 15 more until the next |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |

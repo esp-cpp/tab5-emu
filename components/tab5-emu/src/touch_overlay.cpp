@@ -685,7 +685,7 @@ void Tab5Emu::begin_overlay_frame(const Layout &lo) {
   // video task keeps up with it (overlay_keeps_up)
   const size_t cell16 = static_cast<size_t>(std::ceil(16 * sx)) * static_cast<size_t>(std::ceil(16 * sy)) * 2;
   overlay_staging_ = std::max(sx, sy) < kStagingMaxScale || !lo.swap || cell16 > kOverlayCellBytes ||
-                     tile_buf_bytes_ < 2 * kOverlayCellBytes || (visible && !overlay_keeps_up(version, sx, sy, box_x0));
+                     (visible && !overlay_keeps_up(version, sx, sy, box_x0));
   if (visible) {
     if (version != overlay_built_version_ || sx != overlay_built_sx_ || sy != overlay_built_sy_ ||
         overlay_staging_ != overlay_built_staging_) {
@@ -786,21 +786,18 @@ void Tab5Emu::begin_overlay_frame(const Layout &lo) {
   }
 }
 
-// Blend `count` items into an RGB565 image, clipped to [x0, x1) x [y0, y1):
-// at(x, y) is the pixel (x, y), and the pixel (x + 1, y) is `step` pixels
+// Blend `count` items into an image, each pixel by blend(pixel, item, alpha),
+// clipped to [x0, x1) x [y0, y1): at(x, y) is the pixel (x, y), and the pixel (x + 1, y) is `step` pixels
 // from it; a run whose pixels are not all in [lo, hi) is skipped (the clip
 // keeps them there: this only guards the buffer's neighbours).
-template <typename At>
+template <typename Pixel, typename At, typename Blend>
 static void blend_items(const std::vector<Tab5Emu::OverlayMask> &masks, const Tab5Emu::OverlayItem *items,
-                        size_t count, int x0, int y0, int x1, int y1, At &&at, ptrdiff_t step, const uint16_t *lo,
-                        const uint16_t *hi) {
-  constexpr uint32_t kSpread = 0x07E0F81F; // RGB565 as G in the top half, R and B in the bottom one
+                        size_t count, int x0, int y0, int x1, int y1, At &&at, ptrdiff_t step, const Pixel *lo,
+                        const Pixel *hi, Blend &&blend) {
   for (size_t k = 0; k < count; k++) {
     const auto &it = items[k];
     const auto &m = masks[it.mask];
     if (it.x >= x1 || it.x + m.w <= x0 || it.y >= y1 || it.y + m.h <= y0) continue;
-    const uint32_t s32 = (it.color | (static_cast<uint32_t>(it.color) << 16)) & kSpread;
-    const uint32_t opacity = it.opacity;
     // the runs are in row order: from the first in the clip's rows to the last
     const int dy0 = y0 - it.y, dy1 = y1 - it.y;
     auto first = std::lower_bound(m.runs.begin(), m.runs.end(), dy0,
@@ -813,19 +810,39 @@ static void blend_items(const std::vector<Tab5Emu::OverlayMask> &masks, const Ta
       xa += skip;
       const int xb = std::min(it.x + run.dx + static_cast<int>(run.len), x1);
       if (xb <= xa) continue;
-      uint16_t *d = at(xa, y);
-      const uint16_t *last = d + step * (xb - xa - 1);
+      Pixel *d = at(xa, y);
+      const Pixel *last = d + step * (xb - xa - 1);
       if (d < lo || d >= hi || last < lo || last >= hi) continue;
       const uint8_t *alpha = m.alpha.data() + run.alpha_at + skip;
       for (int x = xa; x < xb; x++, alpha++, d += step) {
-        const uint32_t a5 = (*alpha * opacity + 1023) >> 11; // 0 .. 32
-        if (!a5) continue;
-        const uint32_t d32 = (*d | (static_cast<uint32_t>(*d) << 16)) & kSpread;
-        const uint32_t r32 = ((((s32 - d32) * a5) >> 5) + d32) & kSpread;
-        *d = static_cast<uint16_t>(r32 | (r32 >> 16));
+        blend(*d, it, *alpha);
       }
     }
   }
+}
+
+// an item over a pixel of the picture
+static inline void over_rgb565(uint16_t &d, const Tab5Emu::OverlayItem &it, uint8_t alpha) {
+  constexpr uint32_t kSpread = 0x07E0F81F; // RGB565 as G in the top half, R and B in the bottom one
+  const uint32_t a5 = (alpha * it.opacity + 1023u) >> 11; // 0 .. 32
+  if (!a5) return;
+  const uint32_t s32 = (it.color | (static_cast<uint32_t>(it.color) << 16)) & kSpread;
+  const uint32_t d32 = (d | (static_cast<uint32_t>(d) << 16)) & kSpread;
+  const uint32_t r32 = ((((s32 - d32) * a5) >> 5) + d32) & kSpread;
+  d = static_cast<uint16_t>(r32 | (r32 >> 16));
+}
+
+// an item over a pixel of the overlay's own picture (ARGB8888, not
+// premultiplied), so that the result over any picture is what the items one
+// after the other would have made of it
+static inline void over_argb8888(uint32_t &d, const Tab5Emu::OverlayItem &it, uint8_t alpha) {
+  const uint32_t a = (alpha * it.opacity + 127u) / 255;
+  if (!a) return;
+  const uint32_t under = (d >> 24) * (255 - a);     // the alpha that stays of what is there, x 255
+  const uint32_t total = a * 255 + under;           // the new alpha, x 255
+  const uint32_t r = (it.color >> 11) * 255u / 31, g = ((it.color >> 5) & 63) * 255u / 63, b = (it.color & 31) * 255u / 31;
+  auto mix = [&](uint32_t s, uint32_t was) { return (s * a * 255 + was * under + total / 2) / total; };
+  d = (total + 127) / 255 << 24 | mix(r, (d >> 16) & 255) << 16 | mix(g, (d >> 8) & 255) << 8 | mix(b, d & 255);
 }
 
 // blend the overlay over the picture into the tile buffer (RGB565, tw x th,
@@ -833,7 +850,7 @@ static void blend_items(const std::vector<Tab5Emu::OverlayMask> &masks, const Ta
 void Tab5Emu::blend_overlay_tile(uint16_t *tile, int x0, int y0, int tw, int th) {
   blend_items(
       overlay_masks_, overlay_items_.data(), overlay_items_count_, x0, y0, x0 + tw, y0 + th,
-      [=](int x, int y) { return tile + (y - y0) * tw + (x - x0); }, 1, tile, tile + tw * th);
+      [=](int x, int y) { return tile + (y - y0) * tw + (x - x0); }, 1, tile, tile + tw * th, over_rgb565);
 }
 
 // the panel pixel of landscape pixel (x, y), as the PPA rotates the picture:
@@ -846,34 +863,34 @@ static inline void landscape_to_panel(bool cw, int x, int y, int &col, int &row)
 
 // Draw the side bar [x0, x1) (landscape columns: the picture never covers
 // them) with its controls, kBarStrip columns at a time: each strip is
-// composed in the tile buffer (cleared, the controls blended in) and copied
+// composed in the cell buffer (cleared, the controls blended in) and copied
 // to the frame buffer whole, so the panel never shows it half drawn. The
 // panel is portrait (90 / 270): a landscape column is a panel row.
 void Tab5Emu::draw_bar(const Layout &lo, int x0, int x1) {
   auto *fb = static_cast<uint16_t *>(dpi_frame_buffer());
-  if (!fb || !tile_buf_) {
+  if (!fb || !cell_buf_) {
     return;
   }
   constexpr int W = static_cast<int>(lcd_width()), H = static_cast<int>(lcd_height());
   const int pw = static_cast<int>(Bsp::display_width()); // a panel row's pixels (= H)
   const bool cw = lo.angle == PPA_SRM_ROTATION_ANGLE_90;
-  const int strip = std::min<int>(kBarStrip, static_cast<int>(tile_buf_bytes_ / (sizeof(uint16_t) * pw)));
+  const int strip = std::min<int>(kBarStrip, static_cast<int>(kOverlayCellBytes / (sizeof(uint16_t) * pw)));
   for (int xs = x0; xs < x1; xs += strip) {
     const int n = std::min(strip, x1 - xs);
     // the panel rows of landscape columns [xs, xs + n)
     const int row0 = cw ? W - xs - n : xs;
-    memset(tile_buf_, 0, static_cast<size_t>(n) * pw * sizeof(uint16_t));
+    memset(cell_buf_, 0, static_cast<size_t>(n) * pw * sizeof(uint16_t));
     blend_items(
         overlay_masks_, screen_items_.data(), screen_items_count_, xs, 0, xs + n, H,
         [&](int x, int y) {
           int col, row;
           landscape_to_panel(cw, x, y, col, row);
-          return tile_buf_ + (row - row0) * pw + col;
+          return cell_buf_ + (row - row0) * pw + col;
         },
-        cw ? -pw : pw, tile_buf_, tile_buf_ + n * pw);
+        cw ? -pw : pw, cell_buf_, cell_buf_ + n * pw, over_rgb565);
     uint16_t *dst = fb + static_cast<size_t>(row0) * pw;
     const size_t bytes = static_cast<size_t>(n) * pw * sizeof(uint16_t);
-    memcpy(dst, tile_buf_, bytes);
+    memcpy(dst, cell_buf_, bytes);
     esp_cache_msync(dst, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
   }
 }
@@ -939,5 +956,61 @@ void Tab5Emu::blend_overlay_cell(const Layout &lo, uint16_t *cell, const PanelRe
         landscape_to_panel(cw, x, y, col, row);
         return cell + (row - row0) * cols + (col - col0);
       },
-      cw ? -cols : cols, cell, cell + rows * cols);
+      cw ? -cols : cols, cell, cell + rows * cols, over_rgb565);
+}
+
+const uint32_t *Tab5Emu::overlay_argb(const Layout &lo, const PanelRect &r) {
+  if (!ppa_blend_client_) {
+    return nullptr;
+  }
+  if (!overlay_argb_ && !overlay_argb_tried_) {
+    overlay_argb_tried_ = true; // (once a game; leaving it some)
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > kOverlayArgbBytes + 1024 * 1024) {
+      overlay_argb_ = static_cast<uint8_t *>(
+          heap_caps_aligned_alloc(128, kOverlayArgbBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (!overlay_argb_) {
+      logger_.info("no {} KB of PSRAM for the touch controls' picture: the CPU blends them in", kOverlayArgbBytes / 1024);
+    }
+  }
+  const size_t count = static_cast<size_t>(r.cols) * r.rows, bytes = (count * sizeof(uint32_t) + 127) & ~size_t(127);
+  if (!overlay_argb_ || overlay_rects_used_ >= overlay_rects_.size() || overlay_argb_used_ + bytes > kOverlayArgbBytes) {
+    return nullptr;
+  }
+  auto &rect = overlay_rects_[overlay_rects_used_++];
+  const uint32_t offset = overlay_argb_used_;
+  overlay_argb_used_ += bytes;
+  // what is in it (FNV-1a over the items it has)
+  uint32_t key = 2166136261u;
+  auto add = [&](uint32_t v) { key = (key ^ v) * 16777619u; };
+  add(overlay_built_version_);
+  add(static_cast<uint32_t>(lo.angle));
+  for (int v : {r.x0, r.y0, r.x1, r.y1}) add(static_cast<uint32_t>(v));
+  for (size_t k = 0; k < screen_items_count_; k++) {
+    const auto &it = screen_items_[k];
+    const auto &m = overlay_masks_[it.mask];
+    if (it.x < r.x1 && it.x + m.w > r.x0 && it.y < r.y1 && it.y + m.h > r.y0) {
+      add(static_cast<uint32_t>(it.mask) << 16 | it.color);
+      add(static_cast<uint32_t>(static_cast<uint16_t>(it.x)) << 16 | static_cast<uint16_t>(it.y));
+      add(it.opacity);
+    }
+  }
+  auto *picture = reinterpret_cast<uint32_t *>(overlay_argb_ + offset);
+  if (rect.key == key && rect.offset == offset) {
+    return picture;
+  }
+  rect = {key, offset};
+  memset(picture, 0, bytes);
+  const bool cw = lo.angle == PPA_SRM_ROTATION_ANGLE_90;
+  const int col0 = static_cast<int>(r.col), row0 = static_cast<int>(r.row), cols = static_cast<int>(r.cols);
+  blend_items(
+      overlay_masks_, screen_items_.data(), screen_items_count_, r.x0, r.y0, r.x1, r.y1,
+      [&](int x, int y) {
+        int col, row;
+        landscape_to_panel(cw, x, y, col, row);
+        return picture + (row - row0) * cols + (col - col0);
+      },
+      cw ? -cols : cols, picture, picture + count, over_argb8888);
+  esp_cache_msync(picture, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+  return picture;
 }

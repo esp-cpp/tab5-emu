@@ -94,8 +94,13 @@ flowchart TB
 ```
 
 - **The order matters for memory.** Blocks that must be in one piece are taken
-  before anything can split the heap: the 64 KB video tile in internal RAM first
-  of all, the 6 MB ROM arena in PSRAM with the video task.
+  before anything can split the heap, such as the 6 MB ROM arena. And what a game
+  makes for itself goes when it ends: a few bytes that stayed would leave the
+  next game a heap in two halves.
+- **The start and the main loop are two tasks.** One that writes the flash needs
+  its stack in internal RAM, and the main loop needs a big one. So the loop has a
+  task with its stack in PSRAM, and the start's small one ends when the firmware
+  is marked good.
 - **Only display, touch and video are essential.** Without a card, sound or USB
   the start goes on with a warning in the log.
 - **A new firmware proves itself here.** After an update, the bootloader goes
@@ -105,7 +110,7 @@ flowchart TB
 
 ## The main loop
 
-The main task starts and ends games and runs the one that plays. Whoever else
+The main loop starts and ends games and runs the one that plays. Whoever else
 wants something from a game, such as a `launch` over USB, puts the request in a
 queue (`MainQueue`) that this loop empties.
 
@@ -208,36 +213,42 @@ PPA, does the scaling and turning.
 ```mermaid
 flowchart TB
     frame["The core's frame, in PSRAM<br/>16-bit colour, or 8-bit with a palette"]
-    slot["Slot for one frame"]
+    slot["Slot for one frame, taken by<br/>the video task on CPU 1"]
     extra["Palette, HUD layer"]
-    tile["Video task on CPU 1:<br/>a tile of the frame, 64 KB of internal RAM"]
-    ppa["PPA: scales and rotates the tile"]
-    pads["Touch controls, where<br/>they cover the picture"]
+    tile["8-bit: converted strip by strip,<br/>in 2 x 16 KB of internal RAM"]
+    ppa["PPA: scales and rotates"]
+    pads["PPA: lays the touch controls over it,<br/>where they cover the picture"]
     fb["Panel frame buffer, 720x1280, in PSRAM"]
     lcd["5-inch panel (MIPI-DSI)"]
     frame -- "push_frame()" --> slot
+    slot -- "16-bit: as it is" --> ppa
     slot --> tile
     extra --> tile
-    tile -- "tile by tile" --> ppa --> fb
-    pads --> ppa
+    tile --> ppa --> fb
+    ppa --> pads --> fb
     fb -- "read all the time" --> lcd
 ```
 
 1. The core calls `push_frame()`, which puts a pointer in a slot for one frame.
    If the last one has not been taken yet, it is replaced: a game that is
    faster than the display loses frames, and does not wait for it.
-2. The video task takes the frame piece by piece. Each piece is converted into
-   a tile in internal RAM, which both the CPU and the PPA reach quickly.
-3. The PPA scales and rotates the tile straight into the panel's frame buffer.
-   Scales are multiples of 1/16, because that is what the PPA can do.
+2. A frame in 16-bit colour is ready for the PPA. One with a palette, or with a HUD
+   layer, is converted first, in strips of 16 KB. There are two buffers for them in
+   internal RAM, which both the CPU and the PPA reach quickly: the CPU fills one
+   while the PPA empties the other. (A game with a palette gets them when it sets
+   it, while there is internal RAM in one piece.)
+3. The PPA scales and rotates the frame or the strip straight into the panel's
+   frame buffer. Scales are multiples of 1/16, because that is what the PPA can do.
 
 Some consequences:
 
 - **There is a single panel buffer, and the panel reads it all the time.** So
   each pixel is written once per frame, finished. Drawing the touch controls over
   the picture afterwards would flicker. So the parts of the picture under them
-  take a detour: scaled into a small buffer, the controls blended in, then copied
-  to the panel. Beside the picture, the controls are drawn only when they change.
+  take a detour: scaled into a buffer, and from there to the panel with the
+  controls laid over them, which the PPA does too. The controls are drawn for that
+  once, and again when one is pressed. Beside the picture, they are drawn into the
+  panel buffer only when they change.
 - **Video scaling** (original, fit, fill) is only a different target size for
   the PPA and costs the game nothing.
 - **When the picture changes its size or place**, the video task clears the
@@ -309,12 +320,15 @@ flowchart LR
 | | Size | Used for |
 |---|---|---|
 | Flash | 16 MB | bootloader, two emulator slots of 7.875 MB, core dump |
-| Internal RAM | 768 KB, of which 256 KB are the L2 cache | tasks' control blocks, DMA buffers, the video tile, cores' hottest code and data |
+| Internal RAM | 768 KB, of which 512 KB are the L2 cache | tasks' control blocks, DMA buffers, the frames' strips, cores' hottest code and data |
 | PSRAM | 32 MB | everything else |
 
-PSRAM is the big one, but it is reached through the caches, and internal RAM is
-always short. So a plain `malloc()` or `new` goes to PSRAM whatever its size,
-and code that needs internal or DMA memory asks for it explicitly.
+PSRAM is the big one, but it is reached through the caches, and what the CPUs wait
+for in the bigger cores is mostly the L2 cache. So that is as big as the chip
+allows, and little internal RAM is left: about 45 KB in the launcher. A plain
+`malloc()` or `new` goes to PSRAM whatever its size, tasks have their stacks
+there unless they write the flash, and code that needs internal or DMA memory asks
+for it explicitly.
 
 ```mermaid
 flowchart TB
@@ -342,6 +356,10 @@ flowchart TB
   it wants for them (`CoreInfo::scratch_bytes`, 4 MB if it says nothing). It
   gets the ROM arena if that is big enough, or else a block of the heap. If the
   heap has no such block, it gets the largest there is, down to 4 MB.
+- **LVGL's small blocks** have a heap of their own, 384 KB. A block of the user
+  interface that is made while a game has its memory lies behind the game's, and
+  stays there when the game is gone: one of 12 bytes once left the next game
+  13 MB in one piece, where there had been 22.
 - **Fast sections.** A core can ask for its innermost loops and tables to be in
   internal RAM. They go there if there is room, or stay in PSRAM: the core
   works either way.
@@ -424,6 +442,9 @@ flowchart TB
   start (180 for the SD card), 10 for a restart. It measures the lack of progress, not the length of the
   start, because a big card may take minutes.
   It never causes a loop: the start after such a reset is not watched.
+- **A restart resets the whole chip.** ESP-IDF's own leaves the USB controllers
+  running, and they would go on writing to the RAM the next firmware uses. After
+  an update to a firmware with other things in those places, it did not start.
 - **Core dumps** go to their own flash partition. The next start prints a short
   crash report on the console, and `emulink coredump` fetches the dump.
 - **After a game**, the firmware ends the tasks and frees the threads, locks

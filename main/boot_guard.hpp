@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include <esp_rom_sys.h>
 #include <esp_system.h>
 #include <hal/rwdt_ll.h>
 #include <hal/wdt_hal.h>
@@ -47,6 +48,13 @@ inline void disarm() {
 
 /// First thing in app_main
 inline void begin() {
+  // A restart resets the whole chip, not only the CPUs as esp_restart() does:
+  // that leaves the USB controllers running, and their DMA (the host's looks at
+  // its transfers every millisecond) writes into what the next firmware has at
+  // those addresses. The same firmware keeps the same things there; another one
+  // stopped at its start, and went back to the one before. (Registered first,
+  // so it runs last, after the other handlers. The reset reason stays ESP_RST_SW.)
+  esp_register_shutdown_handler([] { esp_rom_software_reset_system(); });
   s_watched = esp_reset_reason() != ESP_RST_WDT;
   if (s_watched) {
     arm(kStageMs);
