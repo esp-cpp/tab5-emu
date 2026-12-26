@@ -471,6 +471,8 @@ protected:
   bool video_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
   bool battery_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
   bool ensure_tile_buffer();
+  /// a buffer for a whole converted frame (PSRAM, for the game's time)
+  bool ensure_stage_buffer(size_t pixels);
   struct Layout {
     ppa_srm_rotation_angle_t angle;
     bool swap; ///< 90/270: landscape x maps to panel y and vice versa
@@ -485,10 +487,11 @@ protected:
   using PictureBox = std::array<uint32_t, 4>;
   PictureBox drawn_box_{};
   int rotation_{0}; // the LVGL display rotation, read in native_size()
-  /// Convert staging rect [x0,x0+tw)x[y0,y0+th) into the tile buffer
+  /// Convert staging rect [x0,x0+tw)x[y0,y0+th) into `tile`
   void convert_tile(const void *frame, const void *overlay, size_t ov_r0, size_t ov_r1, size_t x0, size_t y0,
-                    size_t tw, size_t th);
-  /// PPA the tile buffer (tw x th) to its place on the panel
+                    size_t tw, size_t th, uint16_t *tile);
+  /// PPA the tile (blit_src_, tw x th) to its place on the panel: started, not
+  /// waited for (blit_done_)
   bool blit_tile(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th);
   /// Where on the panel the staging rect (x, y, w, h) is drawn
   struct PanelRect {
@@ -500,15 +503,34 @@ protected:
   /// its place in `out` (out_w x out_h panel pixels from (col_base, row_base))
   bool blit_rect(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th, size_t c0, size_t cw, size_t r0,
                  size_t rh, void *out, size_t out_bytes, uint32_t out_w, uint32_t out_h, uint32_t col_base,
-                 uint32_t row_base);
+                 uint32_t row_base, bool wait = true);
   /// blit_tile, with the touch overlay over the picture at the screen's
   /// resolution: the blocks under a control are scaled into the cell buffer,
   /// the overlay blended in, and copied to the panel (one write: no flicker)
   bool blit_tile_overlay(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th);
-  /// the touch overlay's cell buffer: the end of the tile buffer (the tiles
-  /// are smaller while the overlay is drawn at the screen's resolution)
-  static constexpr size_t kOverlayCellBytes = 24 * 1024;
-  uint16_t *overlay_cell_buf() const { return tile_buf_ + (tile_buf_bytes_ - kOverlayCellBytes) / sizeof(uint16_t); }
+  /// the touch overlay's cell buffer (PSRAM: a control's part of the picture
+  /// at the screen's resolution), and where the side bars are composed
+  static constexpr size_t kOverlayCellBytes = 192 * 1024;
+  uint16_t *cell_buf_{nullptr};
+  static constexpr size_t kOverlayGridCells = 80 * 80; ///< of 16 x 16 pixels: any picture of up to 1280 x 1280
+  std::vector<uint8_t, PsramAllocator<uint8_t>> overlay_grid_; ///< blit_tile_overlay()'s cells
+  // The controls over the picture, drawn once as ARGB8888 pictures of their
+  // rectangles, which the PPA lays over each frame. A rectangle is drawn again
+  // when what is in it changes (a button held); all of them when the
+  // rectangles do.
+  struct OverlayRect {
+    uint32_t key{0};   ///< of what is in it, and where
+    uint32_t offset{0}; ///< its picture in overlay_argb_
+  };
+  static constexpr size_t kOverlayArgbBytes = 1536 * 1024;
+  uint8_t *overlay_argb_{nullptr};  ///< for the game's time (PSRAM); null: the CPU blends
+  bool overlay_argb_tried_{false};
+  std::array<OverlayRect, 64> overlay_rects_{}; ///< (a frame has some 10)
+  size_t overlay_rects_used_{0}, overlay_argb_used_{0}; ///< this frame's so far
+  ppa_client_handle_t ppa_blend_client_{nullptr};
+  /// the ARGB8888 picture (rect's size) of the overlay in rect, null without
+  /// the memory
+  const uint32_t *overlay_argb(const Layout &lo, const PanelRect &rect);
   /// integer factor the native frame is upscaled by in the staging buffer
   size_t staging_scale() const;
   size_t staging_width() const { return native_width_ * staging_scale(); }
@@ -691,11 +713,21 @@ protected:
                  uint16_t c);
   void *dpi_fb_{nullptr};
   size_t dpi_fb_bytes_{0};
-  // conversion tile: the staging frame is converted and blitted in tiles
-  // small enough to live in internal RAM
-  static constexpr size_t TILE_BYTES = 64 * 1024;
-  uint16_t *tile_buf_{nullptr};
-  size_t tile_buf_bytes_{0};
+  // conversion tiles: frames the PPA cannot read themselves (a palette, an
+  // overlay, upscaling) are converted and blitted in tiles small enough to
+  // live in internal RAM, if there is some (ensure_tile_buffer()). There are
+  // two buffers: the PPA scales from one while the CPU fills the other
+  static constexpr size_t TILE_BYTES = 16 * 1024; ///< each
+  // what blit_rect() scales from: the tile, or an RGB565 frame in PSRAM itself
+  // (its pitch and rows in pixels)
+  const void *blit_src_{nullptr};
+  size_t blit_src_pitch_{0};
+  size_t blit_src_rows_{0};
+  uint16_t *tile_buf_[2]{nullptr, nullptr};
+  std::mutex tile_mutex_;
+  SemaphoreHandle_t blit_done_{nullptr}; ///< the PPA has scaled a tile
+  uint16_t *stage_buf_{nullptr};
+  size_t stage_pixels_{0};
   uint8_t *frame_buffers_[2]{nullptr, nullptr};
   VideoStats video_stats_{};
   std::atomic<uint32_t> frames_dropped_{0};

@@ -33,9 +33,6 @@ Tab5Emu::Tab5Emu()
 /////////////////////////////////////////////////////////////////////////////
 
 bool Tab5Emu::initialize_tab5() {
-  // the video tile first: it needs one 64 KB block of internal RAM, which the
-  // BSP's own allocations (its rotation tile, audio DMA) can otherwise split
-  ensure_tile_buffer();
   auto &bsp = Bsp::get();
   if (!bsp.initialize_io_expanders()) {
     logger_.error("Failed to initialize IO expanders");
@@ -206,6 +203,9 @@ bool Tab5Emu::initialize_audio() {
   auto config = Bsp::default_audio_config();
   config.sample_rate = 48000;
   config.recording_enabled = false;
+  // (its stream and stack in PSRAM: only the DMA ring needs internal RAM)
+  config.playback_buffer_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  config.playback_task_config.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
   if (!bsp.initialize_audio(config)) {
     return false;
   }
@@ -742,14 +742,34 @@ bool Tab5Emu::initialize_video() {
     logger_.error("Could not register a PPA client: {}", esp_err_to_name(err));
     return false;
   }
-  // the conversion tile (internal RAM), normally already allocated at the top
-  // of initialize_tab5(), before the BSP and the GUI fragment the internal
-  // heap, and kept for the life of the app: every cart needs it and the
-  // cores' own hot data lives in PSRAM
-  if (!ensure_tile_buffer()) {
+  // (a strip of the picture is scaled while the CPU converts the next one)
+  blit_done_ = xSemaphoreCreateBinary();
+  ppa_event_callbacks_t callbacks = {};
+  callbacks.on_trans_done = [](ppa_client_handle_t, ppa_event_data_t *, void *done) {
+    BaseType_t woken = pdFALSE;
+    if (done) xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(done), &woken);
+    return woken == pdTRUE;
+  };
+  if (auto err = ppa_client_register_event_callbacks(ppa_client_, &callbacks); err != ESP_OK || !blit_done_) {
+    logger_.error("Could not register the PPA's callback: {}", esp_err_to_name(err));
     return false;
   }
-  // likewise the big contiguous ROM arena (see rom_arena())
+  // the touch controls are laid over the picture by the PPA's other engine
+  ppa_client_config_t blend_cfg = {};
+  blend_cfg.oper_type = PPA_OPERATION_BLEND;
+  blend_cfg.max_pending_trans_num = 1;
+  if (auto err = ppa_register_client(&blend_cfg, &ppa_blend_client_); err != ESP_OK) {
+    logger_.warn("no PPA blend client ({}): the CPU blends the touch controls in", esp_err_to_name(err));
+    ppa_blend_client_ = nullptr;
+  }
+  // (the conversion tile is a game's: ensure_tile_buffer())
+  cell_buf_ = static_cast<uint16_t *>(heap_caps_aligned_alloc(128, kOverlayCellBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!cell_buf_) {
+    logger_.error("Could not allocate {} bytes for the overlay's cells", kOverlayCellBytes);
+    return false;
+  }
+  overlay_grid_.resize(kOverlayGridCells); // (now: made in a game it would stay in the middle of the free PSRAM)
+  // the big contiguous ROM arena (see rom_arena())
   reserve_rom_arena();
   logger_.info("PSRAM reservation: ROM arena at {} ({} KB)", fmt::ptr(rom_arena_), ROM_ARENA_BYTES / 1024);
   // and the audio resampler's output buffer: sized once here instead of
@@ -760,7 +780,11 @@ bool Tab5Emu::initialize_video() {
   using namespace std::placeholders;
   video_task_ = espp::Task::make_unique({
       .callback = std::bind(&Tab5Emu::video_task_callback, this, _1, _2, _3),
-      .task_config = {.name = "video", .stack_size_bytes = 6 * 1024, .priority = 20, .core_id = 1},
+      .task_config = {.name = "video",
+                      .stack_size_bytes = 6 * 1024,
+                      .priority = 20,
+                      .core_id = 1,
+                      .stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT},
   });
   video_task_->start();
   return true;
@@ -820,12 +844,32 @@ IRAM_ATTR size_t Tab5Emu::staging_scale() const {
 void Tab5Emu::palette(const uint16_t *palette, size_t size) {
   palette_ = palette;
   palette_size_ = size;
+  if (palette && size) {
+    // its frames will need them: now, as long as there is internal RAM in one
+    // piece (Jedi Knight drew 49 frames a second with both in it, 41 with one)
+    ensure_tile_buffer();
+  }
 }
 
 void Tab5Emu::release_video_buffers() {
   wait_frame();
-  // nothing is queued now (wait_frame returned), the video task is idle;
-  // the tile buffer stays (see initialize_video)
+  // nothing is queued now (wait_frame returned), the video task is idle
+  for (auto &tile : tile_buf_) {
+    heap_caps_free(tile);
+    tile = nullptr;
+  }
+  heap_caps_free(stage_buf_);
+  stage_buf_ = nullptr;
+  stage_pixels_ = 0;
+  heap_caps_free(overlay_argb_);
+  overlay_argb_ = nullptr;
+  overlay_argb_tried_ = false;
+  overlay_rects_.fill({});
+  // the touch controls' masks too: made after the game had its memory, they
+  // would stay in the middle of the free PSRAM (23 MB in one piece became 16)
+  overlay_items_count_ = screen_items_count_ = 0;
+  decltype(overlay_masks_)().swap(overlay_masks_);
+  overlay_built_version_ = ~0u;
   for (auto &fb : frame_buffers_) {
     if (fb) {
       heap_caps_free(fb);
@@ -897,22 +941,41 @@ IRAM_ATTR void Tab5Emu::wait_frame(uint32_t timeout_ms) {
 }
 
 bool Tab5Emu::ensure_tile_buffer() {
-  if (tile_buf_) {
-    return true;
+  // Called when a game has a palette, or for its first frame that needs them
+  // otherwise. The tiles take what internal RAM they can get and leave some:
+  // there the conversion's writes and the PPA's reads don't go to
+  // PSRAM. 128-byte aligned, so the PPA's cache sync covers exactly the buffer.
+  std::lock_guard<std::mutex> lk(tile_mutex_); // (the game's task, and the video task)
+  // (little is enough: a USB device plugged in during the game has its buffers
+  // and tasks' stacks in PSRAM)
+  constexpr size_t leave = 6 * 1024;
+  for (auto &tile : tile_buf_) {
+    if (!tile && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) >= TILE_BYTES + leave) {
+      tile = static_cast<uint16_t *>(
+          heap_caps_aligned_alloc(128, TILE_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
+    }
+    if (!tile) {
+      logger_.warn("No internal RAM for a {} byte video tile ({} free, largest {}); using PSRAM", TILE_BYTES,
+                   heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                   heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+      tile = static_cast<uint16_t *>(heap_caps_aligned_alloc(128, TILE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (!tile) {
+      logger_.error("Could not allocate {} bytes for a video tile", TILE_BYTES);
+      return false;
+    }
   }
-  // 128-byte aligned so the PPA's cache sync covers exactly this buffer;
-  // internal memory so the conversion writes and the PPA reads are fast
-  tile_buf_ = static_cast<uint16_t *>(heap_caps_aligned_alloc(128, TILE_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  if (!tile_buf_) {
-    logger_.warn("No internal RAM for the {} byte video tile; using PSRAM", TILE_BYTES);
-    tile_buf_ = static_cast<uint16_t *>(heap_caps_aligned_alloc(128, TILE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  }
-  if (!tile_buf_) {
-    logger_.error("Could not allocate {} bytes for the video tile", TILE_BYTES);
-    return false;
-  }
-  tile_buf_bytes_ = TILE_BYTES;
   return true;
+}
+
+bool Tab5Emu::ensure_stage_buffer(size_t pixels) {
+  if (stage_pixels_ < pixels) {
+    heap_caps_free(stage_buf_);
+    stage_buf_ = static_cast<uint16_t *>(
+        heap_caps_aligned_alloc(128, (pixels * sizeof(uint16_t) + 127) & ~size_t(127), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    stage_pixels_ = stage_buf_ ? pixels : 0;
+  }
+  return stage_buf_ != nullptr;
 }
 
 IRAM_ATTR Tab5Emu::Layout Tab5Emu::layout() const {
@@ -1141,15 +1204,15 @@ bool Tab5Emu::fill16_on(int idx, void *base, size_t stride, size_t rows, size_t 
 
 IRAM_ATTR bool Tab5Emu::blit_rect(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th, size_t c0, size_t cw,
                                   size_t r0, size_t rh, void *out, size_t out_bytes, uint32_t out_w, uint32_t out_h,
-                                  uint32_t col_base, uint32_t row_base) {
+                                  uint32_t col_base, uint32_t row_base, bool wait) {
   if (!ppa_client_) {
     return false;
   }
   const auto r = panel_rect(lo, x0 + c0, y0 + r0, cw, rh);
   ppa_srm_oper_config_t srm = {};
-  srm.in.buffer = tile_buf_;
-  srm.in.pic_w = tw;
-  srm.in.pic_h = th;
+  srm.in.buffer = blit_src_;
+  srm.in.pic_w = blit_src_pitch_;
+  srm.in.pic_h = blit_src_rows_;
   srm.in.block_w = cw;
   srm.in.block_h = rh;
   srm.in.block_offset_x = c0;
@@ -1165,7 +1228,13 @@ IRAM_ATTR bool Tab5Emu::blit_rect(const Layout &lo, size_t x0, size_t y0, size_t
   srm.rotation_angle = lo.angle;
   srm.scale_x = lo.scale_x;
   srm.scale_y = lo.scale_y;
-  srm.mode = PPA_TRANS_MODE_BLOCKING;
+  srm.mode = wait ? PPA_TRANS_MODE_BLOCKING : PPA_TRANS_MODE_NON_BLOCKING;
+  if (!wait) {
+    // Never while another is under way: the driver may leave one that comes in
+    // just as the last one ends in its queue. blit_done_ is given after that.
+    srm.user_data = blit_done_;
+    xSemaphoreTake(blit_done_, 0);
+  }
   auto err = ppa_do_scale_rotate_mirror(ppa_client_, &srm);
   if (err != ESP_OK) {
     logger_.error_rate_limited("PPA scale/rotate failed: {} (tile {},{} {}x{} block {},{} {}x{} -> {},{})",
@@ -1182,7 +1251,7 @@ IRAM_ATTR bool Tab5Emu::blit_tile(const Layout &lo, size_t x0, size_t y0, size_t
     return false;
   }
   return blit_rect(lo, x0, y0, tw, th, 0, tw, 0, th, fb, dpi_fb_bytes_, Bsp::display_width(), Bsp::display_height(),
-                   0, 0);
+                   0, 0, false);
 }
 
 bool Tab5Emu::blit_tile_overlay(const Layout &lo, size_t x0, size_t y0, size_t tw, size_t th) {
@@ -1190,88 +1259,121 @@ bool Tab5Emu::blit_tile_overlay(const Layout &lo, size_t x0, size_t y0, size_t t
   if (!fb || !ppa_client_) {
     return false;
   }
-  // Blocks of 16 x 16 staging pixels (exact scaled positions) under a
-  // control are scaled into the cell buffer (internal RAM, the end of the tile
-  // buffer), the overlay blended in, and copied to the panel; the rest go
-  // straight to the panel. Each panel pixel is written once.
+  // The tile in cells of 16 x 16 staging pixels (exact scaled positions),
+  // merged into rectangles of cells under a control, and of others. The
+  // others go straight to the panel. One under controls is scaled into the
+  // cell buffer, and from there to the panel with the controls laid over it.
+  // Each panel pixel is written once. (The CPU blended the controls in, a
+  // column of 16 at a time: 20 ms of Quake's frames.)
   constexpr size_t B = 16;
-  auto *cell = overlay_cell_buf();
-  const uint32_t pw = Bsp::display_width(), ph = Bsp::display_height();
-  bool ok = true;
-  auto direct = [&](size_t c0, size_t cw, size_t r0, size_t rh) {
-    ok &= blit_rect(lo, x0, y0, tw, th, c0, cw, r0, rh, fb, dpi_fb_bytes_, pw, ph, 0, 0);
-  };
-  auto covered = [&](size_t c0, size_t cw, size_t r0, size_t rh) {
-    const auto r = panel_rect(lo, x0 + c0, y0 + r0, cw, rh);
-    return overlay_covers(r.x0, r.y0, r.x1, r.y1);
-  };
-  size_t run0 = 0, run_w = 0; // whole columns not under a control, blitted together
-  auto flush = [&]() {
-    if (run_w) {
-      direct(run0, run_w, 0, th);
-      run_w = 0;
-    }
-  };
-  for (size_t c0 = 0; c0 < tw; c0 += B) {
-    const size_t cw = std::min(B, tw - c0);
-    if (cw < B || !covered(c0, cw, 0, th)) {
-      if (!run_w) run0 = c0;
-      run_w += cw;
-      continue;
-    }
-    flush();
-    for (size_t r0 = 0; r0 < th;) {
-      auto cell_covered = [&](size_t r) { return r + B <= th && covered(c0, cw, r, B); };
-      size_t r1 = r0;
-      if (!cell_covered(r0)) {
-        // the rows down to the next cell under a control, straight
-        do {
-          r1 += std::min(B, th - r1);
-        } while (r1 < th && !cell_covered(r1));
-        direct(c0, cw, r0, r1 - r0);
-        r0 = r1;
-        continue;
+  enum : uint8_t { kFree, kCovered, kDone };
+  const size_t nc = (tw + B - 1) / B, nr = (th + B - 1) / B;
+  if (nc * nr > overlay_grid_.size()) {
+    return false;
+  }
+  auto at = [&](size_t c, size_t r) -> uint8_t & { return overlay_grid_[c * nr + r]; };
+  for (size_t c = 0; c < nc; c++) {
+    for (size_t r = 0; r < nr; r++) {
+      at(c, r) = kFree;
+      if ((c + 1) * B <= tw && (r + 1) * B <= th) {
+        const auto p = panel_rect(lo, x0 + c * B, y0 + r * B, B, B);
+        if (overlay_covers(p.x0, p.y0, p.x1, p.y1)) at(c, r) = kCovered;
       }
-      // as many cells under a control as the cell buffer holds
-      r1 = r0 + B;
-      while (cell_covered(r1)) {
-        const auto grown = panel_rect(lo, x0 + c0, y0 + r0, cw, r1 + B - r0);
-        if (static_cast<size_t>(grown.cols) * grown.rows * sizeof(uint16_t) > kOverlayCellBytes) break;
-        r1 += B;
-      }
-      const auto pr = panel_rect(lo, x0 + c0, y0 + r0, cw, r1 - r0);
-      ok &= blit_rect(lo, x0, y0, tw, th, c0, cw, r0, r1 - r0, cell, kOverlayCellBytes, pr.cols, pr.rows, pr.col,
-                      pr.row);
-      const size_t bytes = (static_cast<size_t>(pr.cols) * pr.rows * sizeof(uint16_t) + 127) & ~size_t(127);
-      esp_cache_msync(cell, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C); // the PPA wrote it
-      blend_overlay_cell(lo, cell, pr);
-      esp_cache_msync(cell, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
-      ppa_srm_oper_config_t copy = {};
-      copy.in.buffer = cell;
-      copy.in.pic_w = pr.cols;
-      copy.in.pic_h = pr.rows;
-      copy.in.block_w = pr.cols;
-      copy.in.block_h = pr.rows;
-      copy.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-      copy.out.buffer = fb;
-      copy.out.buffer_size = dpi_fb_bytes_;
-      copy.out.pic_w = pw;
-      copy.out.pic_h = ph;
-      copy.out.block_offset_x = pr.col;
-      copy.out.block_offset_y = pr.row;
-      copy.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-      copy.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
-      copy.scale_x = 1.0f;
-      copy.scale_y = 1.0f;
-      copy.mode = PPA_TRANS_MODE_BLOCKING;
-      if (const auto err = ppa_do_scale_rotate_mirror(ppa_client_, &copy); err != ESP_OK) {
-        logger_.error_rate_limited("PPA overlay copy failed: {}", esp_err_to_name(err));
-        ok = false;
-      }
-      r0 = r1;
     }
   }
-  flush();
+  const uint32_t pw = Bsp::display_width(), ph = Bsp::display_height();
+  bool ok = true;
+  // staging pixels [c0, c0 + cw) x [r0, r0 + rh) of the tile, with the overlay
+  auto with_overlay = [&](size_t c0, size_t cw, size_t r0, size_t rh) {
+    const auto pr = panel_rect(lo, x0 + c0, y0 + r0, cw, rh);
+    const size_t cell_bytes = (static_cast<size_t>(pr.cols) * pr.rows * sizeof(uint16_t) + 127) & ~size_t(127);
+    auto *cell = cell_buf_;
+    ok &= blit_rect(lo, x0, y0, tw, th, c0, cw, r0, rh, cell, cell_bytes, pr.cols, pr.rows, pr.col, pr.row);
+    if (const uint32_t *argb = overlay_argb(lo, pr)) {
+      ppa_blend_oper_config_t blend = {};
+      blend.in_bg.buffer = cell;
+      blend.in_bg.pic_w = blend.in_bg.block_w = pr.cols;
+      blend.in_bg.pic_h = blend.in_bg.block_h = pr.rows;
+      blend.in_bg.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
+      blend.in_fg = blend.in_bg;
+      blend.in_fg.buffer = argb;
+      blend.in_fg.blend_cm = PPA_BLEND_COLOR_MODE_ARGB8888;
+      blend.out.buffer = fb;
+      blend.out.buffer_size = dpi_fb_bytes_;
+      blend.out.pic_w = pw;
+      blend.out.pic_h = ph;
+      blend.out.block_offset_x = pr.col;
+      blend.out.block_offset_y = pr.row;
+      blend.out.blend_cm = PPA_BLEND_COLOR_MODE_RGB565;
+      // (one after the other: with the blend left to run beside the next
+      // scaling both waited for the memory, for 2 ms of Quake's 30, and now
+      // and then for ever)
+      blend.mode = PPA_TRANS_MODE_BLOCKING;
+      if (auto err = ppa_do_blend(ppa_blend_client_, &blend); err != ESP_OK) {
+        logger_.error_rate_limited("PPA blend failed: {}", esp_err_to_name(err));
+        ok = false;
+      }
+      return;
+    }
+    esp_cache_msync(cell, cell_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C); // the PPA wrote it
+    blend_overlay_cell(lo, cell, pr);
+    ppa_srm_oper_config_t copy = {};
+    copy.in.buffer = cell;
+    copy.in.pic_w = pr.cols;
+    copy.in.pic_h = pr.rows;
+    copy.in.block_w = pr.cols;
+    copy.in.block_h = pr.rows;
+    copy.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+    copy.out.buffer = fb;
+    copy.out.buffer_size = dpi_fb_bytes_;
+    copy.out.pic_w = pw;
+    copy.out.pic_h = ph;
+    copy.out.block_offset_x = pr.col;
+    copy.out.block_offset_y = pr.row;
+    copy.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+    copy.scale_x = 1.0f;
+    copy.scale_y = 1.0f;
+    copy.mode = PPA_TRANS_MODE_BLOCKING;
+    if (auto err = ppa_do_scale_rotate_mirror(ppa_client_, &copy); err != ESP_OK) {
+      logger_.error_rate_limited("PPA overlay copy failed: {}", esp_err_to_name(err));
+      ok = false;
+    }
+  };
+  for (size_t c = 0; c < nc; c++) {
+    for (size_t r = 0; r < nr; r++) {
+      const uint8_t kind = at(c, r);
+      if (kind == kDone) continue;
+      // as many rows of this kind as there are, then as many columns with all of them
+      size_t r1 = r + 1, c1 = c + 1;
+      while (r1 < nr && at(c, r1) == kind) r1++;
+      auto same = [&](size_t cc) {
+        for (size_t k = r; k < r1; k++) {
+          if (at(cc, k) != kind) return false;
+        }
+        return true;
+      };
+      while (c1 < nc && same(c1)) c1++;
+      for (size_t cc = c; cc < c1; cc++) {
+        for (size_t k = r; k < r1; k++) at(cc, k) = kDone;
+      }
+      const size_t c0 = c * B, cw = std::min(c1 * B, tw) - c0, r0 = r * B, rh = std::min(r1 * B, th) - r0;
+      if (kind == kFree) {
+        ok &= blit_rect(lo, x0, y0, tw, th, c0, cw, r0, rh, fb, dpi_fb_bytes_, pw, ph, 0, 0);
+        continue;
+      }
+      // (as much of it at a time as the cell buffer holds)
+      const auto one = panel_rect(lo, x0 + c0, y0 + r0, cw, B);
+      const size_t row_bytes = (static_cast<size_t>(one.cols) + 1) * (one.rows + 1) * sizeof(uint16_t);
+      const size_t most = std::max<size_t>(1, (kOverlayCellBytes - 128) / row_bytes) * B;
+      if (row_bytes + 128 > kOverlayCellBytes) {
+        ok = false; // (not with the controls there are: a cell row across the whole picture)
+        continue;
+      }
+      for (size_t k = 0; k < rh; k += most) {
+        with_overlay(c0, cw, r0 + k, std::min(most, rh - k));
+      }
+    }
+  }
   return ok;
 }
 
@@ -1297,7 +1399,7 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
     xSemaphoreGive(frame_done_);
     return false;
   }
-  if (!ensure_tile_buffer() || native_width_ == 0 || native_height_ == 0) {
+  if (native_width_ == 0 || native_height_ == 0) {
     converting_frame_.store(nullptr, std::memory_order_release);
     xSemaphoreGive(frame_done_);
     return false;
@@ -1316,24 +1418,54 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
   }
   const size_t sw = staging_width();
   const size_t sh = staging_height();
+  overlay_rects_used_ = overlay_argb_used_ = 0;
   // the touch controls' overlay: the panel scans this buffer out, so drawn
   // over the game afterwards the controls would flicker; each pixel is
   // written once, the game's with the overlay's (touch_overlay.cpp)
   begin_overlay_frame(lo);
   const bool overlay_full_res = !overlay_staging_ && screen_items_count_ > 0;
-  // (the end of the tile buffer is the overlay's cell buffer then)
-  const size_t tile_pixels = (tile_buf_bytes_ - (overlay_full_res ? kOverlayCellBytes : 0)) / sizeof(uint16_t);
   // Tile along the axis that maps to panel rows: the PPA driver cache-syncs
   // every panel row a block touches, so a tile should cover few panel rows.
   // Tile origins are multiples of 16 pixels so they scale to exact positions.
   size_t tw = sw, th = sh;
-  if (sw * sh > tile_pixels) {
-    if (lo.swap) {
-      tw = std::max<size_t>(16, (tile_pixels / sh) & ~size_t(15));
+  // An RGB565 frame in PSRAM goes to the PPA as it is, in one piece: copied
+  // through the tile it went through the L2 cache, a column of it at a time,
+  // and took the game's data out of there (up to 600 KB a frame).
+  const bool straight = !has_palette() && !vf.overlay && overlay_items_count_ == 0 && staging_scale() == 1 &&
+                        esp_ptr_external_ram(vf.frame);
+  // Others are converted, in tiles in internal RAM: the PPA scales one while
+  // the CPU converts the next into the other buffer. With touch controls over
+  // the picture all at once, into PSRAM: each tile would cut them up again.
+  const bool controls = overlay_full_res && overlay_covers(lo.box_x0, lo.box_y0, lo.box_x0 + static_cast<int>(lo.out_w),
+                                                           lo.box_y0 + static_cast<int>(lo.out_h));
+  constexpr size_t tile_pixels = TILE_BYTES / sizeof(uint16_t);
+  uint16_t *converted[2] = {nullptr, nullptr};
+  if (!straight) {
+    if ((controls || 16 * (lo.swap ? sh : sw) > tile_pixels) && ensure_stage_buffer(sw * sh)) {
+      converted[0] = converted[1] = stage_buf_;
+    } else if (16 * (lo.swap ? sh : sw) <= tile_pixels && ensure_tile_buffer()) {
+      converted[0] = tile_buf_[0];
+      converted[1] = tile_buf_[1];
+      if (sw * sh > tile_pixels) {
+        if (lo.swap) {
+          tw = (tile_pixels / sh) & ~size_t(15);
+        } else {
+          th = (tile_pixels / sw) & ~size_t(15);
+        }
+      }
     } else {
-      th = std::max<size_t>(16, (tile_pixels / sw) & ~size_t(15));
+      converting_frame_.store(nullptr, std::memory_order_release);
+      xSemaphoreGive(frame_done_);
+      return false;
     }
   }
+  bool under_way = false; // a blit
+  auto wait_blit = [&]() {
+    if (under_way && xSemaphoreTake(blit_done_, pdMS_TO_TICKS(200)) != pdTRUE) {
+      logger_.error_rate_limited("the PPA did not finish a tile");
+    }
+    under_way = false;
+  };
   uint64_t convert_us = 0, blit_us = 0;
   uint32_t tiles = 0;
   for (size_t y0 = 0; y0 < sh; y0 += th) {
@@ -1341,16 +1473,27 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
     for (size_t x0 = 0; x0 < sw; x0 += tw) {
       const size_t w = std::min(tw, sw - x0);
       const auto t1 = esp_timer_get_time();
-      convert_tile(vf.frame, vf.overlay, vf.overlay_row_begin, vf.overlay_row_end, x0, y0, w, h);
-      if (overlay_items_count_) {
-        blend_overlay_tile(tile_buf_, static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(w),
-                           static_cast<int>(h));
+      if (straight) {
+        blit_src_ = vf.frame;
+        blit_src_pitch_ = native_pitch_;
+        blit_src_rows_ = h;
+      } else {
+        uint16_t *tile = converted[tiles % 2];
+        convert_tile(vf.frame, vf.overlay, vf.overlay_row_begin, vf.overlay_row_end, x0, y0, w, h, tile);
+        if (overlay_items_count_) {
+          blend_overlay_tile(tile, static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(w),
+                             static_cast<int>(h));
+        }
+        blit_src_ = tile;
+        blit_src_pitch_ = w;
+        blit_src_rows_ = h;
       }
       const auto t2 = esp_timer_get_time();
-      if (overlay_full_res) {
+      wait_blit(); // (the one before: the other buffer is free then)
+      if (controls) {
         blit_tile_overlay(lo, x0, y0, w, h);
       } else {
-        blit_tile(lo, x0, y0, w, h);
+        under_way = blit_tile(lo, x0, y0, w, h);
       }
       const auto t3 = esp_timer_get_time();
       convert_us += t2 - t1;
@@ -1358,6 +1501,9 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
       tiles++;
     }
   }
+  const auto t4 = esp_timer_get_time();
+  wait_blit();
+  blit_us += esp_timer_get_time() - t4;
   video_stats_.convert_us += convert_us;
   video_stats_.blit_us += blit_us;
   video_stats_.frames++;
@@ -1370,16 +1516,15 @@ IRAM_ATTR bool Tab5Emu::video_task_callback(std::mutex &m, std::condition_variab
   return false;
 }
 
-// Convert the staging rect [x0,x0+tw)x[y0,y0+th) into the tile buffer (pitch
+// Convert the staging rect [x0,x0+tw)x[y0,y0+th) into `tile` (pitch
 // tw). The staging frame is the native frame upscaled by staging_scale()
 // (nearest neighbour) with the overlay drawn 1:1 on top, centered, palette
 // index 0 transparent.
 IRAM_ATTR void Tab5Emu::convert_tile(const void *frame, const void *overlay, size_t ov_r0, size_t ov_r1, size_t x0, size_t y0,
-                           size_t tw, size_t th) {
+                           size_t tw, size_t th, uint16_t *tile) {
   const size_t k = staging_scale();
   const size_t sw = staging_width();
   const size_t sh = staging_height();
-  uint16_t *tile = tile_buf_;
   if (!has_palette()) {
     // RGB565 native frames: no overlay support (k == 1), plain copy
     const uint16_t *src = static_cast<const uint16_t *>(frame);
@@ -1395,6 +1540,7 @@ IRAM_ATTR void Tab5Emu::convert_tile(const void *frame, const void *overlay, siz
   // priority pixels with 0x40 / 0x20 in its 32-color palette, so unmasked its
   // sprites took their colors from whatever followed the palette in memory.
   const uint8_t m = static_cast<uint8_t>(palette_size_ - 1 < 256 ? palette_size_ - 1 : 0xFF);
+  typedef uint32_t __attribute__((may_alias)) Word;
   for (size_t r = 0; r < th; r++) {
     const size_t Y = y0 + r;
     uint16_t *dst = tile + r * tw;
@@ -1407,6 +1553,17 @@ IRAM_ATTR void Tab5Emu::convert_tile(const void *frame, const void *overlay, siz
     if (k == 1) {
       const uint8_t *s = row + x0;
       size_t x = 0;
+      if (((reinterpret_cast<uintptr_t>(s) | reinterpret_cast<uintptr_t>(dst)) & 3) == 0) {
+        // four at a time: one load of the frame, two stores
+        const uint32_t m4 = m * 0x01010101u;
+        const auto *s32 = reinterpret_cast<const Word *>(s);
+        auto *d32 = reinterpret_cast<Word *>(dst);
+        for (; x + 4 <= tw; x += 4, d32 += 2) {
+          const uint32_t four = *s32++ & m4;
+          d32[0] = pal[four & 0xFF] | static_cast<uint32_t>(pal[(four >> 8) & 0xFF]) << 16;
+          d32[1] = pal[(four >> 16) & 0xFF] | static_cast<uint32_t>(pal[four >> 24]) << 16;
+        }
+      }
       for (; x + 4 <= tw; x += 4) {
         dst[x + 0] = pal[s[x + 0] & m];
         dst[x + 1] = pal[s[x + 1] & m];
