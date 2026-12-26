@@ -61,7 +61,7 @@ public:
     // the display done with the core's last frame (its palette is the
     // core's: stop() frees it)
     auto &emu = Tab5Emu::get();
-    emu.wait_frame();
+    emu.wait_frames_done();
     if (started()) {
       core_.stop();
     }

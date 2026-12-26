@@ -852,8 +852,8 @@ void Tab5Emu::palette(const uint16_t *palette, size_t size) {
 }
 
 void Tab5Emu::release_video_buffers() {
-  wait_frame();
-  // nothing is queued now (wait_frame returned), the video task is idle
+  wait_frames_done();
+  // nothing is queued now, the video task is idle
   for (auto &tile : tile_buf_) {
     heap_caps_free(tile);
     tile = nullptr;
@@ -938,6 +938,24 @@ IRAM_ATTR void Tab5Emu::wait_frame(uint32_t timeout_ms) {
         timeout_ms >= portMAX_DELAY / configTICK_RATE_HZ ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
     xSemaphoreTake(frame_done_, std::max<TickType_t>(1, ticks));
   }
+}
+
+bool Tab5Emu::wait_frames_done(uint32_t timeout_ms) {
+  const auto done = [this] {
+    std::lock_guard<std::mutex> lk(video_frame_mutex_);
+    return frame_slot_free() && converting_frame_.load(std::memory_order_acquire) == nullptr;
+  };
+  const int64_t end = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
+  while (!done()) {
+    const int64_t left = end - esp_timer_get_time();
+    if (left <= 0) {
+      return false;
+    }
+    // (it may return for an earlier frame, and another waiter may take the
+    // one for this: so a short time, and once more)
+    wait_frame(static_cast<uint32_t>(std::min<int64_t>(left / 1000 + 1, 20)));
+  }
+  return true;
 }
 
 bool Tab5Emu::ensure_tile_buffer() {
