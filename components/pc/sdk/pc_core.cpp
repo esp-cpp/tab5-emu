@@ -70,6 +70,37 @@ void *g_jit_code = nullptr;       // (the recompiler's code memory: pc_sdk.h's j
 bool g_jit_in_scratch = false;    // (g_jit_code is in the scratch block, not the heap's)
 constexpr size_t kJitHeapBytes = 384u << 10; // (the recompiler's code from the heap, when the scratch block is full)
 
+// Fetching ahead in the recompiler's code: the P4's L2 cache can load the line after a missed one by itself, in
+// an address range ("autoload"; nothing else uses it, and it is off after a reset). That code runs mostly
+// straight on: about 3 % fewer cycles. (The L1 instruction cache's own autoload brought nothing.)
+// CACHE_L2_CACHE_AUTOLOAD_CTRL_REG (bit 0: on; bit 1: idle; bits 3-4: 0, at a miss; bit 8: the first range),
+// then the first range's address and size.
+volatile uint32_t *const g_ahead = reinterpret_cast<volatile uint32_t *>(0x3FF102B4);
+constexpr uint32_t kAheadOn = 1u | 1u << 8, kAheadIdle = 2;
+bool g_ahead_used = false;
+
+void ahead_stop() {
+  if (g_ahead_used) {
+    g_ahead[0] = g_ahead[0] & ~1u;
+    while (!(g_ahead[0] & kAheadIdle)) {
+    }
+  }
+}
+void ahead_go() {
+  if (g_ahead_used) {
+    g_ahead[0] = kAheadOn;
+  }
+}
+void ahead_range(void *code, size_t bytes) {
+  // (short of the end: never a line past the memory)
+  const uint32_t from = (reinterpret_cast<uint32_t>(code) + 127) & ~127u;
+  const uint32_t to = (reinterpret_cast<uint32_t>(code) + static_cast<uint32_t>(bytes) - 512) & ~127u;
+  g_ahead[1] = from;
+  g_ahead[2] = to - from;
+  g_ahead_used = true;
+  ahead_go();
+}
+
 constexpr int kMaxFiles = 16;
 FILE *g_files[kMaxFiles];
 EMU_SDK_FAST_DATA sdk::sync::Spinlock g_file_lock = sdk::sync::kSpinlockFree;
@@ -93,22 +124,22 @@ struct State {
   std::atomic<bool> stop{false}, paused{false}, parked{false}, ended{false}, reset{false};
   bool end_reported = false;
   int width = 0, height = 0;
-  uint16_t *fb = nullptr;
   std::atomic<bool> any_frame{false};
   int16_t *audio = nullptr; // (the sound task's: kAudioChunk frames)
   uint16_t *snapshot = nullptr; // (frame()'s smaller picture, a screen bigger than kSnapshotMostPixels)
-  // the guest's picture in fb (the frames shown: Fit and Fill scale it, not the border around it)
-  std::atomic<int> pic_x{0}, pic_y{0}, pic_w{0}, pic_h{0};
+  PgluePicture pic{}; // (the frame shown last)
+  sdk::sync::Spinlock pic_lock = sdk::sync::kSpinlockFree;
   bool snapshot_in_heap = false;
 };
 State *g = nullptr;
 
-// half the frame's size, each pixel the average of 2x2 (RGB565)
-void half_size(const uint16_t *src, int width, int out_w, int out_h, uint16_t *out) {
+// half the picture's size, each pixel the average of 2x2 (RGB565)
+template <typename Pixel, typename Colour>
+void half_size(const Pixel *src, int pitch, int out_w, int out_h, Colour colour, uint16_t *out) {
   for (int y = 0; y < out_h; y++) {
-    const uint16_t *a = src + size_t(2 * y) * width, *b = a + width;
+    const Pixel *a = src + size_t(2 * y) * pitch, *b = a + pitch;
     for (int x = 0; x < out_w; x++, a += 2, b += 2) {
-      const uint32_t p = a[0], q = a[1], r = b[0], t = b[1];
+      const uint32_t p = colour(a[0]), q = colour(a[1]), r = colour(b[0]), t = colour(b[1]);
       const uint32_t red = ((p >> 11) + (q >> 11) + (r >> 11) + (t >> 11)) >> 2;
       const uint32_t green = (((p >> 5) & 63) + ((q >> 5) & 63) + ((r >> 5) & 63) + ((t >> 5) & 63)) >> 2;
       const uint32_t blue = ((p & 31) + (q & 31) + (r & 31) + (t & 31)) >> 2;
@@ -408,8 +439,8 @@ void machine_task(void *) {
       }
     }
     if (now >= next_yield) {
-      // (a moment for the other tasks of this CPU, and its idle task)
-      next_yield = now + 50000;
+      // (a moment for the other tasks of this CPU, and its idle task: 1 to 2 ms, so not often)
+      next_yield = now + 250000;
       sdk::timer::sleep_us(1000);
     }
     if (now >= next_report) {
@@ -430,26 +461,30 @@ void machine_task(void *) {
   }
 }
 
+// how many frames a second while the guest works: fewer are more speed for it (pglue_vga_step())
+void apply_settings() {
+  static constexpr int kPerSecond[] = {10, 15, 30};
+  const int32_t v = sdk::settings::value(0);
+  pglue_busy_frames(kPerSecond[v < 0 || v > 2 ? 1 : v]);
+}
+
 void video_task(void *) {
   while (!g->stop) {
     if (!g->paused && pglue_vga_step()) {
       // the frames are the guest's picture alone (its mode's size), not the whole frame buffer around it
-      int x, y, w, h;
-      pglue_picture(&x, &y, &w, &h);
-      if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > g->width || y + h > g->height) {
-        x = y = 0;
-        w = g->width;
-        h = g->height;
-      }
-      if (x != g->pic_x || y != g->pic_y || w != g->pic_w || h != g->pic_h) {
-        g->pic_x = x;
-        g->pic_y = y;
-        g->pic_w = w;
-        g->pic_h = h;
-        sdk::video::native_size(static_cast<uint32_t>(w), static_cast<uint32_t>(h), g->width);
+      PgluePicture pic;
+      pglue_picture(&pic);
+      const PgluePicture was = g->pic;
+      sdk::sync::critical_enter(&g->pic_lock);
+      g->pic = pic;
+      sdk::sync::critical_exit(&g->pic_lock);
+      if (pic.w != was.w || pic.h != was.h || pic.pitch != was.pitch || pic.palette != was.palette) {
+        sdk::video::wait_frame(200000); // (one of the old kind may still be on its way)
+        sdk::video::palette(pic.palette, pic.palette ? 256 : 0);
+        sdk::video::native_size(static_cast<uint32_t>(pic.w), static_cast<uint32_t>(pic.h), pic.pitch);
       }
       g->any_frame = true;
-      sdk::video::push_frame(g->fb + y * g->width + x);
+      sdk::video::push_frame(pic.pixels);
     }
     sdk::timer::sleep_us(4000);
   }
@@ -506,7 +541,7 @@ public:
     }
     g->width = width;
     g->height = height;
-    g->fb = pglue_frame_buffer();
+    apply_settings();
     g->audio = static_cast<int16_t *>(sdk::memory::alloc(kAudioChunk * 4, sdk::memory::Kind::Psram, 0));
     if (!g->audio) {
       cleanup();
@@ -546,12 +581,15 @@ public:
       return {};
     }
     // the picture shown (video_task)
-    const int width = g->pic_w, height = g->pic_h, pitch = g->width;
-    const uint16_t *pic = g->fb + g->pic_y * pitch + g->pic_x;
-    if (width == pitch && width * height <= kSnapshotMostPixels) {
-      return {pic, static_cast<uint16_t>(width), static_cast<uint16_t>(height), static_cast<uint32_t>(width)};
+    sdk::sync::critical_enter(&g->pic_lock);
+    const PgluePicture pic = g->pic;
+    sdk::sync::critical_exit(&g->pic_lock);
+    const int width = pic.w, height = pic.h;
+    if (!pic.palette && width == pic.pitch && width * height <= kSnapshotMostPixels) {
+      return {static_cast<const uint16_t *>(pic.pixels), static_cast<uint16_t>(width), static_cast<uint16_t>(height),
+              static_cast<uint32_t>(width)};
     }
-    // a bigger one, or one narrower than the frame buffer (the menu takes no pitch): at half its size, in
+    // a bigger one, one of 256 colours or one with a pitch (the menu takes neither): at half its size, in
     // memory of its own, for the largest picture (from what the scratch block has left after the recompiler's
     // code, else the heap; taken while the machine is parked: the recompiler may be taking its own)
     const int half_w = width / 2, half_h = height / 2;
@@ -569,9 +607,17 @@ public:
         return {};
       }
     }
-    half_size(pic, pitch, half_w, half_h, g->snapshot);
+    if (const uint16_t *colours = pic.palette) {
+      half_size(static_cast<const uint8_t *>(pic.pixels), pic.pitch, half_w, half_h,
+                [colours](uint8_t i) { return colours[i]; }, g->snapshot);
+    } else {
+      half_size(static_cast<const uint16_t *>(pic.pixels), pic.pitch, half_w, half_h, [](uint16_t c) { return c; },
+                g->snapshot);
+    }
     return {g->snapshot, static_cast<uint16_t>(half_w), static_cast<uint16_t>(half_h), static_cast<uint32_t>(half_w)};
   }
+
+  void settings_changed() noexcept override { apply_settings(); }
 
   void paused(bool on) noexcept override {
     if (on) {
@@ -607,6 +653,8 @@ private:
     if (g->snapshot_in_heap) {
       sdk::memory::free(g->snapshot);
     }
+    ahead_stop();
+    g_ahead_used = false;
     if (!g_jit_in_scratch) {
       sdk::memory::free(g_jit_code);
     }
@@ -622,6 +670,19 @@ private:
 
 PcCore s_core;
 
+const char *const kBusyChoices[] = {"10 a second", "15 a second", "30 a second"};
+const sdk::settings::Setting kSettings[] = {
+    {.key = "busy_frames",
+     .label = "Picture while busy",
+     .kind = sdk::settings::Kind::Choice,
+     .default_value = 1,
+     .min = 0,
+     .max = 2,
+     .step = 1,
+     .choices = kBusyChoices,
+     .choice_count = 3},
+};
+
 const sdk::CoreInfo s_info = {
     .size = sizeof(sdk::CoreInfo),
     .sdk_version = sdk::kVersion,
@@ -632,8 +693,8 @@ const sdk::CoreInfo s_info = {
     .display_width = 800,
     .display_height = 600,
     .core = &s_core,
-    .settings = nullptr,
-    .setting_count = 0,
+    .settings = kSettings,
+    .setting_count = 1,
     .scratch_bytes = kScratchBytes,
     .per_game_settings = 0,
 };
@@ -672,6 +733,7 @@ void *jit_code_alloc(size_t *bytes) {
     }
     if (g_jit_code) {
       psdk_print(0, "PC: %u KB for the recompiler's code", static_cast<unsigned>(*bytes >> 10));
+      ahead_range(g_jit_code, *bytes);
     }
   }
   if (!g_jit_code) {
@@ -679,7 +741,12 @@ void *jit_code_alloc(size_t *bytes) {
   }
   return g_jit_code;
 }
-void jit_code_sync(void *code, size_t bytes) { sdk::memory::sync_code(code, bytes); }
+void jit_code_sync(void *code, size_t bytes) {
+  // (nothing may be on its way to the cache then: it could be the memory's old contents)
+  ahead_stop();
+  sdk::memory::sync_code(code, bytes);
+  ahead_go();
+}
 
 void *psdk_malloc(size_t bytes) {
   auto *b = static_cast<Block *>(sdk::memory::alloc(sizeof(Block) + bytes, sdk::memory::Kind::Psram, 16));

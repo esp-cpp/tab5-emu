@@ -51,9 +51,10 @@ emu_sdk_add_core(pc
   # 1.4 MB of it for the blocks the recompiler took), and the recompiler for them: 1 MB of code, which jal
   # reaches; IDE_ENABLE_WRITE_GATHER: a command's sectors written to the card at once - Windows 95 swapping
   # sector by sector took up to 40% of the time; IDE_ENABLE_READ_GATHER: and a read command's read so - Windows
-  # 95's disk reads ~4x cheaper; JIT_HOT=32: a block is compiled after 32 runs - Golf's Quick Start 20% sooner
+  # 95's disk reads ~4x cheaper; IDE_ENABLE_READ_HANDLE, IDE_DISK_CACHE_KB: reads by a read-only handle, whose seeks
+  # don't walk the image's clusters, and a cache of them: Windows 95's start read for 3 s instead of 8; JIT_HOT=32: a block is compiled after 32 runs - Golf's Quick Start 20% sooner
   # than at 128, now that compiled code stays)
-  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER JIT_HOT=32 IRAM_ATTR_CPU_EXEC1=
+  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER IDE_ENABLE_READ_HANDLE IDE_DISK_CACHE_KB=1024 JIT_HOT=32 IRAM_ATTR_CPU_EXEC1=
               "PC_CORE_VERSION=\"${version}\""
   COMPAT
   OPTIONS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-w>)
