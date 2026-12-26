@@ -39,6 +39,11 @@ idf_component_register(
 # after this library, so pull the object in explicitly
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_mem_init")
 
+# malloc()'s small blocks have a heap of their own (src/small_heap.cpp)
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+  "-Wl,--wrap=heap_caps_malloc_default" "-Wl,--wrap=heap_caps_realloc_default"
+  "-u __wrap_heap_caps_malloc_default")
+
 # Executing from flash (no XIP from PSRAM), the cores' initialised data lives in
 # the PSRAM section .ext_ram.data: place it (ext_ram_data.ld) and pull in the
 # constructor that fills it at boot (src/ext_ram_data.c); the root

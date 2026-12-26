@@ -534,10 +534,10 @@ public:
     g = new State;
     g->ini = game.rom_path;
     int width = kMaxWidth, height = kMaxHeight;
-    if (pglue_init(game.rom_path, game.scratch, game.scratch_size, &width, &height) != 0) {
+    if (const int err = pglue_init(game.rom_path, game.scratch, game.scratch_size, &width, &height); err != 0) {
       sdk::console::print(sdk::console::Level::Error, "PC: %s", pglue_error());
       cleanup();
-      return sdk::Status::NotFound;
+      return err == -2 ? sdk::Status::NoMemory : sdk::Status::NotFound;
     }
     g->width = width;
     g->height = height;
