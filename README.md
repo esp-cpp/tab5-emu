@@ -89,7 +89,7 @@
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
-| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in about two minutes; Golf runs, too slowly to play yet (its first hole is drawn about four minutes after it starts) |
+| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in 30 s. Golf is slow: its menu comes 27 s after the icon, the first hole about 90 s after Quick Start |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -479,6 +479,10 @@ with tiny386's devices (`-M pc,acpi=off -cpu pentium`, `-device sb16`,
 [patcher9x](https://github.com/JHRobotics/patcher9x) fixes its "protection
 error" on fast CPUs and [VMDisp9x](https://github.com/JHRobotics/vmdisp9x)'s
 VESA driver gives 256 colours (the "VESA ISA Adapter").
+
+The pause menu's **Picture while busy** says how many frames a second are shown
+while the PC works: 10, 15 or 30. Fewer leave it more speed (15 instead of 30:
+about 2 %; 10: another 4). While it waits for you there are always up to 30.
 
 ### Build
 

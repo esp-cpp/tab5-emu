@@ -11,7 +11,8 @@
 #include "pc_sdk.h"
 
 static PC *glue_pc;
-static uint16_t *glue_fb;
+static uint16_t *glue_fb; // (the frame buffer the VGA draws into: glue_width x glue_height)
+static int glue_width, glue_height;
 static char glue_error[256];
 static char glue_dir[256]; // (the ini's folder: its relative paths are in it)
 static volatile int glue_drawn;
@@ -219,6 +220,8 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
   memset(fb, 0, fb_bytes);
   glue_pc = pc_new(glue_redraw, NULL, (u8 *)fb, &conf);
   glue_fb = fb;
+  glue_width = conf.width;
+  glue_height = conf.height;
   load_bios_and_reset(glue_pc);
   glue_pc->boot_start_time = get_uticks();
   *width = conf.width;
@@ -229,9 +232,15 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
   return 0;
 }
 
-uint16_t *pglue_frame_buffer(void) { return glue_fb; }
+static volatile int glue_waited; // (the guest halted since the last frame: it has time)
 
-void pglue_step(void) { pc_step(glue_pc); }
+void pglue_step(void) {
+  const long before = cpui386_get_cycle(glue_pc->cpu);
+  pc_step(glue_pc);
+  if (cpui386_get_cycle(glue_pc->cpu) == before) {
+    glue_waited = 1;
+  }
+}
 
 void pglue_reset(void) { glue_pc->reset_request = 1; }
 
@@ -240,20 +249,43 @@ void pglue_reset(void) { glue_pc->reset_request = 1; }
 // 200 ms anyway (the text cursor's blink): showing a frame takes memory
 // bandwidth the CPU would have (a third of its speed at 60 frames a second)
 static uint32_t glue_last_frame_us;
+// the picture pglue_vga_step() drew last: the guest's alone (its mode's size), not the frame buffer around it
+static PgluePicture glue_pic;
+static volatile uint32_t glue_busy_us = 1000000 / 15;
 void fast_lfb_rearm(void); // (tiny386's fast/fast.h)
 
 int pglue_vga_step(void) {
   if (!vga_step(glue_pc->vga)) {
     return 0; // (not at the retrace)
   }
-  const uint32_t now = get_uticks();
-  if (!glue_pc->vga_dirty && now - glue_last_frame_us < 200000) {
+  const uint32_t now = get_uticks(), since = now - glue_last_frame_us;
+  if (!glue_pc->vga_dirty && since < 200000) {
     return 0;
   }
+  // (the display's part of the memory and its caches is the guest's loss: Golf, 640x480 in 256 colours, was 1 %
+  // slower with 10 frames a second, 6 % with 15, 8 % with 30)
+  if (glue_pic.w * glue_pic.h >= 640 * 480 && since < (glue_waited ? 33000 : glue_busy_us)) {
+    return 0;
+  }
+  glue_waited = 0;
   glue_pc->vga_dirty = 0; // (a write from now on: the next retrace's frame)
   fast_lfb_rearm();       // (the frame buffer's writes go straight to it: the next one after this marks it)
   glue_drawn = 0;
-  vga_refresh(glue_pc->vga, glue_pc->redraw, glue_pc->redraw_data, glue_pc->full_update != 0);
+  VGAPicture direct;
+  if (vga_direct(glue_pc->vga, &direct)) {
+    glue_pic = (PgluePicture){direct.pixels, direct.palette, direct.w, direct.h, direct.pitch};
+    glue_drawn = 1;
+  } else {
+    int x, y, w, h;
+    vga_refresh(glue_pc->vga, glue_pc->redraw, glue_pc->redraw_data, glue_pc->full_update != 0);
+    vga_picture(glue_pc->vga, &x, &y, &w, &h);
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > glue_width || y + h > glue_height) {
+      x = y = 0;
+      w = glue_width;
+      h = glue_height;
+    }
+    glue_pic = (PgluePicture){glue_fb + y * glue_width + x, NULL, w, h, glue_width};
+  }
   if (glue_pc->full_update == 2) {
     glue_pc->full_update = 0;
   }
@@ -261,7 +293,9 @@ int pglue_vga_step(void) {
   return glue_drawn;
 }
 
-void pglue_picture(int *x, int *y, int *w, int *h) { vga_picture(glue_pc->vga, x, y, w, h); }
+void pglue_picture(PgluePicture *p) { *p = glue_pic; }
+
+void pglue_busy_frames(int per_second) { glue_busy_us = 1000000 / per_second; }
 
 void pglue_audio(int16_t *stereo, int frames) {
   memset(stereo, 0, (size_t)frames * 4);

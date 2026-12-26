@@ -43,18 +43,26 @@ int psdk_fclose(FILE *f);
 /// [display], at most the given ones)
 int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int *height);
 const char *pglue_error(void);
-/// The frame buffer the VGA draws (RGB565, width x height)
-uint16_t *pglue_frame_buffer(void);
 /// Run the CPU a while (pc_step: 512 instructions, the devices between)
 void pglue_step(void);
 /// Reset the machine (at its next step)
 void pglue_reset(void);
-/// The VGA's retrace, and a frame drawn into the frame buffer at its end:
-/// 1 when one was
+/// The VGA's retrace, and at its end a frame, if the picture may have changed:
+/// 1 when there is one
 int pglue_vga_step(void);
-/// Where in the frame buffer the VGA last drew the guest's picture (its mode's
-/// size, centred; the border around it is black)
-void pglue_picture(int *x, int *y, int *w, int *h);
+/// That frame: the guest's picture, its mode's size, pitch pixels from line to
+/// line. In the VGA's own memory where the firmware can show it from there
+/// (Windows' 256-colour and 16-bit modes), else in the frame buffer it was
+/// drawn into. RGB565, or 8 bits a pixel with their colours in palette
+typedef struct {
+  const void *pixels;
+  const uint16_t *palette;
+  int w, h, pitch;
+} PgluePicture;
+void pglue_picture(PgluePicture *p);
+/// How many frames a second at most while the guest is busy, in modes of
+/// 640x480 and more (30 while it has time)
+void pglue_busy_frames(int per_second);
 /// `frames` of 44.1 kHz 16-bit stereo, what the sound devices play
 void pglue_audio(int16_t *stereo, int frames);
 /// A key (Linux's input key codes, as tiny386 takes them) and the PS/2
