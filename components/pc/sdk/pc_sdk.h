@@ -38,8 +38,8 @@ int psdk_fclose(FILE *f);
 // ---------------------------------------------------------------------------
 
 /// The machine of the ini file at `ini_path` (tiny386's format; paths in it
-/// relative to its folder), its RAM and VGA RAM in `memory`: 0, or -1 with
-/// pglue_error() saying why. width / height: its frame buffer's (the ini's
+/// relative to its folder), its RAM and VGA RAM in `memory`: 0, or -1 (-2: too
+/// little memory) with pglue_error() saying why. width / height: its frame buffer's (the ini's
 /// [display], at most the given ones)
 int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int *height);
 const char *pglue_error(void);
