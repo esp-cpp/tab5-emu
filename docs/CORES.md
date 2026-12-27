@@ -177,7 +177,7 @@ runs that. Five cores have one:
 | `gba` | ARM7 | the first time a piece of code runs |
 | `32x` | SH-2, two of them | the first time a piece of code runs |
 | `snes` | SuperFX (Star Fox, Yoshi's Island) | the first time a piece of code runs |
-| `pc` | x86, as far as it knows the instructions | after a piece has run eight times |
+| `pc` | x86, as far as it knows the instructions | after a piece has run 32 times |
 | `tpm` | MIPS, the whole program | once, when the game starts |
 
 The first four work alike:
@@ -202,6 +202,14 @@ and The Phantom Menace has it in the core's own memory. `memory::sync_code()` do
 the cache step.
 What the recompiler cannot do, or not exactly, is left to the interpreter. The
 interpreter also serves as the reference the translated code is tested against.
+
+The PC goes one step further with a few small loops of Windows 95 and Microsoft
+Golf that it knows: the sound mixer's, the search for a palette's nearest colour,
+the mouse pointer's drawing, and some more. It recognises them by their code and
+does their turns in C, with the same result in memory and registers
+([fast_known.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/fast/fast_known.h)).
+While Golf only plays its birds and wind, these loops were two thirds of all
+instructions.
 
 ## Adding a core
 
