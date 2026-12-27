@@ -210,7 +210,7 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
     snprintf(glue_error, sizeof(glue_error),
              "mem_size %ldK, vga_mem_size %ldK and the %dx%d screen's %uK: at most %uK together", conf.mem_size >> 10,
              conf.vga_mem_size >> 10, conf.width, conf.height, (unsigned)(fb_bytes >> 10), (unsigned)(bytes >> 10));
-    return -1;
+    return -2;
   }
   glue_memory = memory;
   glue_memory_size = bytes;

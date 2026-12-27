@@ -2,20 +2,36 @@
 #include "settings.hpp"
 
 #include <cmath>
+#include <cstdio>
 
 #include <esp_heap_caps.h>
 
-// The screenshot buffers (1.2 MB) are allocated when the menu opens and freed
-// when it closes, not held while the game runs: Jedi Knight's level load
-// needs that room. heap_caps_malloc does not throw: if a game leaves no
-// 600 KB block, the menu shows no screenshot.
-void Menu::ImageBuffer::allocate() {
-  if (!data) data = static_cast<uint8_t *>(heap_caps_malloc(SCREENSHOT_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+// The screenshots' memory (150 KB for the PC, up to 600) is allocated when the
+// menu shows them and freed when it closes, not held while the game runs: Jedi
+// Knight's level load needs that room. heap_caps_malloc does not throw: if a
+// game leaves no such block, the menu shows no screenshot.
+bool Menu::ImageBuffer::load(const std::string &path, lv_image_dsc_t &desc) {
+  FILE *file = path.empty() ? nullptr : fopen(path.c_str(), "rb");
+  if (!file) return false;
+  // (the file: its width and height, 16 bits each, then its pixels)
+  uint8_t header[4];
+  const bool ok = fread(header, 1, sizeof(header), file) == sizeof(header);
+  fclose(file);
+  const size_t bytes = ok ? size_t(header[0] << 8 | header[1]) * (header[2] << 8 | header[3]) * 2 : 0;
+  if (!bytes || bytes > SCREENSHOT_MAX_BYTES) return false;
+  if (bytes > size) {
+    release();
+    data = static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!data) return false;
+    size = bytes;
+  }
+  return emu_ui::load_screenshot(path.c_str(), std::span<uint8_t>(data, size), desc);
 }
 
 void Menu::ImageBuffer::release() {
   heap_caps_free(data);
   data = nullptr;
+  size = 0;
 }
 
 Menu::Menu(const Config &config)
@@ -119,12 +135,6 @@ void Menu::pause() {
 
 void Menu::resume() {
   std::lock_guard<std::recursive_mutex> lk(mutex_);
-  pause_image_data_.allocate();
-  slot_image_data_.allocate();
-  if (!pause_image_data_.data || !slot_image_data_.data) {
-    logger_.warn("No room for the menu's screenshots (PSRAM largest block {} KB)",
-                 heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
-  }
   update_pause_image();
   update_slot_display();
   view_->set_fps(get_fps());
@@ -172,13 +182,20 @@ void Menu::on_volume(const std::vector<uint8_t> &) {
 }
 
 void Menu::update_pause_image() {
-  const bool ok = emu_ui::load_screenshot(paused_image_path_.c_str(), pause_image_data_.span(), pause_image_desc_);
+  // (its memory may go: nothing shows it meanwhile)
+  view_->set_pause_image(nullptr);
+  const bool ok = pause_image_data_.load(paused_image_path_, pause_image_desc_);
+  if (!ok) {
+    logger_.warn("No picture of the paused game (PSRAM largest block {} KB)",
+                 heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
+  }
   view_->set_pause_image(ok ? &pause_image_desc_ : nullptr);
 }
 
 void Menu::update_slot_display() {
   std::lock_guard<std::recursive_mutex> lk(mutex_);
   const auto path = slot_image_callback_ ? slot_image_callback_() : std::string{};
-  const bool ok = !path.empty() && emu_ui::load_screenshot(path.c_str(), slot_image_data_.span(), slot_image_desc_);
+  view_->set_slot_image(nullptr);
+  const bool ok = slot_image_data_.load(path, slot_image_desc_);
   view_->set_slot_image(ok ? &slot_image_desc_ : nullptr);
 }

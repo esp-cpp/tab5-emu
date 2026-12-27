@@ -26,6 +26,7 @@
 #include "remote_control.hpp"
 #include "rom_info.hpp"
 #include "settings.hpp"
+#include "small_heap.hpp"
 #include "statistics.hpp"
 #include "tab5-emu.hpp"
 
@@ -275,6 +276,9 @@ static void run_app(TaskHandle_t starter) {
     heap_trace_start(HEAP_TRACE_LEAKS);
   }
 #endif
+
+  // from here on small blocks stay out of the games' memory
+  small_heap::enable();
 
   // why the last game did not start, for the launcher
   std::string launch_error;

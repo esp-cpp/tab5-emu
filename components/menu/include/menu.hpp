@@ -75,11 +75,13 @@ protected:
   /// screenshots are at most the largest native game frame (JK's 640x480 menu / HUD)
   static constexpr size_t SCREENSHOT_MAX_BYTES = 640 * 480 * 2;
   /// A screenshot's pixels, only while the menu is open: a game loading (JK's
-  /// level load) needs every MB of PSRAM it can get
+  /// level load) needs every MB of PSRAM it can get. As large as the picture:
+  /// the PC core leaves some 500 KB in one piece
   struct ImageBuffer {
     uint8_t *data{nullptr};
-    std::span<uint8_t> span() const { return data ? std::span<uint8_t>(data, SCREENSHOT_MAX_BYTES) : std::span<uint8_t>(); }
-    void allocate();
+    size_t size{0};
+    /// The file's picture, in memory for it; false: none, or no room
+    bool load(const std::string &path, lv_image_dsc_t &desc);
     void release();
   };
   ImageBuffer pause_image_data_;
