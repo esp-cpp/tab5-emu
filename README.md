@@ -89,7 +89,7 @@
 | Star Wars: Jedi Knight – Dark Forces II (PC) | [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2), native ² | playable with sound, music and cutscenes |
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
-| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in 30 s. Golf is slow, but can be played: the first hole is there about 60 s after Quick Start, and a shot takes 20 to 30 s until its result, and 11 more until the next |
+| PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in 30 s. Golf can be played: the first hole is there about 55 s after Quick Start, and a shot takes 15 to 20 s until its result, and 7 more until the next. The swing begins 1.3 s after the button |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -635,9 +635,10 @@ change the last one, right adds one, left deletes it, A is Enter.
 fMSX's own menu.
 
 **PC**: the touch screen is a trackpad (a finger moves the pointer, a tap
-clicks, two fingers right click, a finger held still and then moved drags);
-the gamepad's d-pad / stick moves the pointer too (A / B left / right click,
-X Enter, Y Escape); a USB keyboard and mouse are the PC's.
+clicks, two fingers right click, a finger held still for 0.2 s holds the button:
+to drag, or for a swing in Golf); the gamepad's d-pad / stick moves the pointer
+too (A / B left / right click, X Enter, Y Escape); a USB keyboard and mouse are
+the PC's.
 
 New controllers: the console prints each device's decoded buttons on change
 (debug level in `usb_hid.cpp`); a wrong mapping is a quirk-table entry in

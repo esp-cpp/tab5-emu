@@ -205,8 +205,9 @@ interpreter also serves as the reference the translated code is tested against.
 
 The PC goes one step further with a few small loops of Windows 95 and Microsoft
 Golf that it knows: the sound mixer's, the search for a palette's nearest colour,
-the mouse pointer's drawing, and some more. It recognises them by their code and
-does their turns in C, with the same result in memory and registers
+the mouse pointer's drawing, a picture copied byte by byte, and some more. It
+recognises them by their code and does their turns in C, with the same result in
+memory and registers
 ([fast_known.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/fast/fast_known.h)).
 While Golf only plays its birds and wind, these loops were two thirds of all
 instructions.

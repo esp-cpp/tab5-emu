@@ -232,6 +232,14 @@ uint8_t hid_to_linux(int usage) {
 
 enum : int { kLeft = 1, kRight = 2, kMiddle = 4 };
 
+// A finger still for this long after it came down is the left button, held
+// (one that leaves sooner: a tap, a click). What is timed by hand, as Golf's
+// swing, begins this much late; but a slow, careful move of the pointer must
+// not press the button
+constexpr int64_t kHoldUs = 200000;
+constexpr int kHoldStill = 5; // (the picture's pixels from where it came down: 0.6 mm)
+constexpr int kTapStill = 10; // (a finger rolls as it leaves)
+
 struct Input {
   sdk::input::Keyboard keyboard{};
   int usb_buttons = 0;
@@ -241,7 +249,8 @@ struct Input {
   struct {
     bool down = false;
     int16_t x = 0, y = 0;
-    int travel = 0;
+    int16_t x0 = 0, y0 = 0; // (where it came down)
+    int travel = 0;         // (the farthest it was from there)
     int fingers = 0;
     int64_t since = 0;
     bool drag = false;
@@ -309,16 +318,16 @@ void poll_input() {
     if (!tp.down) {
       tp = {};
       tp.down = true;
-      tp.x = t.x;
-      tp.y = t.y;
+      tp.x = tp.x0 = t.x;
+      tp.y = tp.y0 = t.y;
       tp.since = now;
     }
     tp.fingers = std::max<int>(tp.fingers, t.fingers);
     const int mx = t.x - tp.x, my = t.y - tp.y;
     tp.x = t.x;
     tp.y = t.y;
-    tp.travel += std::abs(mx) + std::abs(my);
-    if (!tp.drag && tp.fingers == 1 && tp.travel < 6 && now - tp.since > 400000) {
+    tp.travel = std::max({tp.travel, std::abs(t.x - tp.x0), std::abs(t.y - tp.y0)});
+    if (!tp.drag && tp.fingers == 1 && tp.travel < kHoldStill && now - tp.since > kHoldUs) {
       tp.drag = true; // (held still: the button down, a drag)
       g_in.touch_buttons = kLeft;
     }
@@ -327,7 +336,7 @@ void poll_input() {
   } else if (tp.down) {
     if (tp.drag) {
       g_in.touch_buttons = 0;
-    } else if (tp.travel < 6 && now - tp.since < 300000) {
+    } else if (tp.travel < kTapStill) {
       g_in.click_button = tp.fingers >= 2 ? kRight : kLeft; // a tap: a click
       g_in.click_until = now + 60000;
     }
