@@ -261,6 +261,12 @@ update usually leaves them usable, but may not. One from another version is
 refused before it changes anything, and the pause menu says why. The PC has no
 save states.
 
+A state that is damaged, or that was cut off because the power went while it was
+saved, is noticed before the game gets it: its size and checksum are kept with the
+slot's picture (`.sav.bin`). The pause menu says so, and **Load** once more tries it
+anyway, for a file you have put there yourself. States from before 2026-12-28 have
+no checksum until you save again.
+
 ## Web console
 
 Plug the Tab5 into a computer and it brings its own control panel. Chrome or
