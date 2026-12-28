@@ -247,8 +247,12 @@ int pglue_init(const char *ini_path, int start_program, void *memory, size_t byt
              conf.vga_mem_size >> 10, conf.width, conf.height, (unsigned)(fb_bytes >> 10), (unsigned)(bytes >> 10));
     return -2;
   }
-  if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0] && !glue_set_program(conf.disks[0], start_program)) {
-    return -1;
+  if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0]) {
+    if (!glue_set_program(conf.disks[0], start_program)) {
+      return -1;
+    }
+  } else if (glue_program[0]) {
+    psdk_print(1, "PC: %s: not in place of the desktop: hda is no disk", glue_program);
   }
   glue_memory = memory;
   glue_memory_size = bytes;
@@ -291,6 +295,11 @@ void pglue_step(void) {
   }
 }
 uint32_t pglue_idle_us(void) { return glue_idle_us; }
+int pglue_real_mode(void) {
+  CPUI386_State state;
+  cpui386_get_state(glue_pc->cpu, &state);
+  return !(state.cr0 & 1);
+}
 int pglue_no_desktop(void) { return glue_no_desktop; }
 
 void pglue_reset(void) { glue_pc->reset_request = 1; }

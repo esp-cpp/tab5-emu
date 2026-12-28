@@ -75,6 +75,8 @@ void pglue_mouse(int dx, int dy, int dz, int buttons);
 long pglue_instructions(void);
 /// Microseconds the CPU was halted since then (wrapping at 32 bits)
 uint32_t pglue_idle_us(void);
+/// The CPU is in real mode: Windows (95) doesn't run, not yet or no more
+int pglue_real_mode(void);
 /// Windows was given the ini's program in place of its desktop
 int pglue_no_desktop(void);
 

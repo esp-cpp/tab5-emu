@@ -470,7 +470,7 @@ height = 600           ;  modes fit), up to 1024x768
 [cpu]
 gen = 5                ; a 586
 fpu = 1
-[start]                ; (optional) a program in place of Windows' desktop
+[start]                ; (optional) a program in place of Windows' desktop, without quotes
 program = C:\Program Files\Microsoft Games\Golf 3.0\MSGOLF.EXE
 ```
 
@@ -489,12 +489,14 @@ about 2 %; 10: another 4). While it waits for you there are always up to 30.
 With a `[start]` program, Windows 95 starts straight into it, without Explorer:
 Golf's menu is there 42 s after the launch instead of some 80, and with more of
 the PC's time and memory for the game. When the program ends, Windows is shut
-down and the launcher comes back. For this the core changes one line on the disk
-image before the PC starts, `shell=` in `C:\WINDOWS\SYSTEM.INI`, and keeps the
-line there was beside it. It puts that back when the pause menu's **Start its
-program** is off, or the `.pc` file names none (from the next start on). So two
-`.pc` files with the same image can be two entries in the launcher, one for the
-game and one for the desktop. The image's first partition must be FAT16.
+down and the launcher comes back. (With a wallpaper or a black desktop the core
+can't tell: end the game from the pause menu then.) For this the core changes
+one line on the disk image before the PC starts, `shell=` in
+`C:\WINDOWS\SYSTEM.INI`, and keeps the line there was beside it. It puts that
+back when the pause menu's **Start its program** is off, or the `.pc` file names
+none (from the next start on). So two `.pc` files with the same image can be two
+entries in the launcher, one for the game and one for the desktop. The disk must
+be `hda`, its first partition FAT16.
 
 ### Build
 

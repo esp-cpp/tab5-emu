@@ -1,7 +1,7 @@
-// The program Windows 95 (or 3.1) starts in place of its desktop: the shell= line
-// of [boot] in C:\WINDOWS\SYSTEM.INI, changed on a disk image while no PC runs
-// from it. A program there has the machine to itself, without Explorer, and
-// Windows ends when it does.
+// The program Windows 95 starts in place of its desktop: the shell= line of
+// [boot] in C:\WINDOWS\SYSTEM.INI, changed on a disk image while no PC runs from
+// it. A program there has the machine to itself, without Explorer. Windows stays
+// when it ends, with an empty screen (pc_core.cpp's ProgramEnd shuts it down).
 #pragma once
 
 #include <stddef.h>

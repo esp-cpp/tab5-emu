@@ -414,8 +414,8 @@ void release_input() {
 // the end of a program that ran in place of Windows' desktop (pglue_no_desktop()):
 // Windows stays, with nothing on its screen. Then it is shut down as a person
 // does it, by Ctrl+Alt+Del's "Shut Down", and the game ends when Windows is
-// down. If it doesn't go down, nothing more is done: a running Windows is never
-// switched off here
+// down. If it doesn't go down, that is tried again, twice, when its screen is
+// empty as before, and no more: a running Windows is never switched off here
 // ---------------------------------------------------------------------------
 
 class ProgramEnd {
@@ -424,6 +424,9 @@ public:
     *this = {};
     armed_ = pglue_no_desktop() != 0;
   }
+  /// Shutting down: the player's buttons are not for Windows then (Start and
+  /// Select, for the pause menu, would close its window)
+  bool busy() const { return armed_ && step_ != Step::Watch; }
   void poll(int64_t now) {
     if (!armed_ || now < next_) {
       return;
@@ -432,6 +435,7 @@ public:
     case Step::Watch:
       if (gone(at_rest(now))) {
         psdk_print(0, "PC: the program ended: shutting Windows down");
+        release_input();
         go(Step::Keys, now);
       }
       break;
@@ -442,10 +446,10 @@ public:
       }
       break;
     }
-    case Step::Window: { // its window ("Close Program") is there, and waits
+    case Step::Window: { // its window ("Close Program") is there, in the middle of the empty screen, and waits
       uint16_t colour;
       const bool calm = at_rest(now);
-      if (calm && look(colour) == Screen::Pictures) {
+      if (calm && look(colour) == Screen::Window && colour == empty_) {
         go(Step::ShutDown, now);
       } else if (++polls_ == 24) {
         give_up("it did not answer");
@@ -459,26 +463,24 @@ public:
       }
       break;
     }
-    case Step::Off: { // it switches the PC off (the game ends by that), or says that a person may: by a text, for
-                      // which it is busy, or by a picture of the logo's size
-      uint16_t colour;
-      const bool calm = at_rest(now);
-      calm_ = text() || (calm && look(colour) == Screen::Other) ? calm_ + 1 : 0;
+    case Step::Off: // it switches the PC off (the game ends by that), or says that a person may, back in real mode
+      next_ = now + 500000;
+      calm_ = pglue_real_mode() ? calm_ + 1 : 0;
       if (calm_ == 4) {
         psdk_print(0, "PC: the end: Windows is down");
         armed_ = false;
         g->ended = true;
       } else if (++polls_ == 120) {
-        give_up("Windows did not shut down");
+        give_up("it did not shut down");
       }
       break;
-    }
     }
   }
 
 private:
   enum class Step : uint8_t { Watch, Keys, Window, ShutDown, Off };
-  enum class Screen : uint8_t { Other, Empty, Pictures }; // (Other: a text or a logo, no screen of Windows')
+  // (Other: a text or a logo, no screen of Windows'; Window: something in the middle of an empty one)
+  enum class Screen : uint8_t { Other, Empty, Window, Pictures };
   struct Key {
     uint8_t code, down;
   };
@@ -493,33 +495,29 @@ private:
   }
   void give_up(const char *why) {
     psdk_print(1, "PC: Windows is still running: %s", why);
-    armed_ = false;
+    armed_ = ++tries_ < 3;
+    go(Step::Watch, next_); // (only from an empty screen: Ctrl+Alt+Del in its window would restart the PC)
   }
-  /// Has the program ended? The screen is as it was before the program's first
-  /// pictures, and the PC at rest, for 5 s. For 20 s if that says less: a black
-  /// screen, which programs have too, or one that showed hardly anything (an
-  /// error in a window, soon closed)
+  /// Has the program ended? Windows' screen is empty, in its own colour: the
+  /// first one it had, before the program's pictures. And the PC is at rest, for
+  /// 5 s, or 20 s if the program has shown hardly anything (it may only be slow to
+  /// start, or was an error's window). Not for a black one, which programs have
+  /// too, nor with a wallpaper: then it is the player who ends the game
   bool gone(bool calm) {
+    if (pglue_real_mode()) { // (the PC starts, perhaps again: after an installer)
+      known_ = false;
+      shown_ = calm_ = 0;
+      return false;
+    }
     uint16_t colour;
     const Screen screen = look(colour);
-    if (text()) { // (the PC starts, again perhaps: an installer's end)
-      shown_ = calm_ = 0;
-      known_ = false;
-      return false;
-    }
-    if (screen != Screen::Empty) {
-      shown_ += screen == Screen::Pictures;
-      calm_ = 0;
-      return false;
-    }
-    const bool started = shown_ >= 10; // (5 s of pictures)
-    if (!started && (!known_ || colour != empty_)) {
-      empty_ = colour;
+    if (screen == Screen::Empty && colour && !known_) {
       known_ = true;
-      calm_ = 0;
+      empty_ = colour;
     }
-    calm_ = calm && known_ && colour == empty_ ? calm_ + 1 : 0;
-    return calm_ >= (started && colour ? 10 : 40);
+    shown_ += screen == Screen::Window || screen == Screen::Pictures;
+    calm_ = calm && screen == Screen::Empty && known_ && colour == empty_ ? calm_ + 1 : 0;
+    return calm_ >= (shown_ >= 10 ? 10 : 40);
   }
   /// One key's change a call; true after the last
   bool press(const Key *keys, size_t count, int64_t now) {
@@ -536,20 +534,11 @@ private:
     next_ = now + 500000;
     return calm;
   }
-  static PgluePicture picture() {
+  /// The picture at 1200 places: all of one colour (but for the pointer)?
+  static Screen look(uint16_t &colour) {
     sdk::sync::critical_enter(&g->pic_lock);
     const PgluePicture pic = g->pic;
     sdk::sync::critical_exit(&g->pic_lock);
-    return pic;
-  }
-  /// The VGA's text modes
-  static bool text() {
-    const PgluePicture pic = picture();
-    return pic.h == 400 && (pic.w == 720 || pic.w == 360);
-  }
-  /// The picture at 1200 places: all of one colour (but for the pointer)?
-  static Screen look(uint16_t &colour) {
-    const PgluePicture pic = picture();
     if (!pic.pixels || pic.h < 480) {
       return Screen::Other;
     }
@@ -560,19 +549,21 @@ private:
     };
     // (two corners: the pointer is in one at most)
     colour = at(0, 0) == at(39, 0) ? at(0, 0) : at(0, 29);
-    int others = 0;
+    int others = 0, outside = 0;
     for (int y = 0; y < 30; y++) {
       for (int x = 0; x < 40; x++) {
-        others += at(x, y) != colour;
+        const bool other = at(x, y) != colour;
+        others += other;
+        outside += other && (x < 6 || x >= 34 || y < 4 || y >= 26);
       }
     }
-    return others <= 6 ? Screen::Empty : Screen::Pictures;
+    return others <= 6 ? Screen::Empty : outside <= 6 ? Screen::Window : Screen::Pictures;
   }
 
   Step step_ = Step::Watch;
   bool armed_ = false, known_ = false;
-  uint16_t empty_ = 0; // the empty screen's colour, if known_
-  int at_ = 0, calm_ = 0, polls_ = 0, shown_ = 0;
+  uint16_t empty_ = 0; // Windows' empty screen, if known_
+  int at_ = 0, calm_ = 0, polls_ = 0, shown_ = 0, tries_ = 0;
   uint32_t idle_us_ = 0;
   int64_t next_ = 0, looked_ = 0;
 };
@@ -610,7 +601,9 @@ void machine_task(void *) {
     const int64_t now = sdk::timer::now_us();
     if (now >= next_input) {
       next_input = now + kInputPeriodUs;
-      poll_input();
+      if (!g_program_end.busy()) {
+        poll_input();
+      }
       g_program_end.poll(now);
       if (pglue_powered_off() && !g->ended) {
         sdk::console::print(sdk::console::Level::Info, "PC: powered off");
