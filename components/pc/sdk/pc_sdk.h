@@ -38,10 +38,11 @@ int psdk_fclose(FILE *f);
 // ---------------------------------------------------------------------------
 
 /// The machine of the ini file at `ini_path` (tiny386's format; paths in it
-/// relative to its folder), its RAM and VGA RAM in `memory`: 0, or -1 (-2: too
+/// relative to its folder; start_program: with its [start] program in place of
+/// Windows' desktop, see win_shell.h), its RAM and VGA RAM in `memory`: 0, or -1 (-2: too
 /// little memory) with pglue_error() saying why. width / height: its frame buffer's (the ini's
 /// [display], at most the given ones)
-int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int *height);
+int pglue_init(const char *ini_path, int start_program, void *memory, size_t bytes, int *width, int *height);
 const char *pglue_error(void);
 /// Run the CPU a while (pc_step: 512 instructions, the devices between)
 void pglue_step(void);
@@ -72,6 +73,12 @@ void pglue_key(int keycode, int down);
 void pglue_mouse(int dx, int dy, int dz, int buttons);
 /// Instructions run since the machine started
 long pglue_instructions(void);
+/// Microseconds the CPU was halted since then (wrapping at 32 bits)
+uint32_t pglue_idle_us(void);
+/// The CPU is in real mode: Windows (95) doesn't run, not yet or no more
+int pglue_real_mode(void);
+/// Windows was given the ini's program in place of its desktop
+int pglue_no_desktop(void);
 
 /// bytes of what is left of the scratch block (after the guest's RAM, the VGA's,
 /// the frame buffer and the fast path's blocks; a reserve stays), 64-byte

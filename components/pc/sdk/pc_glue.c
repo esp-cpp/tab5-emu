@@ -9,12 +9,15 @@
 #include "pc.h"
 
 #include "pc_sdk.h"
+#include "win_shell.h"
 
 static PC *glue_pc;
 static uint16_t *glue_fb; // (the frame buffer the VGA draws into: glue_width x glue_height)
 static int glue_width, glue_height;
 static char glue_error[256];
 static char glue_dir[256]; // (the ini's folder: its relative paths are in it)
+static char glue_program[256]; // ([start] program)
+static int glue_no_desktop;    // (it runs in place of Windows' desktop)
 static volatile int glue_drawn;
 
 // ---------------------------------------------------------------------------
@@ -111,6 +114,12 @@ static int glue_ini(void *user, const char *section, const char *name, const cha
   static const char *const files[] = {"bios", "vga_bios", "hda", "hdb", "hdc", "hdd", "cda", "cdb",
                                       "cdc", "cdd", "fda", "fdb", "linuxstart", "kernel", "initrd"};
   char full[512];
+  if (!strcmp(section, "start")) { // (ours, not tiny386's)
+    if (!strcmp(name, "program")) {
+      snprintf(glue_program, sizeof(glue_program), "%s", value);
+    }
+    return 1;
+  }
   if (!strcmp(section, "pc") && value[0] && value[0] != '/') {
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
       if (!strcmp(name, files[i])) {
@@ -135,10 +144,36 @@ static int glue_file_missing(const char *path, const char *mode, const char *wha
 
 void fast_pd_set_size(size_t bytes); // (tiny386's fast/fast_pd.h)
 
-int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int *height) {
+// The ini's program in place of Windows' desktop, or the desktop again (another
+// ini may have the same disk). false: the disk isn't fit to start from
+static int glue_set_program(const char *disk, int start_program) {
+  char why[200];
+  const char *program = start_program && glue_program[0] ? glue_program : NULL;
+  int done = win_shell(disk, program, why, sizeof(why));
+  if (done < 0 && program) {
+    psdk_print(1, "PC: %s: not in place of the desktop: %s", program, why);
+    program = NULL;
+    done = win_shell(disk, NULL, why, sizeof(why));
+  }
+  if (done == -2) {
+    snprintf(glue_error, sizeof(glue_error), "%s: %s", disk, why);
+    return 0;
+  }
+  if (done < 0) {
+    psdk_print(1, "PC: %s: its shell stays as it is: %s", disk, why);
+  } else if (done > 0) {
+    psdk_print(0, "PC: Windows starts %s", program ? program : "its desktop");
+  }
+  glue_no_desktop = done >= 0 && program;
+  return 1;
+}
+
+int pglue_init(const char *ini_path, int start_program, void *memory, size_t bytes, int *width, int *height) {
   static PCConfig conf; // (its strings stay: the machine keeps them)
   memset(&conf, 0, sizeof(conf));
   glue_error[0] = 0;
+  glue_program[0] = 0;
+  glue_no_desktop = 0;
   // (defaults for Windows 95 and its games: a 586 with its FPU, 12 MB; with
   // the pre-decoder's tables in the scratch block too, see below)
   conf.mem_size = 12 * 1024 * 1024;
@@ -212,6 +247,13 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
              conf.vga_mem_size >> 10, conf.width, conf.height, (unsigned)(fb_bytes >> 10), (unsigned)(bytes >> 10));
     return -2;
   }
+  if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0]) {
+    if (!glue_set_program(conf.disks[0], start_program)) {
+      return -1;
+    }
+  } else if (glue_program[0]) {
+    psdk_print(1, "PC: %s: not in place of the desktop: hda is no disk", glue_program);
+  }
   glue_memory = memory;
   glue_memory_size = bytes;
   glue_memory_used = 0;
@@ -234,13 +276,31 @@ int pglue_init(const char *ini_path, void *memory, size_t bytes, int *width, int
 
 static volatile int glue_waited; // (the guest halted since the last frame: it has time)
 
+// the time the CPU was halted, from one step without an instruction to the next
+static uint32_t glue_idle_us, glue_idle_since;
+static int glue_idle;
 void pglue_step(void) {
   const long before = cpui386_get_cycle(glue_pc->cpu);
   pc_step(glue_pc);
   if (cpui386_get_cycle(glue_pc->cpu) == before) {
     glue_waited = 1;
+    const uint32_t now = get_uticks();
+    if (glue_idle) {
+      glue_idle_us += now - glue_idle_since;
+    }
+    glue_idle = 1;
+    glue_idle_since = now;
+  } else {
+    glue_idle = 0;
   }
 }
+uint32_t pglue_idle_us(void) { return glue_idle_us; }
+int pglue_real_mode(void) {
+  CPUI386_State state;
+  cpui386_get_state(glue_pc->cpu, &state);
+  return !(state.cr0 & 1);
+}
+int pglue_no_desktop(void) { return glue_no_desktop; }
 
 void pglue_reset(void) { glue_pc->reset_request = 1; }
 

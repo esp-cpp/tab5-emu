@@ -411,6 +411,191 @@ void release_input() {
 }
 
 // ---------------------------------------------------------------------------
+// the end of a program that ran in place of Windows' desktop (pglue_no_desktop()):
+// Windows stays, with nothing on its screen. Then it is shut down as a person
+// does it, by Ctrl+Alt+Del's "Shut Down", and the game ends when Windows is
+// down. If it doesn't go down, that is tried again, up to 4 times, when its
+// screen is empty as before: a running Windows is never switched off here
+// ---------------------------------------------------------------------------
+
+class ProgramEnd {
+public:
+  void arm() {
+    *this = {};
+    armed_ = pglue_no_desktop() != 0;
+  }
+  /// At Windows' window: the player's buttons are not for it (Start and Select,
+  /// for the pause menu, would close it). But they are for what Windows may ask
+  /// after that
+  bool busy() const { return armed_ && step_ != Step::Watch && step_ != Step::Off; }
+  void poll(int64_t now) {
+    if (!armed_ || now < next_) {
+      return;
+    }
+    switch (step_) {
+    case Step::Watch:
+      if (gone(at_rest(now))) {
+        psdk_print(0, "PC: the program ended: shutting Windows down");
+        release_input();
+        go(Step::Keys, now);
+      }
+      break;
+    case Step::Keys: {
+      static constexpr Key keys[] = {{kCtrl, 1}, {kAlt, 1}, {kDelete, 1}, {kDelete, 0}, {kAlt, 0}, {kCtrl, 0}};
+      if (press(keys, std::size(keys), now)) {
+        go(Step::Window, now + 1000000);
+      }
+      break;
+    }
+    case Step::Window: { // its window ("Close Program") is there, in the middle of the empty screen, and has waited
+                         // for 1.5 s (keys that come sooner may be lost)
+      const bool calm = at_rest(now);
+      calm_ = calm && window() ? calm_ + 1 : 0;
+      if (calm_ == 3) {
+        go(Step::ShutDown, now);
+      } else if (++polls_ == 30) {
+        give_up("it did not answer");
+      }
+      break;
+    }
+    case Step::ShutDown: { // from its list past "End Task" to "Shut Down" (whose letter is another in each language).
+                           // Ctrl and Alt are let go once more: Windows misses that now and then, while it makes
+                           // its window (1 time in 10), and every key after it would be one with Ctrl and Alt
+      static constexpr Key keys[] = {{kAlt, 0}, {kCtrl, 0}, {kTab, 1}, {kTab, 0}, {kTab, 1}, {kTab, 0}, {kSpace, 1}, {kSpace, 0}};
+      if (press(keys, std::size(keys), now)) {
+        go(Step::Off, now);
+      }
+      break;
+    }
+    case Step::Off: // it switches the PC off (the game ends by that), or says that a person may, back in real mode
+      next_ = now + 500000;
+      calm_ = pglue_real_mode() ? calm_ + 1 : 0;
+      polls_++;
+      if (calm_ == 4) {
+        psdk_print(0, "PC: the end: Windows is down");
+        armed_ = false;
+        g->ended = true;
+      } else if (polls_ <= 8 && !window()) {
+        polls_ = 9; // (its window went: it is shutting down)
+      } else if (polls_ == 8) { // (the keys were lost: the window away, for another try)
+        go(Step::Close, now);
+      } else if (polls_ == 128) {
+        give_up("it did not shut down");
+      }
+      break;
+    case Step::Close: {
+      static constexpr Key keys[] = {{kEscape, 1}, {kEscape, 0}};
+      if (press(keys, std::size(keys), now)) {
+        give_up("its window did not take the keys");
+      }
+      break;
+    }
+    }
+  }
+
+private:
+  enum class Step : uint8_t { Watch, Keys, Window, ShutDown, Off, Close };
+  // (Other: a text or a logo, no screen of Windows'; Window: something in the middle of an empty one)
+  enum class Screen : uint8_t { Other, Empty, Window, Pictures };
+  struct Key {
+    uint8_t code, down;
+  };
+  // (Linux's key codes, as pglue_key() takes them)
+  static constexpr uint8_t kEscape = 1, kTab = 15, kCtrl = 29, kAlt = 56, kSpace = 57, kDelete = 111;
+
+  void go(Step step, int64_t when) {
+    step_ = step;
+    next_ = when;
+    at_ = calm_ = polls_ = 0;
+    looked_ = 0;
+  }
+  void give_up(const char *why) {
+    psdk_print(1, "PC: Windows is still running: %s", why);
+    armed_ = ++tries_ < 5;
+    go(Step::Watch, next_); // (only from an empty screen: Ctrl+Alt+Del in its window would restart the PC)
+  }
+  /// Something is in the middle of Windows' empty screen
+  bool window() const {
+    uint16_t colour;
+    return look(colour) == Screen::Window && colour == empty_;
+  }
+  /// Has the program ended? Windows' screen is empty, in its own colour: the
+  /// first one it had, before the program's pictures. And the PC is at rest, for
+  /// 5 s, or 20 s if the program has shown hardly anything (it may only be slow to
+  /// start, or was an error's window). Not for a black one, which programs have
+  /// too, nor with a wallpaper: then it is the player who ends the game
+  bool gone(bool calm) {
+    if (pglue_real_mode()) { // (the PC starts, perhaps again: after an installer)
+      known_ = false;
+      shown_ = calm_ = 0;
+      return false;
+    }
+    uint16_t colour;
+    const Screen screen = look(colour);
+    if (screen == Screen::Empty && colour && !known_) {
+      known_ = true;
+      empty_ = colour;
+    }
+    shown_ += screen != Screen::Empty && (known_ || screen != Screen::Other); // (not Windows' own logo)
+    calm_ = calm && screen == Screen::Empty && known_ && colour == empty_ ? calm_ + 1 : 0;
+    return calm_ >= (shown_ >= 10 ? 10 : 40);
+  }
+  /// One key's change a call; true after the last
+  bool press(const Key *keys, size_t count, int64_t now) {
+    pglue_key(keys[at_].code, keys[at_].down);
+    next_ = now + 40000;
+    return ++at_ == static_cast<int>(count);
+  }
+  /// Asked every half second: was the CPU halted for most of it? (Not after a longer time: the game was paused)
+  bool at_rest(int64_t now) {
+    const uint32_t us = pglue_idle_us();
+    const bool calm = looked_ && now - looked_ < 1000000 && us - idle_us_ > (now - looked_) * 6 / 10;
+    idle_us_ = us;
+    looked_ = now;
+    next_ = now + 500000;
+    return calm;
+  }
+  /// The picture at 1200 places: all of one colour (but for the pointer)?
+  static Screen look(uint16_t &colour) {
+    sdk::sync::critical_enter(&g->pic_lock);
+    const PgluePicture pic = g->pic;
+    sdk::sync::critical_exit(&g->pic_lock);
+    if (!pic.pixels || pic.h < 480) {
+      return Screen::Other;
+    }
+    const auto at = [&pic](int x, int y) {
+      const size_t i = size_t(pic.h * (2 * y + 1) / 60) * pic.pitch + pic.w * (2 * x + 1) / 80;
+      return pic.palette ? pic.palette[static_cast<const uint8_t *>(pic.pixels)[i]]
+                         : static_cast<const uint16_t *>(pic.pixels)[i];
+    };
+    // (two corners: the pointer is in one at most)
+    colour = at(0, 0) == at(39, 0) ? at(0, 0) : at(0, 29);
+    int outside = 0, left = 40, right = -1, top = 30, bottom = -1;
+    for (int y = 0; y < 30; y++) {
+      for (int x = 0; x < 40; x++) {
+        if (at(x, y) != colour) {
+          left = std::min(left, x);
+          right = std::max(right, x);
+          top = std::min(top, y);
+          bottom = std::max(bottom, y);
+          outside += x < 6 || x >= 34 || y < 4 || y >= 26;
+        }
+      }
+    }
+    // (the pointer is 32 pixels at most, a minimized window 160 wide)
+    return right - left < 3 && bottom - top < 3 ? Screen::Empty : outside <= 6 ? Screen::Window : Screen::Pictures;
+  }
+
+  Step step_ = Step::Watch;
+  bool armed_ = false, known_ = false;
+  uint16_t empty_ = 0; // Windows' empty screen, if known_
+  int at_ = 0, calm_ = 0, polls_ = 0, shown_ = 0, tries_ = 0;
+  uint32_t idle_us_ = 0;
+  int64_t next_ = 0, looked_ = 0;
+};
+ProgramEnd g_program_end;
+
+// ---------------------------------------------------------------------------
 // the tasks
 // ---------------------------------------------------------------------------
 
@@ -434,6 +619,7 @@ void machine_task(void *) {
     }
     if (g->reset.exchange(false)) {
       pglue_reset();
+      g_program_end.arm();
     }
     for (int i = 0; i < 4; i++) {
       pglue_step();   // (PC_STEP_COUNT instructions, then the devices)
@@ -441,7 +627,10 @@ void machine_task(void *) {
     const int64_t now = sdk::timer::now_us();
     if (now >= next_input) {
       next_input = now + kInputPeriodUs;
-      poll_input();
+      if (!g_program_end.busy()) {
+        poll_input();
+      }
+      g_program_end.poll(now);
       if (pglue_powered_off() && !g->ended) {
         sdk::console::print(sdk::console::Level::Info, "PC: powered off");
         g->ended = true;
@@ -543,7 +732,7 @@ public:
     g = new State;
     g->ini = game.rom_path;
     int width = kMaxWidth, height = kMaxHeight;
-    if (const int err = pglue_init(game.rom_path, game.scratch, game.scratch_size, &width, &height); err != 0) {
+    if (const int err = pglue_init(game.rom_path, sdk::settings::value(1), game.scratch, game.scratch_size, &width, &height); err != 0) {
       sdk::console::print(sdk::console::Level::Error, "PC: %s", pglue_error());
       cleanup();
       return err == -2 ? sdk::Status::NoMemory : sdk::Status::NotFound;
@@ -561,6 +750,7 @@ public:
     sdk::audio::sample_rate(kRate);
     sdk::input::set_touch_mode(sdk::input::TouchMode::Pointer);
 
+    g_program_end.arm();
     g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0);
     g->video = sdk::task::start("pc_video", video_task, nullptr, 8192, 0, 1);
     g->sound = sdk::task::start("pc_sound", sound_task, nullptr, 4096, 1, 1);
@@ -690,6 +880,16 @@ const sdk::settings::Setting kSettings[] = {
      .step = 1,
      .choices = kBusyChoices,
      .choice_count = 3},
+    // (the ini's [start] program; from the PC's next start on)
+    {.key = "start_program",
+     .label = "Start its program",
+     .kind = sdk::settings::Kind::Toggle,
+     .default_value = 1,
+     .min = 0,
+     .max = 1,
+     .step = 1,
+     .choices = nullptr,
+     .choice_count = 0},
 };
 
 const sdk::CoreInfo s_info = {
@@ -703,9 +903,9 @@ const sdk::CoreInfo s_info = {
     .display_height = 600,
     .core = &s_core,
     .settings = kSettings,
-    .setting_count = 1,
+    .setting_count = 2,
     .scratch_bytes = kScratchBytes,
-    .per_game_settings = 0,
+    .per_game_settings = 1u << 1, // (each PC has its own program, or none)
 };
 
 } // namespace

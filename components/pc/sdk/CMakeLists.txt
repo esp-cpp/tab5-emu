@@ -42,6 +42,7 @@ execute_process(COMMAND git describe --always --dirty --tags WORKING_DIRECTORY "
 emu_sdk_add_core(pc
   VERSION "${version}"
   SOURCES ${machine} "${CMAKE_CURRENT_LIST_DIR}/pc_glue.c" "${CMAKE_CURRENT_LIST_DIR}/pc_core.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/win_shell.c"
   INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/include" "${T}"
   # (as tiny386's ESP32 build: 16-bit frames drawn whole, the FPU, the OPL;
   # BUILD_ESP32: its memory layout, 512 instructions a step)
