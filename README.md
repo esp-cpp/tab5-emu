@@ -470,6 +470,8 @@ height = 600           ;  modes fit), up to 1024x768
 [cpu]
 gen = 5                ; a 586
 fpu = 1
+[start]                ; (optional) a program in place of Windows' desktop
+program = C:\Program Files\Microsoft Games\Golf 3.0\MSGOLF.EXE
 ```
 
 The disk image is plain sectors, 16 heads and 63 sectors a track (504 MB
@@ -483,6 +485,16 @@ VESA driver gives 256 colours (the "VESA ISA Adapter").
 The pause menu's **Picture while busy** says how many frames a second are shown
 while the PC works: 10, 15 or 30. Fewer leave it more speed (15 instead of 30:
 about 2 %; 10: another 4). While it waits for you there are always up to 30.
+
+With a `[start]` program, Windows 95 starts straight into it, without Explorer:
+Golf's menu is there 42 s after the launch instead of some 80, and with more of
+the PC's time and memory for the game. When the program ends, Windows is shut
+down and the launcher comes back. For this the core changes one line on the disk
+image before the PC starts, `shell=` in `C:\WINDOWS\SYSTEM.INI`, and keeps the
+line there was beside it. It puts that back when the pause menu's **Start its
+program** is off, or the `.pc` file names none (from the next start on). So two
+`.pc` files with the same image can be two entries in the launcher, one for the
+game and one for the desktop. The image's first partition must be FAT16.
 
 ### Build
 
