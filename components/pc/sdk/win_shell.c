@@ -99,6 +99,7 @@ static uint32_t next_cluster(Disk *d, uint32_t cluster) {
 /// long or its short name
 static int find(Disk *d, uint32_t cluster, const char *name, size_t n, Entry *e) {
   char full[256] = "";
+  int sum = -1; // (of the short name the long one's parts belong to)
   uint32_t left = cluster ? d->clusters : 1; // (a chain in a circle ends)
   do {
     const uint32_t first = cluster ? cluster_sector(d, cluster) : d->root;
@@ -122,6 +123,7 @@ static int find(Disk *d, uint32_t cluster, const char *name, size_t n, Entry *e)
           const int part = (p[0] & 0x1f) - 1;
           if (p[0] & 0x40) {
             memset(full, 0, sizeof(full));
+            sum = p[13];
           }
           for (int i = 0; i < 13 && part >= 0 && part * 13 + i < 255; i++) {
             const uint32_t c = u16(p + at[i]);
@@ -131,7 +133,9 @@ static int find(Disk *d, uint32_t cluster, const char *name, size_t n, Entry *e)
         }
         if (!(p[11] & 8)) { // (not the disk's own name)
           int k = 0;
+          uint8_t own = 0;
           for (int i = 0; i < 11; i++) {
+            own = (uint8_t)((own << 7 | own >> 1) + p[i]);
             if (i == 8 && p[8] != ' ') {
               e->name83[k++] = '.';
             }
@@ -140,7 +144,7 @@ static int find(Disk *d, uint32_t cluster, const char *name, size_t n, Entry *e)
             }
           }
           e->name83[k] = 0;
-          if ((strlen(full) == n && !strncasecmp(full, name, n)) ||
+          if ((own == sum && strlen(full) == n && !strncasecmp(full, name, n)) ||
               (strlen(e->name83) == n && !strncasecmp(e->name83, name, n))) {
             e->sector = first + s;
             e->offset = o;
@@ -334,11 +338,25 @@ static int edit(Disk *d, char *ini, size_t size, const char *shell83) {
       mark = l;
     }
   }
-  if (!shell || (mark && mark != next_line(shell))) {
-    fail(d, "SYSTEM.INI's shell= was not understood");
+  char line[300], text[640];
+  if (mark && (!shell || mark != next_line(shell))) {
+    // (somebody else changed it: first the line as it was, where the mark is, and no other)
+    const size_t n = line_length(mark);
+    snprintf(text, sizeof(text), "%.*s", (int)(n - strlen(MARK)), mark + strlen(MARK));
+    if (shell && shell > mark) { // (the later one first, so that the other stays where it is)
+      replace(ini, size, shell, (size_t)(next_line(shell) - shell), "");
+    }
+    replace(ini, size, mark, n, text);
+    if (shell && shell < mark) {
+      replace(ini, size, shell, (size_t)(next_line(shell) - shell), "");
+    }
+    const int more = shell83 ? edit(d, ini, size, shell83) : 0;
+    return more < 0 ? -1 : 1;
+  }
+  if (!shell) {
+    fail(d, "SYSTEM.INI has no shell=");
     return -1;
   }
-  char line[300], text[640];
   const size_t old = line_length(shell);
   if (!shell83) {
     if (!mark) {

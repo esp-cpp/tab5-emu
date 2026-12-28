@@ -494,9 +494,9 @@ can't tell: end the game from the pause menu then.) For this the core changes
 one line on the disk image before the PC starts, `shell=` in
 `C:\WINDOWS\SYSTEM.INI`, and keeps the line there was beside it. It puts that
 back when the pause menu's **Start its program** is off, or the `.pc` file names
-none (from the next start on). So two `.pc` files with the same image can be two
-entries in the launcher, one for the game and one for the desktop. The disk must
-be `hda`, its first partition FAT16.
+none (from the next launch on, not at the pause menu's reset). So two `.pc`
+files with the same image can be two entries in the launcher, one for the game
+and one for the desktop. The disk must be `hda`, its first partition FAT16.
 
 ### Build
 

@@ -414,8 +414,8 @@ void release_input() {
 // the end of a program that ran in place of Windows' desktop (pglue_no_desktop()):
 // Windows stays, with nothing on its screen. Then it is shut down as a person
 // does it, by Ctrl+Alt+Del's "Shut Down", and the game ends when Windows is
-// down. If it doesn't go down, that is tried again, twice, when its screen is
-// empty as before, and no more: a running Windows is never switched off here
+// down. If it doesn't go down, that is tried again, up to 4 times, when its
+// screen is empty as before: a running Windows is never switched off here
 // ---------------------------------------------------------------------------
 
 class ProgramEnd {
@@ -424,9 +424,10 @@ public:
     *this = {};
     armed_ = pglue_no_desktop() != 0;
   }
-  /// Shutting down: the player's buttons are not for Windows then (Start and
-  /// Select, for the pause menu, would close its window)
-  bool busy() const { return armed_ && step_ != Step::Watch; }
+  /// At Windows' window: the player's buttons are not for it (Start and Select,
+  /// for the pause menu, would close it). But they are for what Windows may ask
+  /// after that
+  bool busy() const { return armed_ && step_ != Step::Watch && step_ != Step::Off; }
   void poll(int64_t now) {
     if (!armed_ || now < next_) {
       return;
@@ -446,18 +447,21 @@ public:
       }
       break;
     }
-    case Step::Window: { // its window ("Close Program") is there, in the middle of the empty screen, and waits
-      uint16_t colour;
+    case Step::Window: { // its window ("Close Program") is there, in the middle of the empty screen, and has waited
+                         // for 1.5 s (keys that come sooner may be lost)
       const bool calm = at_rest(now);
-      if (calm && look(colour) == Screen::Window && colour == empty_) {
+      calm_ = calm && window() ? calm_ + 1 : 0;
+      if (calm_ == 3) {
         go(Step::ShutDown, now);
-      } else if (++polls_ == 24) {
+      } else if (++polls_ == 30) {
         give_up("it did not answer");
       }
       break;
     }
-    case Step::ShutDown: { // from its list past "End Task" to "Shut Down" (whose letter is another in each language)
-      static constexpr Key keys[] = {{kTab, 1}, {kTab, 0}, {kTab, 1}, {kTab, 0}, {kSpace, 1}, {kSpace, 0}};
+    case Step::ShutDown: { // from its list past "End Task" to "Shut Down" (whose letter is another in each language).
+                           // Ctrl and Alt are let go once more: Windows misses that now and then, while it makes
+                           // its window (1 time in 10), and every key after it would be one with Ctrl and Alt
+      static constexpr Key keys[] = {{kAlt, 0}, {kCtrl, 0}, {kTab, 1}, {kTab, 0}, {kTab, 1}, {kTab, 0}, {kSpace, 1}, {kSpace, 0}};
       if (press(keys, std::size(keys), now)) {
         go(Step::Off, now);
       }
@@ -466,26 +470,38 @@ public:
     case Step::Off: // it switches the PC off (the game ends by that), or says that a person may, back in real mode
       next_ = now + 500000;
       calm_ = pglue_real_mode() ? calm_ + 1 : 0;
+      polls_++;
       if (calm_ == 4) {
         psdk_print(0, "PC: the end: Windows is down");
         armed_ = false;
         g->ended = true;
-      } else if (++polls_ == 120) {
+      } else if (polls_ <= 8 && !window()) {
+        polls_ = 9; // (its window went: it is shutting down)
+      } else if (polls_ == 8) { // (the keys were lost: the window away, for another try)
+        go(Step::Close, now);
+      } else if (polls_ == 128) {
         give_up("it did not shut down");
       }
       break;
+    case Step::Close: {
+      static constexpr Key keys[] = {{kEscape, 1}, {kEscape, 0}};
+      if (press(keys, std::size(keys), now)) {
+        give_up("its window did not take the keys");
+      }
+      break;
+    }
     }
   }
 
 private:
-  enum class Step : uint8_t { Watch, Keys, Window, ShutDown, Off };
+  enum class Step : uint8_t { Watch, Keys, Window, ShutDown, Off, Close };
   // (Other: a text or a logo, no screen of Windows'; Window: something in the middle of an empty one)
   enum class Screen : uint8_t { Other, Empty, Window, Pictures };
   struct Key {
     uint8_t code, down;
   };
   // (Linux's key codes, as pglue_key() takes them)
-  static constexpr uint8_t kTab = 15, kCtrl = 29, kAlt = 56, kSpace = 57, kDelete = 111;
+  static constexpr uint8_t kEscape = 1, kTab = 15, kCtrl = 29, kAlt = 56, kSpace = 57, kDelete = 111;
 
   void go(Step step, int64_t when) {
     step_ = step;
@@ -495,8 +511,13 @@ private:
   }
   void give_up(const char *why) {
     psdk_print(1, "PC: Windows is still running: %s", why);
-    armed_ = ++tries_ < 3;
+    armed_ = ++tries_ < 5;
     go(Step::Watch, next_); // (only from an empty screen: Ctrl+Alt+Del in its window would restart the PC)
+  }
+  /// Something is in the middle of Windows' empty screen
+  bool window() const {
+    uint16_t colour;
+    return look(colour) == Screen::Window && colour == empty_;
   }
   /// Has the program ended? Windows' screen is empty, in its own colour: the
   /// first one it had, before the program's pictures. And the PC is at rest, for
@@ -515,7 +536,7 @@ private:
       known_ = true;
       empty_ = colour;
     }
-    shown_ += screen == Screen::Window || screen == Screen::Pictures;
+    shown_ += screen != Screen::Empty && (known_ || screen != Screen::Other); // (not Windows' own logo)
     calm_ = calm && screen == Screen::Empty && known_ && colour == empty_ ? calm_ + 1 : 0;
     return calm_ >= (shown_ >= 10 ? 10 : 40);
   }
@@ -549,15 +570,20 @@ private:
     };
     // (two corners: the pointer is in one at most)
     colour = at(0, 0) == at(39, 0) ? at(0, 0) : at(0, 29);
-    int others = 0, outside = 0;
+    int outside = 0, left = 40, right = -1, top = 30, bottom = -1;
     for (int y = 0; y < 30; y++) {
       for (int x = 0; x < 40; x++) {
-        const bool other = at(x, y) != colour;
-        others += other;
-        outside += other && (x < 6 || x >= 34 || y < 4 || y >= 26);
+        if (at(x, y) != colour) {
+          left = std::min(left, x);
+          right = std::max(right, x);
+          top = std::min(top, y);
+          bottom = std::max(bottom, y);
+          outside += x < 6 || x >= 34 || y < 4 || y >= 26;
+        }
       }
     }
-    return others <= 6 ? Screen::Empty : outside <= 6 ? Screen::Window : Screen::Pictures;
+    // (the pointer is 32 pixels at most, a minimized window 160 wide)
+    return right - left < 3 && bottom - top < 3 ? Screen::Empty : outside <= 6 ? Screen::Window : Screen::Pictures;
   }
 
   Step step_ = Step::Watch;
