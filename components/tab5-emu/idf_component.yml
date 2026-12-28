@@ -14,7 +14,9 @@ dependencies:
   # (esp-cpp/espp#931; with charging following the bay, a pack pulled mid-
   # charge is seen as gone) and the ST7123's level-triggered touch interrupt,
   # one read per report (esp-cpp/espp#933; touch recovers from a failed read)
-  espp/m5stack-tab5: '>=1.5.1'
+  # >= 1.6.1: allows CONFIG_LCD_DSI_ISR_CACHE_SAFE (esp-cpp/espp#1049), see
+  # sdkconfig.defaults
+  espp/m5stack-tab5: '>=1.6.1'
   espp/touch: '>=1.5.1'
   espp/st7123touch: '>=1.5.1'
   espp/event_manager: '>=1.5.1'
