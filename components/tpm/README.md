@@ -141,8 +141,10 @@ pause menu (3.8 MB each; save 1 s, load 0.4 s).
 - The pause menu pauses the game at its next loop back-edge. Save states
   hold guest RAM, VRAM, the SPU, the CPU / GTE / hardware state and the
   runtime's live statics, and load only into the build of the core that
-  wrote them (the memory card is for keeping progress across updates);
-  without room for the game's arena (a scratch block too small, and no
+  wrote them (the memory card is for keeping progress across updates). A
+  firmware update usually leaves them usable: the game's arena is at a full
+  megabyte, which moves only when the firmware's own memory grows past one.
+  Without room for the game's arena (a scratch block too small, and no
   PSRAM block that big) the game still runs, without save states.
 
 Where the time goes: the drawing on CPU 1 is the limit in most levels, and the
