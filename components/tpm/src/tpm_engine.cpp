@@ -125,6 +125,9 @@ std::atomic<uint32_t> g_ring_w{0}, g_ring_r{0};
 // address, so it is the same block every launch and every boot, and no other
 // game can cut it up: SNES loads its ROM there and Jedi Knight borrows it,
 // both only when this one gave it back); otherwise a heap block.
+// In the ROM arena it is at a full MB, if there is room: where that arena starts
+// depends on the firmware's own size, so that most firmware updates leave the
+// block where it was, and the save states usable (as in the MGS port).
 //
 // The stack is the block's first STACK bytes. Its lowest ALT bytes above the
 // canary are where the game thread waits while a state is put back over the
@@ -138,6 +141,7 @@ constexpr uint32_t STACK = 32 * 1024;
 constexpr uint32_t ALT_LO = 1024, ALT_HI = 6 * 1024, GAME_TOP = STACK - 1024;
 constexpr size_t GUEST_RAM = 2 * 1024 * 1024;
 constexpr size_t ARENA_ALIGN = 128; // a PSRAM cache line (L2): VRAM on one for the PPA's fills
+constexpr size_t STATE_ALIGN = 1024 * 1024; // the block's start, in the ROM arena
 uint8_t *g_arena{nullptr};
 bool g_arena_lent{false}; // the HAL's ROM arena: never freed here
 size_t g_arena_size{0}, g_arena_used{0};
@@ -160,12 +164,14 @@ bool acquire_arena() {
     g_arena_lent = false;
   }
   if (!g_arena) {
-    auto *lent = Tab5Emu::get().rom_arena(total + ARENA_ALIGN);
-    if (lent) {
-      g_arena = reinterpret_cast<uint8_t *>((reinterpret_cast<uintptr_t>(lent) + ARENA_ALIGN - 1) & ~(ARENA_ALIGN - 1));
-      g_arena_lent = true;
-      g_arena_size = total;
-      logger.info("arena: {} KB at {} (the ROM arena)", total / 1024, fmt::ptr(g_arena));
+    for (const uintptr_t align : {uintptr_t{STATE_ALIGN}, uintptr_t{ARENA_ALIGN}}) {
+      if (auto *lent = Tab5Emu::get().rom_arena(total + align)) {
+        g_arena = reinterpret_cast<uint8_t *>((reinterpret_cast<uintptr_t>(lent) + align - 1) & ~(align - 1));
+        g_arena_lent = true;
+        g_arena_size = total;
+        logger.info("arena: {} KB at {} (the ROM arena)", total / 1024, fmt::ptr(g_arena));
+        break;
+      }
     }
   }
   if (!g_arena) {
@@ -1483,8 +1489,7 @@ bool load_state(const std::string &path) {
   }
   if (h.arena != reinterpret_cast<uint32_t>(g_arena) || h.arena_size != g_arena_size ||
       h.arena_used != g_arena_used) {
-    return refuse("the game's memory sits elsewhere in this session (another game ran first?): "
-                  "launch the game first after a restart to load it");
+    return refuse("the game's memory is at another address than when it was written (by another firmware?)");
   }
   auto *const stack_lo = reinterpret_cast<uint8_t *>(h.stack_lo);
   if (h.bss != reinterpret_cast<uint32_t>(_tpm_bss_start) || h.data != reinterpret_cast<uint32_t>(_tpm_data_start) ||
