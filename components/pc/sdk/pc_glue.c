@@ -252,6 +252,8 @@ static uint32_t glue_last_frame_us;
 // the picture pglue_vga_step() drew last: the guest's alone (its mode's size), not the frame buffer around it
 static PgluePicture glue_pic;
 static volatile uint32_t glue_busy_us = 1000000 / 15;
+static volatile uint32_t glue_button_us; // when a mouse button went down or up last (0: never)
+#define GLUE_PLAYING_US 5000000
 void fast_lfb_rearm(void); // (tiny386's fast/fast.h)
 
 int pglue_vga_step(void) {
@@ -263,8 +265,10 @@ int pglue_vga_step(void) {
     return 0;
   }
   // (the display's part of the memory and its caches is the guest's loss: Golf, 640x480 in 256 colours, was 1 %
-  // slower with 10 frames a second, 6 % with 15, 8 % with 30)
-  if (glue_pic.w * glue_pic.h >= 640 * 480 && since < (glue_waited ? 33000 : glue_busy_us)) {
+  // slower with 10 frames a second, 6 % with 15, 8 % with 30. But for some seconds after a button it is 30: what then
+  // moves is watched, and timed by hand, such as Golf's swing, whose golfer has some 20 poses a second)
+  const int playing = glue_button_us && now - glue_button_us < GLUE_PLAYING_US;
+  if (glue_pic.w * glue_pic.h >= 640 * 480 && since < (glue_waited || playing ? 33000 : glue_busy_us)) {
     return 0;
   }
   glue_waited = 0;
@@ -304,7 +308,14 @@ void pglue_audio(int16_t *stereo, int frames) {
 
 void pglue_key(int keycode, int down) { ps2_put_keycode(glue_pc->kbd, down, keycode); }
 
-void pglue_mouse(int dx, int dy, int dz, int buttons) { ps2_mouse_event(glue_pc->mouse, dx, dy, dz, buttons); }
+void pglue_mouse(int dx, int dy, int dz, int buttons) {
+  static int last;
+  if (buttons != last) {
+    last = buttons;
+    glue_button_us = get_uticks() | 1;
+  }
+  ps2_mouse_event(glue_pc->mouse, dx, dy, dz, buttons);
+}
 
 long pglue_instructions(void) { return cpui386_get_cycle(glue_pc->cpu); }
 
