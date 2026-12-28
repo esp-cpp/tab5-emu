@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 // A disk image's first FAT16 partition, as DOS and Windows 95 make them. Only
 // what is needed here: names looked up (long ones too), a small file read, and
@@ -45,7 +46,7 @@ static int read_at(Disk *d, uint32_t sector, void *to, uint32_t count) {
 }
 static int write_at(Disk *d, uint32_t sector, const void *from, uint32_t count) {
   return (fseek(d->f, (long)sector * SECTOR, SEEK_SET) == 0 && fwrite(from, SECTOR, count, d->f) == count &&
-          fflush(d->f) == 0) ||
+          fflush(d->f) == 0 && fsync(fileno(d->f)) == 0) ||
          fail(d, "the disk image can't be written");
 }
 
@@ -215,6 +216,76 @@ static uint32_t room(Disk *d, const Entry *e) {
   return bytes;
 }
 
+// What the text was, beside the image while it is being changed: a start after
+// one that did not get to its end (the power went) puts it back
+typedef struct {
+  char magic[8];
+  uint32_t sector, offset, cluster, size;
+} Undo;
+static const char kUndo[8] = "PCSHELL";
+
+static int undo_path(const char *image, char *path, size_t size) {
+  return snprintf(path, size, "%s.undo", image) < (int)size;
+}
+static uint32_t whole_sectors(uint32_t bytes) { return (bytes + SECTOR - 1) / SECTOR * SECTOR; }
+static int set_size(Disk *d, const Entry *e, uint32_t size) {
+  uint8_t b[SECTOR];
+  if (!read_at(d, e->sector, b, 1)) {
+    return 0;
+  }
+  for (int i = 0; i < 4; i++) {
+    b[e->offset + 28 + i] = (uint8_t)(size >> 8 * i);
+  }
+  return write_at(d, e->sector, b, 1);
+}
+/// text: the file's sectors as they are
+static int keep_undo(Disk *d, const char *image, const Entry *e, const char *text) {
+  char path[300];
+  Undo u = {.sector = e->sector, .offset = e->offset, .cluster = e->cluster, .size = e->size};
+  memcpy(u.magic, kUndo, sizeof(u.magic));
+  FILE *f = undo_path(image, path, sizeof(path)) ? fopen(path, "wb") : NULL;
+  int ok = f && fwrite(&u, sizeof(u), 1, f) == 1 && fwrite(text, whole_sectors(e->size), 1, f) == 1;
+  if (f && fclose(f) != 0) {
+    ok = 0;
+  }
+  return ok || fail(d, "no room on the card for a copy of SYSTEM.INI");
+}
+static void drop_undo(const char *image) {
+  char path[300];
+  if (undo_path(image, path, sizeof(path))) {
+    remove(path);
+  }
+}
+/// false: there is one, and it could not be put back
+static int recover(Disk *d, const char *image, char *text) {
+  char path[300];
+  Undo u;
+  FILE *f = undo_path(image, path, sizeof(path)) ? fopen(path, "rb") : NULL;
+  if (!f) {
+    return 1;
+  }
+  // (one that isn't whole: the image was not touched yet)
+  const int whole = fread(&u, sizeof(u), 1, f) == 1 && !memcmp(u.magic, kUndo, sizeof(u.magic)) && u.size &&
+                    u.size <= MOST_INI && u.offset < SECTOR && u.sector >= d->root &&
+                    u.sector < cluster_sector(d, d->clusters + 2) && fread(text, whole_sectors(u.size), 1, f) == 1;
+  fclose(f);
+  uint8_t b[SECTOR];
+  if (whole) {
+    if (!read_at(d, u.sector, b, 1)) {
+      return 0;
+    }
+    // (only to the same file of the same disk)
+    if (!memcmp(b + u.offset, "SYSTEM  INI", 11) && u16(b + u.offset + 26) == u.cluster) {
+      const Entry e = {.sector = u.sector, .offset = u.offset, .cluster = u.cluster, .size = u.size};
+      if (!file_io(d, &e, text, u.size, 1) || !set_size(d, &e, u.size)) {
+        return 0;
+      }
+    }
+  }
+  remove(path);
+  return 1;
+}
+
 /// A line of the text from `at` on (its length without the line's end)
 static size_t line_length(const char *at) { return strcspn(at, "\r\n"); }
 static char *next_line(char *at) {
@@ -234,6 +305,16 @@ static int replace(char *all, size_t size, char *from, size_t old, const char *t
   return 1;
 }
 
+/// Is it a line "shell = ..."?
+static int is_shell(const char *l) {
+  l += strspn(l, " \t");
+  if (strncasecmp(l, "shell", 5) != 0) {
+    return 0;
+  }
+  l += 5;
+  return l[strspn(l, " \t")] == '=';
+}
+
 /// [boot]'s shell= line in `ini`: `shell83`, or the one before it again (NULL).
 /// 1 changed, 0 nothing to do, -1 with d->why
 static int edit(Disk *d, char *ini, size_t size, const char *shell83) {
@@ -243,7 +324,7 @@ static int edit(Disk *d, char *ini, size_t size, const char *shell83) {
     const size_t n = line_length(l);
     if (*l == '[') {
       boot = n >= 6 && !strncasecmp(l, "[boot]", 6);
-    } else if (boot && !strncasecmp(l, "shell=", 6)) {
+    } else if (boot && is_shell(l)) {
       if (shell) {
         fail(d, "SYSTEM.INI has two shells");
         return -1;
@@ -295,37 +376,51 @@ int win_shell(const char *image, const char *program, char *why, size_t why_size
   char *ini = malloc(MOST_INI + 1);
   if (!d.f || !ini) {
     fail(&d, d.f ? "no memory" : "the disk image can't be opened");
-  } else if (open_disk(&d) && (!program || find_path(&d, program, &e, shell83, sizeof(shell83))) &&
-             find_path(&d, "C:\\WINDOWS\\SYSTEM.INI", &e, where, sizeof(where))) {
+  } else if (!open_disk(&d)) {
+    result = program ? -1 : 0; // (no Windows of this kind: no program in its place either)
+  } else if (!recover(&d, image, ini)) {
+    fail(&d, "SYSTEM.INI, half changed, could not be put back");
+    result = -2;
+  } else if (program && !find_path(&d, program, &e, shell83, sizeof(shell83))) {
+    result = -1;
+  } else if (!find_path(&d, "C:\\WINDOWS\\SYSTEM.INI", &e, where, sizeof(where))) {
+    result = program ? -1 : 0;
+  } else {
     const uint32_t most = room(&d, &e);
     if (!e.size || e.size > most || most > MOST_INI) {
       fail(&d, "SYSTEM.INI is empty or too long");
-    } else if (memset(ini, 0, MOST_INI + 1), file_io(&d, &e, ini, e.size, 0)) {
+    } else if (file_io(&d, &e, ini, e.size, 0)) {
+      // (as it is in its sectors, for the undo; then the text alone)
+      char *const was = malloc(whole_sectors(e.size));
+      if (was) {
+        memcpy(was, ini, whole_sectors(e.size));
+      }
       memset(ini + e.size, 0, MOST_INI + 1 - e.size);
-      if (strlen(ini) != e.size) {
+      if (!was) {
+        fail(&d, "no memory");
+      } else if (strlen(ini) != e.size) {
         fail(&d, "SYSTEM.INI is not a text");
       } else {
         result = edit(&d, ini, most, program ? shell83 : NULL);
       }
       if (result > 0) {
-        // the text, then its length in the directory
         const uint32_t size = (uint32_t)strlen(ini);
-        uint8_t b[SECTOR];
-        if (file_io(&d, &e, ini, size > e.size ? size : e.size, 1) && read_at(&d, e.sector, b, 1)) {
-          for (int i = 0; i < 4; i++) {
-            b[e.offset + 28 + i] = (uint8_t)(size >> 8 * i);
-          }
-          result = write_at(&d, e.sector, b, 1) ? 1 : -1;
-        } else {
+        memset(ini + size, 0, MOST_INI + 1 - size);
+        if (!keep_undo(&d, image, &e, was)) {
+          drop_undo(image);
           result = -1;
+        } else if (file_io(&d, &e, ini, size > e.size ? size : e.size, 1) && set_size(&d, &e, size)) {
+          drop_undo(image);
+        } else {
+          result = -2; // (the undo stays, for the next call)
         }
       }
+      free(was);
     }
   }
   free(ini);
-  if (d.f && fclose(d.f) != 0 && result > 0) {
-    fail(&d, "the disk image can't be written");
-    result = -1;
+  if (d.f) {
+    fclose(d.f);
   }
   return result;
 }

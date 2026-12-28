@@ -144,6 +144,30 @@ static int glue_file_missing(const char *path, const char *mode, const char *wha
 
 void fast_pd_set_size(size_t bytes); // (tiny386's fast/fast_pd.h)
 
+// The ini's program in place of Windows' desktop, or the desktop again (another
+// ini may have the same disk). false: the disk isn't fit to start from
+static int glue_set_program(const char *disk, int start_program) {
+  char why[200];
+  const char *program = start_program && glue_program[0] ? glue_program : NULL;
+  int done = win_shell(disk, program, why, sizeof(why));
+  if (done < 0 && program) {
+    psdk_print(1, "PC: %s: not in place of the desktop: %s", program, why);
+    program = NULL;
+    done = win_shell(disk, NULL, why, sizeof(why));
+  }
+  if (done == -2) {
+    snprintf(glue_error, sizeof(glue_error), "%s: %s", disk, why);
+    return 0;
+  }
+  if (done < 0) {
+    psdk_print(1, "PC: %s: its shell stays as it is: %s", disk, why);
+  } else if (done > 0) {
+    psdk_print(0, "PC: Windows starts %s", program ? program : "its desktop");
+  }
+  glue_no_desktop = done >= 0 && program;
+  return 1;
+}
+
 int pglue_init(const char *ini_path, int start_program, void *memory, size_t bytes, int *width, int *height) {
   static PCConfig conf; // (its strings stay: the machine keeps them)
   memset(&conf, 0, sizeof(conf));
@@ -192,21 +216,6 @@ int pglue_init(const char *ini_path, int start_program, void *memory, size_t byt
       return -1;
     }
   }
-  // the ini's program in place of Windows' desktop, or the desktop again (another ini may have the same disk)
-  if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0]) {
-    char why[200];
-    const char *program = start_program && glue_program[0] ? glue_program : NULL;
-    int done = win_shell(conf.disks[0], program, why, sizeof(why));
-    if (done < 0 && program) {
-      psdk_print(1, "PC: %s: not in place of the desktop: %s", program, why);
-      program = NULL;
-      done = win_shell(conf.disks[0], NULL, why, sizeof(why));
-    }
-    if (done > 0) {
-      psdk_print(0, "PC: Windows starts %s", program ? program : "its desktop");
-    }
-    glue_no_desktop = done >= 0 && program;
-  }
   if (conf.width > *width || conf.height > *height || conf.width < 640 || conf.height < 400) {
     snprintf(glue_error, sizeof(glue_error), "[display] %dx%d: from 640x400 to %dx%d", conf.width, conf.height,
              *width, *height);
@@ -237,6 +246,9 @@ int pglue_init(const char *ini_path, int start_program, void *memory, size_t byt
              "mem_size %ldK, vga_mem_size %ldK and the %dx%d screen's %uK: at most %uK together", conf.mem_size >> 10,
              conf.vga_mem_size >> 10, conf.width, conf.height, (unsigned)(fb_bytes >> 10), (unsigned)(bytes >> 10));
     return -2;
+  }
+  if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0] && !glue_set_program(conf.disks[0], start_program)) {
+    return -1;
   }
   glue_memory = memory;
   glue_memory_size = bytes;

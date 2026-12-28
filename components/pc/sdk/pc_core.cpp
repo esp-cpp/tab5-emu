@@ -413,7 +413,9 @@ void release_input() {
 // ---------------------------------------------------------------------------
 // the end of a program that ran in place of Windows' desktop (pglue_no_desktop()):
 // Windows stays, with nothing on its screen. Then it is shut down as a person
-// does it, by Ctrl+Alt+Del's "Shut Down", and the game ends
+// does it, by Ctrl+Alt+Del's "Shut Down", and the game ends when Windows is
+// down. If it doesn't go down, nothing more is done: a running Windows is never
+// switched off here
 // ---------------------------------------------------------------------------
 
 class ProgramEnd {
@@ -427,27 +429,12 @@ public:
       return;
     }
     switch (step_) {
-    case Step::Watch: {
-      const bool calm = at_rest(now);
-      uint16_t colour;
-      const Screen screen = look(colour);
-      if (screen == Screen::Other) {
-        calm_ = 0;
-      } else if (screen == Screen::Pictures) {
-        calm_ = 0;
-        shown_++;
-      } else if (shown_ < 10) { // (Windows' own, before the program's pictures: 5 s of them)
-        empty_ = colour;
-      } else if (calm && colour == empty_) {
-        if (++calm_ == 6) {
-          psdk_print(0, "PC: the program ended: shutting Windows down");
-          go(Step::Keys, now);
-        }
-      } else {
-        calm_ = 0;
+    case Step::Watch:
+      if (gone(at_rest(now))) {
+        psdk_print(0, "PC: the program ended: shutting Windows down");
+        go(Step::Keys, now);
       }
       break;
-    }
     case Step::Keys: {
       static constexpr Key keys[] = {{kCtrl, 1}, {kAlt, 1}, {kDelete, 1}, {kDelete, 0}, {kAlt, 0}, {kCtrl, 0}};
       if (press(keys, std::size(keys), now)) {
@@ -460,13 +447,13 @@ public:
       const bool calm = at_rest(now);
       if (calm && look(colour) == Screen::Pictures) {
         go(Step::ShutDown, now);
-      } else if (now - began_ > 12000000) {
-        end("it did not answer");
+      } else if (++polls_ == 24) {
+        give_up("it did not answer");
       }
       break;
     }
-    case Step::ShutDown: {
-      static constexpr Key keys[] = {{kAlt, 1}, {kS, 1}, {kS, 0}, {kAlt, 0}};
+    case Step::ShutDown: { // from its list past "End Task" to "Shut Down" (whose letter is another in each language)
+      static constexpr Key keys[] = {{kTab, 1}, {kTab, 0}, {kTab, 1}, {kTab, 0}, {kSpace, 1}, {kSpace, 0}};
       if (press(keys, std::size(keys), now)) {
         go(Step::Off, now);
       }
@@ -478,9 +465,11 @@ public:
       const bool calm = at_rest(now);
       calm_ = text() || (calm && look(colour) == Screen::Other) ? calm_ + 1 : 0;
       if (calm_ == 4) {
-        end("Windows is down");
-      } else if (now - began_ > 60000000) {
-        end("Windows did not shut down");
+        psdk_print(0, "PC: the end: Windows is down");
+        armed_ = false;
+        g->ended = true;
+      } else if (++polls_ == 120) {
+        give_up("Windows did not shut down");
       }
       break;
     }
@@ -494,19 +483,43 @@ private:
     uint8_t code, down;
   };
   // (Linux's key codes, as pglue_key() takes them)
-  static constexpr uint8_t kCtrl = 29, kS = 31, kAlt = 56, kDelete = 111;
+  static constexpr uint8_t kTab = 15, kCtrl = 29, kAlt = 56, kSpace = 57, kDelete = 111;
 
   void go(Step step, int64_t when) {
     step_ = step;
-    began_ = next_ = when;
-    at_ = 0;
-    calm_ = 0;
+    next_ = when;
+    at_ = calm_ = polls_ = 0;
     looked_ = 0;
   }
-  void end(const char *why) {
-    psdk_print(0, "PC: the end: %s", why);
+  void give_up(const char *why) {
+    psdk_print(1, "PC: Windows is still running: %s", why);
     armed_ = false;
-    g->ended = true;
+  }
+  /// Has the program ended? The screen is as it was before the program's first
+  /// pictures, and the PC at rest, for 5 s. For 20 s if that says less: a black
+  /// screen, which programs have too, or one that showed hardly anything (an
+  /// error in a window, soon closed)
+  bool gone(bool calm) {
+    uint16_t colour;
+    const Screen screen = look(colour);
+    if (text()) { // (the PC starts, again perhaps: an installer's end)
+      shown_ = calm_ = 0;
+      known_ = false;
+      return false;
+    }
+    if (screen != Screen::Empty) {
+      shown_ += screen == Screen::Pictures;
+      calm_ = 0;
+      return false;
+    }
+    const bool started = shown_ >= 10; // (5 s of pictures)
+    if (!started && (!known_ || colour != empty_)) {
+      empty_ = colour;
+      known_ = true;
+      calm_ = 0;
+    }
+    calm_ = calm && known_ && colour == empty_ ? calm_ + 1 : 0;
+    return calm_ >= (started && colour ? 10 : 40);
   }
   /// One key's change a call; true after the last
   bool press(const Key *keys, size_t count, int64_t now) {
@@ -514,10 +527,10 @@ private:
     next_ = now + 40000;
     return ++at_ == static_cast<int>(count);
   }
-  /// Asked every half second: was the CPU halted for most of it?
+  /// Asked every half second: was the CPU halted for most of it? (Not after a longer time: the game was paused)
   bool at_rest(int64_t now) {
     const uint32_t us = pglue_idle_us();
-    const bool calm = looked_ && us - idle_us_ > (now - looked_) * 6 / 10;
+    const bool calm = looked_ && now - looked_ < 1000000 && us - idle_us_ > (now - looked_) * 6 / 10;
     idle_us_ = us;
     looked_ = now;
     next_ = now + 500000;
@@ -557,11 +570,11 @@ private:
   }
 
   Step step_ = Step::Watch;
-  bool armed_ = false;
-  uint16_t empty_ = 0;
-  int at_ = 0, calm_ = 0, shown_ = 0;
+  bool armed_ = false, known_ = false;
+  uint16_t empty_ = 0; // the empty screen's colour, if known_
+  int at_ = 0, calm_ = 0, polls_ = 0, shown_ = 0;
   uint32_t idle_us_ = 0;
-  int64_t next_ = 0, began_ = 0, looked_ = 0;
+  int64_t next_ = 0, looked_ = 0;
 };
 ProgramEnd g_program_end;
 
