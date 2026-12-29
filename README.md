@@ -45,7 +45,8 @@
 - 🎮 **One firmware, every system**: NES, Super Nintendo,
   Game Boy / Color, Game Boy Advance, Master System, Game Gear, Genesis,
   Sega 32X, MSX, PICO-8, Doom, Dark Forces, ScummVM (Star Trek: 25th
-  Anniversary, Myst, Rebel Assault I and II), plus the native ports below.
+  Anniversary, Myst, Rebel Assault I and II, Monkey Island 1 and 2, Fate of
+  Atlantis), plus the native ports below.
   Each game picks its core from the ROM's
   file type, and games start from the launcher without a reboot.
 - 🧠 **Native PlayStation and PC games**: Metal Gear Solid and The Phantom
@@ -90,6 +91,7 @@
 | Star Wars: Jedi Knight – Mysteries of the Sith (PC) | OpenJKDF2 (its MotS mode), native ² | every level loads and plays, with sound, music and cutscenes |
 | Quake (PC) | [quakegeneric](https://github.com/esp-cpp/quakegeneric) (WinQuake, software rendered), native ² | ~20 fps at 512x288 (10–18 in the biggest maps); the 1996 or 2021 release's data, the mission packs and Dimension of the Past; the CD's music; touch sticks, gamepad, keyboard and mouse |
 | PC: Windows 95, Microsoft Golf 3.0 | [tiny386](https://github.com/esp-cpp/tiny386) (a 586 with its FPU, SB16, VGA), with an x86 → RISC-V recompiler ² | Windows 95 boots to its desktop in 30 s. Golf can be played: the first hole is there about 55 s after Quick Start, and a shot takes 15 to 20 s until its result, and 7 more until the next. The swing begins 1.3 s after the button |
+| PC: SimCity 2000 Special Edition (DOS, Windows 95), Treasure Cove! (DOS) | tiny386, as above ² | The DOS version's menu is there after 33 s, the Windows version's (with `[start]`) after about 115 s, its intro film included. Both can be played: about 11 frames a second while the pointer moves. Treasure Cove! is at its title in under 9 s |
 | Super Nintendo | snes9x2005 ² | full speed (SuperFX games: ~30 fps) |
 | Game Boy Advance | gpSP ² | close to full speed; heavy scenes drop a few frames |
 | Genesis / Mega Drive | gwenesis ¹ ² | full speed |
@@ -103,6 +105,7 @@
 | Dark Forces | The Force Engine ¹ ² | ~50 fps in the first level |
 | Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) ² | intro, bridge, briefings, saves |
 | Myst (the original, Windows CD) | ScummVM (mohawk engine) ² | intro and movies, point and click by touch |
+| Monkey Island 1 and 2, Indiana Jones and the Fate of Atlantis (DOS, with speech) | ScummVM (scumm engine, v5) ² | 10 to 15 fps, the pace the games ask for; point and click by touch or pad, save states |
 | Star Wars: Rebel Assault (DOS CD) | ScummVM (scumm engine, v7) ² | ~15 fps with sound; the pad steers and fires |
 | Star Wars: Rebel Assault II (DOS CDs) | ScummVM (scumm engine, v7) ² | 640x400 at ~14 fps with sound; the pilot's name typed with the pad |
 
@@ -405,6 +408,9 @@ runs the firmware as it comes.
     rebel1.scummvm
   rebel2/                     # Rebel Assault II: both CDs' files in one folder,
     rebel2.scummvm            # plus a marker
+  monkey1/ monkey2/ atlantis/ # Monkey Island 1 and 2, Fate of Atlantis: the .000 and
+    monkey2.scummvm           # .001 files, the speech as .SOU (the core has no Ogg
+                              # Vorbis: not .sog), plus a marker
   doom/                       # doom1.wad, doom.wad, doom2.wad, ... (the IWADs)
   darkforces/                 # your Dark Forces install: DARK.GOB, SOUNDS.GOB, TEXTURES.GOB, SPRITES.GOB, LFDs
   quake/                      # Quake: the folder holding id1/
@@ -450,6 +456,7 @@ rebel1/rebel1.scummvm, boxart/rebel1.jpg, Star Wars: Rebel Assault
 rebel2/rebel2.scummvm, boxart/rebel2.jpg, Star Wars: Rebel Assault II
 quake/id1/id1.quake, boxart/quake.jpg, Quake
 pc/win95/win95.pc, boxart/msgolf3.jpg, Windows 95 (Microsoft Golf 3.0)
+pc/sc2000/sc2000.pc, boxart/simcity2000.jpg, SimCity 2000 (DOS)
 genesis/sonic.md, boxart/sonic.jpg, Sonic the Hedgehog
 snes/smw.sfc, boxart/smw.jpg, Super Mario World
 gba/mk.gba, boxart/mk.jpg, Mario Kart: Super Circuit
@@ -503,6 +510,15 @@ back when the pause menu's **Start its program** is off, or the `.pc` file names
 none (from the next launch on, not at the pause menu's reset). So two `.pc`
 files with the same image can be two entries in the launcher, one for the game
 and one for the desktop. The disk must be `hda`, its first partition FAT16.
+
+A disk with only DOS on it starts in a few seconds, and the game from its
+`AUTOEXEC.BAT`. For games with a mouse, load a DOS mouse driver
+([CuteMouse](https://cutemouse.sourceforge.net) works): the touch screen and the
+pad move its pointer. The sound card is a Sound Blaster 16
+(`SET BLASTER=A220 I5 D1 H5 T6`). A CD needs a driver for an ATAPI drive and
+`MSCDEX`. If the last line of `AUTOEXEC.BAT` switches the PC off (APM, INT 15h
+function 5307h), the launcher comes back when the game ends. What has to be typed
+needs a USB keyboard.
 
 ### Build
 
