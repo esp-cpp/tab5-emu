@@ -105,7 +105,7 @@
 | Dark Forces | The Force Engine ¹ ² | ~50 fps in the first level |
 | Star Trek: 25th Anniversary | [ScummVM](https://github.com/esp-cpp/scummvm) (startrek engine) ² | intro, bridge, briefings, saves |
 | Myst (the original, Windows CD) | ScummVM (mohawk engine) ² | intro and movies, point and click by touch |
-| Monkey Island 1 and 2, Indiana Jones and the Fate of Atlantis (DOS, with speech) | ScummVM (scumm engine, v5) ² | full speed; point and click by touch or pad, save states |
+| Monkey Island 1 and 2, Indiana Jones and the Fate of Atlantis (DOS, with speech) | ScummVM (scumm engine, v5) ² | 10 to 15 fps, the pace the games ask for; point and click by touch or pad, save states |
 | Star Wars: Rebel Assault (DOS CD) | ScummVM (scumm engine, v7) ² | ~15 fps with sound; the pad steers and fires |
 | Star Wars: Rebel Assault II (DOS CDs) | ScummVM (scumm engine, v7) ² | 640x400 at ~14 fps with sound; the pilot's name typed with the pad |
 
