@@ -492,7 +492,7 @@ flowchart TB
 |---|---|
 | The start, the main loop | [main/main.cpp](../main/main.cpp) |
 | Pause, save slots, resume, reasons shown | [main/cart.hpp](../main/cart.hpp) |
-| Which core plays which file | [rom_info.cpp](../components/rom_info/src/rom_info.cpp), [main/carts.hpp](../main/carts.hpp) |
+| Which core plays which file | [cores.csv](../components/rom_info/cores.csv), [rom_info.cpp](../components/rom_info/src/rom_info.cpp), [main/carts.hpp](../main/carts.hpp) |
 | What a core can call | [emu-sdk's sdk.hpp](https://github.com/esp-cpp/emu-sdk/blob/main/include/emu/sdk.hpp), [main/sdk_host.cpp](../main/sdk_host.cpp) |
 | Loading a core | [emu-sdk's loader.cpp](https://github.com/esp-cpp/emu-sdk/blob/main/host/loader.cpp) |
 | Video, sound, memory blocks, input merging | [tab5-emu.cpp](../components/tab5-emu/src/tab5-emu.cpp) |

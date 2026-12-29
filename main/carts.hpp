@@ -196,8 +196,8 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
              heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 #endif
   // (what plays it, cores.csv said: rom_info's parse_metadata(). A core that
-  // reads its own files, all but the cartridge consoles', gets the buffer for
-  // game files as its scratch block)
+  // reads its own files, one without `load` there, gets the buffer for game
+  // files as its scratch block)
   const std::string &core = info.platform.core();
   if (core.empty()) {
     error = "Nothing on this device plays it.";

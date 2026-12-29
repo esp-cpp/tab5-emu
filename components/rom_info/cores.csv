@@ -9,14 +9,14 @@
 # key, name, short name: in the game list's order. The key names the console's
 # art, boxart/consoles/<key>.jpg.
 nes, NES
-snes, Super Nintendo
+snes, Super Nintendo, SNES
 gb, Game Boy
-gbc, Game Boy Color
-gba, Game Boy Advance
-sms, Master System
+gbc, Game Boy Color, GB Color
+gba, Game Boy Advance, GBA
+sms, Master System, SMS
 gg, Game Gear
-genesis, Sega Genesis
-32x, Sega 32X
+genesis, Sega Genesis, Genesis
+32x, Sega 32X, 32X
 msx, MSX
 playstation, PlayStation
 pc, PC
