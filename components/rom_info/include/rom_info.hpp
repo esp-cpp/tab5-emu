@@ -1,118 +1,87 @@
 #pragma once
 
 #include <cstdint>
-#include <fstream>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "format.hpp"
+#include "emu/core_types.hpp"
 
+/// Name, art and look of a console: its name is in the list's header, the short
+/// one in a badge, its key names the art on the SD card
+/// (boxart/consoles/<key>.jpg) and the launcher's look (emu_ui::console_style)
+using ConsoleInfo = emu::sdk::ConsoleInfo;
 
-enum class Emulator {
-  UNKNOWN, JEDI_KNIGHT, DARK_FORCES, SEGA_GENESIS, SEGA_MEGA_DRIVE, SNES, GBA, MGS, TPM, PICO8,
-  NES, GAMEBOY, GAMEBOY_COLOR, SEGA_MASTER_SYSTEM, SEGA_GAME_GEAR, MSX, DOOM, SCUMMVM, SEGA_32X, QUAKE, PC_X86
+/// The console a game is played as, in the order the game list shows them
+/// (several cores can share one: the PC ports count as PC).
+class Console {
+public:
+  Console(); ///< "Other"
+  explicit Console(const ConsoleInfo &info); ///< (keeps a copy, for good)
+  const ConsoleInfo *info() const { return info_; } ///< (never null, valid for good)
+  bool operator==(const Console &o) const { return info_->key == o.info_->key; }
+  bool operator<(const Console &o) const { return info_->order < o.info_->order; }
+
+private:
+  const ConsoleInfo *info_; // (one of each there was: rom_info.cpp)
+};
+
+/// What plays a game: a line of cores.csv, the table in this folder that is
+/// built into the firmware, or of the one on the SD card, /sdcard/cores.csv.
+/// The table is described in emu-sdk's emu/core_types.hpp.
+class Platform {
+public:
+  Platform() = default; ///< nothing plays it
+  explicit Platform(std::shared_ptr<const emu::sdk::CoreType> type) : type_(std::move(type)) {
+    if (type_) console_ = Console(*type_->console);
+  }
+  /// The core's name (nes: cores/nes.core on the card), "" if nothing plays it
+  const std::string &core() const;
+  /// Whether the firmware reads the game's file for the core
+  bool load() const { return type_ && type_->load; }
+  Console console() const { return console_; }
+  bool operator==(const Platform &o) const { return core() == o.core() && console() == o.console() && load() == o.load(); }
+
+private:
+  std::shared_ptr<const emu::sdk::CoreType> type_;
+  Console console_;
 };
 
 struct RomInfo {
   std::string name;
   std::string boxart_path;
   std::string rom_path;
-  Emulator platform;
+  Platform platform;
   bool operator==(const RomInfo &) const = default;
 };
 
-/// The console a game is played as, in the order the game list shows them
-/// (several emulators can share one, e.g. Genesis / Mega Drive; the PC and
-/// PlayStation ports count as the console the game came out on).
-enum class Console : uint8_t {
-  NES, SNES, GAME_BOY, GAME_BOY_COLOR, GAME_BOY_ADVANCE, MASTER_SYSTEM, GAME_GEAR, GENESIS, SEGA_32X, MSX, PLAYSTATION, PC, PICO8,
-  UNKNOWN
-};
-
-struct ConsoleInfo {
-  const char *name;       ///< shown in the list header and the badge
-  const char *short_name; ///< for a small screen's badge
-  const char *key;        ///< art on the SD card (boxart/consoles/<key>.jpg) and
-                          ///< the launcher's look (emu_ui::console_style)
-};
-
 /// The console `platform` games are grouped under.
-Console console_of(Emulator platform);
+inline Console console_of(const Platform &platform) { return platform.console(); }
 /// Name and key of `console`.
-const ConsoleInfo &console_info(Console console);
+inline const ConsoleInfo &console_info(Console console) { return *console.info(); }
 
 /// Parse the metadata csv (rom_path, boxart_path, name) relative to the SD
-/// card mount point. The platform is picked from the rom path's extension /
-/// file name:
-///   - "*.jk"  / "jk.cd"  / "JK1.gob" : Jedi Knight (the directory containing
-///                                      the file is the game install dir)
-///   - "*.jkm" / "jkmots.cd"          : Jedi Knight: Mysteries of the Sith
-///                                      (likewise; the engine runs it with
-///                                      -motsCompat)
-///   - "dark.gob" / "*.df"            : Dark Forces (the directory containing
-///                                      the file holds the game's GOBs)
-///   - "*.wad"                        : Doom (likewise, for the IWAD)
-///   - "*.nes"                        : NES
-///   - "*.gb" / "*.gbc"               : Game Boy / Game Boy Color
-///   - "*.sms" / "*.gg"               : Master System / Game Gear
-///   - "*.rom"                        : MSX
-///   - "*.scummvm"                    : a ScummVM game (a marker file: the
-///                                      directory containing it holds the
-///                                      game's files; ScummVM detects which)
-///   - "STAGE.DIR" / "*.mgs"          : Metal Gear Solid (the directory containing
-///                                      the file holds the extracted disc files)
-///   - "*.p8" / "*.p8.png"            : PICO-8 cart
-///   - "*.32x", or a Genesis rom ("*.md" / "*.gen") whose header
-///     names the 32X                  : Sega 32X
+/// card's mount point. What plays a game is found by its file name, in the
+/// two cores.csv. A game is left out if no line fits, or if its core is neither
+/// one this firmware ships (rom_info_ships()) nor on the card.
 std::vector<RomInfo> parse_metadata(const std::string &metadata_path);
 
-template <> struct fmt::formatter<Emulator> {
+/// A number that changes when parse_metadata() may give something else: when
+/// one of its files changed, or the core files on the card. 0: there is no
+/// metadata file.
+uint32_t metadata_stamp(const std::string &metadata_path);
+
+/// The application's: whether this firmware ships <core>.core (without it: no
+/// core). Its games are listed even if the file is missing: starting one says
+/// how to get it.
+extern "C" bool rom_info_ships(const char *core);
+
+template <> struct fmt::formatter<Platform> {
   constexpr auto parse(format_parse_context &ctx) const { return ctx.begin(); }
-  template <typename FormatContext> auto format(const Emulator &platform, FormatContext &ctx) const {
-    switch (platform) {
-    case Emulator::JEDI_KNIGHT:
-      return fmt::format_to(ctx.out(), "JEDI_KNIGHT");
-    case Emulator::SEGA_GENESIS:
-      return fmt::format_to(ctx.out(), "SEGA_GENESIS");
-    case Emulator::SEGA_MEGA_DRIVE:
-      return fmt::format_to(ctx.out(), "SEGA_MEGA_DRIVE");
-    case Emulator::SNES:
-      return fmt::format_to(ctx.out(), "SNES");
-    case Emulator::GBA:
-      return fmt::format_to(ctx.out(), "GBA");
-    case Emulator::DARK_FORCES:
-      return fmt::format_to(ctx.out(), "DARK_FORCES");
-    case Emulator::MGS:
-      return fmt::format_to(ctx.out(), "MGS");
-    case Emulator::TPM:
-      return fmt::format_to(ctx.out(), "TPM");
-    case Emulator::PICO8:
-      return fmt::format_to(ctx.out(), "PICO8");
-    case Emulator::NES:
-      return fmt::format_to(ctx.out(), "NES");
-    case Emulator::GAMEBOY:
-      return fmt::format_to(ctx.out(), "GAMEBOY");
-    case Emulator::GAMEBOY_COLOR:
-      return fmt::format_to(ctx.out(), "GAMEBOY_COLOR");
-    case Emulator::SEGA_MASTER_SYSTEM:
-      return fmt::format_to(ctx.out(), "SEGA_MASTER_SYSTEM");
-    case Emulator::SEGA_GAME_GEAR:
-      return fmt::format_to(ctx.out(), "SEGA_GAME_GEAR");
-    case Emulator::MSX:
-      return fmt::format_to(ctx.out(), "MSX");
-    case Emulator::DOOM:
-      return fmt::format_to(ctx.out(), "DOOM");
-    case Emulator::SCUMMVM:
-      return fmt::format_to(ctx.out(), "SCUMMVM");
-    case Emulator::QUAKE:
-      return fmt::format_to(ctx.out(), "QUAKE");
-    case Emulator::PC_X86:
-      return fmt::format_to(ctx.out(), "PC_X86");
-    case Emulator::SEGA_32X:
-      return fmt::format_to(ctx.out(), "SEGA_32X");
-    default:
-      return fmt::format_to(ctx.out(), "UNKNOWN");
-    }
+  template <typename FormatContext> auto format(const Platform &platform, FormatContext &ctx) const {
+    return fmt::format_to(ctx.out(), "{}", platform.core());
   }
 };
 

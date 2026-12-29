@@ -165,9 +165,9 @@ sequenceDiagram
 In the code, the game is a `Cart` ([main/cart.hpp](../main/cart.hpp)): the pause
 menu, the save slots and their screenshots, video scaling. `SdkCart`
 ([main/sdk_cart.hpp](../main/sdk_cart.hpp)) is the one that drives a core file.
-`make_cart()` ([main/carts.hpp](../main/carts.hpp)) picks the core from the
-game's platform, which comes from its file name
-([rom_info](../components/rom_info/src/rom_info.cpp)).
+`make_cart()` ([main/carts.hpp](../main/carts.hpp)) starts the core that
+`cores.csv` names for the game's file: the firmware's table
+([rom_info](../components/rom_info/cores.csv)) and the player's own on the card.
 
 ## Two CPUs
 
@@ -492,7 +492,7 @@ flowchart TB
 |---|---|
 | The start, the main loop | [main/main.cpp](../main/main.cpp) |
 | Pause, save slots, resume, reasons shown | [main/cart.hpp](../main/cart.hpp) |
-| Which core plays which file | [rom_info.cpp](../components/rom_info/src/rom_info.cpp), [main/carts.hpp](../main/carts.hpp) |
+| Which core plays which file | [cores.csv](../components/rom_info/cores.csv), [rom_info.cpp](../components/rom_info/src/rom_info.cpp), [main/carts.hpp](../main/carts.hpp) |
 | What a core can call | [emu-sdk's sdk.hpp](https://github.com/esp-cpp/emu-sdk/blob/main/include/emu/sdk.hpp), [main/sdk_host.cpp](../main/sdk_host.cpp) |
 | Loading a core | [emu-sdk's loader.cpp](https://github.com/esp-cpp/emu-sdk/blob/main/host/loader.cpp) |
 | Video, sound, memory blocks, input merging | [tab5-emu.cpp](../components/tab5-emu/src/tab5-emu.cpp) |

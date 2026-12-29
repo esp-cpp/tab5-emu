@@ -1,223 +1,148 @@
 #include "rom_info.hpp"
 
 #include <algorithm>
-#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fstream>
+#include <list>
+#include <map>
+#include <mutex>
 #include <string_view>
+#include <sys/stat.h>
 
 #include "tab5-emu.hpp"
 
-// The application's, if it has one: the list goes on (every few games, some of
-// which are opened to see what they are)
-extern "C" __attribute__((weak)) void rom_info_progress(void);
+// (what the application does not have: no progress to report, no core shipped)
+extern "C" __attribute__((weak)) void rom_info_progress(void) {}
+extern "C" __attribute__((weak)) bool rom_info_ships(const char *) { return false; }
 
-static std::string trim(const std::string &s) {
-  auto b = s.find_first_not_of(" \t\r\n");
+// cores.csv, built in (this component's CMakeLists.txt)
+extern "C" const char cores_csv[] asm("_binary_cores_csv_start");
+
+namespace {
+
+const std::string kCard = std::string(Tab5Emu::mount_point) + "/";
+const std::string kCardTable = kCard + "cores.csv"; // (next to metadata.csv)
+const std::string kCores = kCard + "cores";         // (main/carts.hpp's shared_core_folder())
+constexpr size_t kLongestTable = 32 * 1024;
+
+std::string trim(const std::string &s) {
+  const auto b = s.find_first_not_of(" \t\r\n");
   if (b == std::string::npos) return "";
-  auto e = s.find_last_not_of(" \t\r\n");
-  return s.substr(b, e - b + 1);
+  return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
 }
 
-static bool endsWith(const std::string &s, const std::string &suffix) {
-  return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+// some bytes of a file (CoreTypes::Read)
+size_t read_at(const std::string &path, uint32_t offset, char *to, size_t size) {
+  FILE *f = fopen(path.c_str(), "rb");
+  if (!f) return 0;
+  const size_t n = fseek(f, static_cast<long>(offset), SEEK_SET) == 0 ? fread(to, 1, size, f) : 0;
+  fclose(f);
+  return n;
 }
 
-static std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
-  return s;
-}
-
-// A 32X cartridge names the console in its header's system field (0x100,
-// "SEGA 32X"), whatever its file is called
-[[maybe_unused]] static bool is_32x_rom(const std::string &path) {
-  std::ifstream f(path, std::ios::binary);
-  char system[16] = {};
-  if (!f.seekg(0x100) || !f.read(system, sizeof(system))) {
-    return false;
+// both tables
+emu::sdk::CoreTypes core_types() {
+  std::string card;
+  if (struct stat st; stat(kCardTable.c_str(), &st) == 0) {
+    card.resize(std::min<size_t>(st.st_size, kLongestTable));
+    card.resize(read_at(kCardTable, 0, card.data(), card.size()));
+    fmt::print("{}: {} bytes{}\n", kCardTable, card.size(),
+               static_cast<size_t>(st.st_size) > kLongestTable ? ", the rest is too long" : "");
   }
-  return std::string_view(system, sizeof(system)).find("32X") != std::string_view::npos;
+  std::vector<std::string> notes;
+  emu::sdk::CoreTypes types(cores_csv, card, &notes);
+  for (const auto &note : notes) fmt::print("{}\n", note);
+  return types;
+}
+
+// FNV-1a
+void add_to(uint32_t &hash, const void *data, size_t size) {
+  for (size_t i = 0; i < size; i++) hash = (hash ^ static_cast<const uint8_t *>(data)[i]) * 16777619u;
+}
+
+} // namespace
+
+Console::Console() {
+  static const ConsoleInfo other{"other", "Other", "Other", INT32_MAX};
+  info_ = &other;
+}
+
+Console::Console(const ConsoleInfo &info) {
+  // (the few there are, and what they were called before the card's table
+  // changed: whoever has one can go on using it)
+  static std::mutex mutex;
+  static std::list<ConsoleInfo> consoles;
+  std::lock_guard<std::mutex> lk(mutex);
+  const auto it = std::find_if(consoles.begin(), consoles.end(), [&](const ConsoleInfo &c) {
+    return c.key == info.key && c.name == info.name && c.short_name == info.short_name && c.order == info.order;
+  });
+  info_ = it != consoles.end() ? &*it : &consoles.emplace_back(info);
+}
+
+const std::string &Platform::core() const {
+  static const std::string none;
+  return type_ ? type_->core : none;
 }
 
 std::vector<RomInfo> parse_metadata(const std::string &metadata_path) {
-  const std::string fs_prefix = std::string(Tab5Emu::mount_point) + "/";
   std::vector<RomInfo> infos;
-  std::ifstream metadata(fs_prefix + metadata_path, std::ios::in);
+  std::ifstream metadata(kCard + metadata_path, std::ios::in);
   if (!metadata.is_open()) {
     fmt::print("Couldn't load metadata file {}!\n", metadata_path);
     return infos;
   }
+  const auto types = core_types();
+  std::map<std::string, bool> cores; // (each looked for once)
+  const auto there = [&](const std::string &core) {
+    const auto [it, first] = cores.try_emplace(core, false);
+    struct stat st;
+    if (first) {
+      const std::string file = kCores + "/" + core + ".core";
+      it->second = rom_info_ships(core.c_str()) || stat(file.c_str(), &st) == 0;
+      if (!it->second) fmt::print("There is no {}: its games are left out\n", file);
+    }
+    return it->second;
+  };
   // csv: rom_path, boxart_path, name (name last since it may contain commas)
   std::string line;
   int rows = 0;
   while (std::getline(metadata, line)) {
-    if (rom_info_progress && ++rows % 8 == 0) {
-      rom_info_progress();
-    }
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    std::string rom_path, boxart_path, name;
-    auto first = line.find(',');
-    auto second = first == std::string::npos ? std::string::npos : line.find(',', first + 1);
-    if (first == std::string::npos || second == std::string::npos) {
-      continue;
-    }
-    rom_path = trim(line.substr(0, first));
-    boxart_path = trim(line.substr(first + 1, second - first - 1));
-    name = trim(line.substr(second + 1));
-
-    Emulator platform = Emulator::UNKNOWN;
-    auto lp = lower(rom_path);
-    if (endsWith(lp, ".jk") || endsWith(lp, "jk.cd") || endsWith(lp, "jk1.gob") || endsWith(lp, ".jkm") ||
-        endsWith(lp, "jkmots.cd")) { // Jedi Knight, or (.jkm, jkmots.cd) Mysteries of the Sith
-#if defined(ENABLE_JK)
-      platform = Emulator::JEDI_KNIGHT;
-#endif
-    } else if (endsWith(lp, ".df") || endsWith(lp, "dark.gob")) {
-#if defined(ENABLE_DARKFORCES)
-      platform = Emulator::DARK_FORCES;
-#endif
-    } else if (endsWith(lp, ".32x")) { // sega 32x
-#if defined(ENABLE_32X)
-      platform = Emulator::SEGA_32X;
-#endif
-    } else if (endsWith(lp, ".gen") || endsWith(lp, ".md")) { // sega genesis / mega drive
-#if defined(ENABLE_32X)
-      if (is_32x_rom(fs_prefix + rom_path)) {
-        platform = Emulator::SEGA_32X;
-      } else
-#endif
-      {
-#if defined(ENABLE_GENESIS)
-        platform = endsWith(lp, ".gen") ? Emulator::SEGA_GENESIS : Emulator::SEGA_MEGA_DRIVE;
-#endif
-      }
-    } else if (endsWith(lp, ".sfc") || endsWith(lp, ".smc")) { // snes
-#if defined(ENABLE_SNES)
-      platform = Emulator::SNES;
-#endif
-    } else if (endsWith(lp, ".gba")) { // game boy advance
-#if defined(ENABLE_GBA)
-      platform = Emulator::GBA;
-#endif
-    } else if (endsWith(lp, "stage.dir") || endsWith(lp, ".mgs")) { // metal gear solid
-#if defined(ENABLE_MGS)
-      platform = Emulator::MGS;
-#endif
-    } else if (endsWith(lp, ".p8") || endsWith(lp, ".p8.png")) { // pico-8
-#if defined(ENABLE_PICO8)
-      platform = Emulator::PICO8;
-#endif
-    } else if (endsWith(lp, ".wad")) { // doom
-#if defined(ENABLE_DOOM)
-      platform = Emulator::DOOM;
-#endif
-    } else if (endsWith(lp, ".nes")) { // nes
-#if defined(ENABLE_NES)
-      platform = Emulator::NES;
-#endif
-    } else if (endsWith(lp, ".gb")) { // game boy
-#if defined(ENABLE_GBC)
-      platform = Emulator::GAMEBOY;
-#endif
-    } else if (endsWith(lp, ".gbc")) { // game boy color
-#if defined(ENABLE_GBC)
-      platform = Emulator::GAMEBOY_COLOR;
-#endif
-    } else if (endsWith(lp, ".sms")) { // sega master system
-#if defined(ENABLE_SMS)
-      platform = Emulator::SEGA_MASTER_SYSTEM;
-#endif
-    } else if (endsWith(lp, ".gg")) { // sega game gear
-#if defined(ENABLE_SMS)
-      platform = Emulator::SEGA_GAME_GEAR;
-#endif
-    } else if (endsWith(lp, ".rom")) { // msx
-#if defined(ENABLE_MSX)
-      platform = Emulator::MSX;
-#endif
-    } else if (endsWith(lp, ".quake")) { // quake (a marker in the game's folder: <base>/id1/id1.quake, a mission pack's or mod's)
-#if defined(ENABLE_QUAKE)
-      platform = Emulator::QUAKE;
-#endif
-    } else if (endsWith(lp, ".pc")) { // a PC (tiny386: the machine's ini file, its BIOS and disk images)
-#if defined(ENABLE_PC)
-      platform = Emulator::PC_X86;
-#endif
-    } else if (endsWith(lp, ".scummvm")) { // scummvm (star trek: 25th anniversary, ...)
-#if defined(ENABLE_SCUMMVM)
-      platform = Emulator::SCUMMVM;
-#endif
-    } else if (endsWith(lp, "slus_008.84")) { // star wars episode i: the phantom menace
-#if defined(ENABLE_TPM)
-      platform = Emulator::TPM;
-#endif
-    }
-    if (platform != Emulator::UNKNOWN) {
-      infos.emplace_back(name, fs_prefix + boxart_path, fs_prefix + rom_path, platform);
-      fmt::print("{}", infos.back());
-    }
+    // (the list goes on: every few games, some of which are opened to see what
+    // they are)
+    if (++rows % 8 == 0) rom_info_progress();
+    if (line.empty() || line[0] == '#') continue;
+    const auto first = line.find(',');
+    const auto second = first == std::string::npos ? std::string::npos : line.find(',', first + 1);
+    if (second == std::string::npos) continue;
+    std::string rom_path = kCard + trim(line.substr(0, first));
+    Platform platform(types.find(rom_path, read_at, there));
+    if (platform.core().empty()) continue;
+    infos.push_back({.name = trim(line.substr(second + 1)),
+                     .boxart_path = kCard + trim(line.substr(first + 1, second - first - 1)),
+                     .rom_path = std::move(rom_path),
+                     .platform = std::move(platform)});
+    fmt::print("{}", infos.back());
   }
   fmt::print("Loaded {} roms from metadata file {}\n", infos.size(), metadata_path);
   return infos;
 }
 
-Console console_of(Emulator platform) {
-  switch (platform) {
-  case Emulator::NES:
-    return Console::NES;
-  case Emulator::SNES:
-    return Console::SNES;
-  case Emulator::GAMEBOY:
-    return Console::GAME_BOY;
-  case Emulator::GAMEBOY_COLOR:
-    return Console::GAME_BOY_COLOR;
-  case Emulator::SEGA_MASTER_SYSTEM:
-    return Console::MASTER_SYSTEM;
-  case Emulator::SEGA_GAME_GEAR:
-    return Console::GAME_GEAR;
-  case Emulator::MSX:
-    return Console::MSX;
-  case Emulator::GBA:
-    return Console::GAME_BOY_ADVANCE;
-  case Emulator::SEGA_GENESIS:
-  case Emulator::SEGA_MEGA_DRIVE:
-    return Console::GENESIS;
-  case Emulator::SEGA_32X:
-    return Console::SEGA_32X;
-  case Emulator::MGS:
-  case Emulator::TPM:
-    return Console::PLAYSTATION;
-  case Emulator::JEDI_KNIGHT:
-  case Emulator::DARK_FORCES:
-  case Emulator::DOOM:
-  case Emulator::SCUMMVM:
-  case Emulator::QUAKE:
-  case Emulator::PC_X86:
-    return Console::PC;
-  case Emulator::PICO8:
-    return Console::PICO8;
-  default:
-    return Console::UNKNOWN;
-  }
-}
-
-const ConsoleInfo &console_info(Console console) {
-  static const ConsoleInfo infos[] = {
-      {"NES", "NES", "nes"},
-      {"Super Nintendo", "SNES", "snes"},
-      {"Game Boy", "Game Boy", "gb"},
-      {"Game Boy Color", "GB Color", "gbc"},
-      {"Game Boy Advance", "GBA", "gba"},
-      {"Master System", "SMS", "sms"},
-      {"Game Gear", "Game Gear", "gg"},
-      {"Sega Genesis", "Genesis", "genesis"},
-      {"Sega 32X", "32X", "32x"},
-      {"MSX", "MSX", "msx"},
-      {"PlayStation", "PlayStation", "playstation"},
-      {"PC", "PC", "pc"},
-      {"PICO-8", "PICO-8", "pico8"},
-      {"Other", "Other", "other"},
+uint32_t metadata_stamp(const std::string &metadata_path) {
+  uint32_t hash = 2166136261u;
+  struct stat st;
+  if (stat((kCard + metadata_path).c_str(), &st) != 0) return 0;
+  const auto file = [&] {
+    const int64_t what[2] = {static_cast<int64_t>(st.st_mtime), static_cast<int64_t>(st.st_size)};
+    add_to(hash, what, sizeof what);
   };
-  const auto i = static_cast<size_t>(console);
-  return infos[i < std::size(infos) ? i : std::size(infos) - 1];
+  file();
+  if (stat(kCardTable.c_str(), &st) == 0) file();
+  // (which cores there are: their names)
+  if (DIR *dir = opendir(kCores.c_str())) {
+    while (const dirent *e = readdir(dir)) add_to(hash, e->d_name, strlen(e->d_name) + 1);
+    closedir(dir);
+  }
+  return hash ? hash : 1;
 }
