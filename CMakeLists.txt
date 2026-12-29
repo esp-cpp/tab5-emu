@@ -28,8 +28,8 @@ set(SNES_SDK_CORE ON)
 ### GBA (gpSP): gba.core, from components/gba/sdk (the RISC-V recompiler
 ### included) ###
 set(GBA_SDK_CORE ON)
-### Metal Gear Solid (mgs_reversing decompilation on psyz, native): mgs.core,
-### from components/mgs/sdk ###
+### Metal Gear Solid (mgs_reversing decompilation on psyz, native, shared with
+### esp-box-emu): mgs.core, from components/mgs/mgs_reversing/sdk ###
 set(MGS_SDK_CORE ON)
 ### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native):
 ### tpm.core, from components/tpm/sdk (it translates the game's code from the
@@ -230,7 +230,7 @@ if(TPM_SDK_CORE)
   list(APPEND sdk_cores tpm ${CMAKE_CURRENT_LIST_DIR}/components/tpm/sdk)
 endif()
 if(MGS_SDK_CORE)
-  list(APPEND sdk_cores mgs ${CMAKE_CURRENT_LIST_DIR}/components/mgs/sdk)
+  list(APPEND sdk_cores mgs ${CMAKE_CURRENT_LIST_DIR}/components/mgs/mgs_reversing/sdk)
 endif()
 if(QUAKE_SDK_CORE)
   list(APPEND sdk_cores quake ${CMAKE_CURRENT_LIST_DIR}/components/quake/sdk)

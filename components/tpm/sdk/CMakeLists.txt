@@ -21,6 +21,7 @@ include("${EMU_SDK_DIR}/cmake/emu_core.cmake")
 set(T "${CMAKE_CURRENT_LIST_DIR}/..")
 set(TPM_DECOMP ${T}/tpm-decomp)
 set(TPM_PSYZ ${T}/../mgs/psyz)
+set(MGS_SDK ${T}/../mgs/mgs_reversing/sdk) # (the picture's colours, the board's calls)
 set(TPM_GPU_BENCH_FILE "" CACHE FILEPATH "test: a GPU recording to embed and replay")
 set(tpm_numbers MOVIES=1 GPU_WORKERS=1 PPA_FILL=1 FRAMESKIP=2 TEST_PAUSE_VBLANK=0
                 SERIAL_SCREENSHOT_SECONDS=0 SERIAL_FULL_SHOT_VBLANK=0 GPU_TRACE_VBLANK=0 PROFILE_VBLANK=0
@@ -95,7 +96,7 @@ emu_sdk_add_core(tpm
   COMPAT
   ESPP logger task
   SOURCES ${guest_ram} ${game} ${native_srcs} ${glue} "${CMAKE_CURRENT_LIST_DIR}/tpm_core.cpp"
-          "${T}/../mgs/sdk/bgr555.cpp" "${T}/../mgs/sdk/bgr555.S"
-  INCLUDE_DIRS "${T}/../mgs/sdk/include" "${T}/src" ${rt}
+          "${MGS_SDK}/bgr555.cpp" "${MGS_SDK}/bgr555.S"
+  INCLUDE_DIRS "${MGS_SDK}/include" "${T}/src" ${rt}
   DEFINITIONS ${defs} ${config_defs} "TPM_CORE_VERSION=\"${version}\""
   OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-Wno-error>)

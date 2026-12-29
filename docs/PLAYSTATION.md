@@ -120,7 +120,7 @@ background colour only goes where the list has left something uncovered.
 
 **Colours.** Video memory has red and blue the other way round from what the
 firmware takes. The CPU's vector unit converts eight pixels at a time
-([bgr555.S](../components/mgs/sdk/bgr555.S)). It is compared with a plain loop
+([bgr555.S](https://github.com/esp-cpp/mgs_reversing/blob/esp32p4/sdk/bgr555.S)). It is compared with a plain loop
 once, over all 65536 values, and the plain loop is used if they differ.
 
 ## Metal Gear Solid
@@ -136,7 +136,7 @@ flowchart TB
         vbl["Vertical blank,<br/>about 60 times a second"]
         cd["Virtual disc drive:<br/>files, read ahead"]
     end
-    subgraph glue["components/mgs/src"]
+    subgraph glue["mgs_reversing/sdk"]
         eng["Start, pause, states"]
         plat["Buttons, sound, display"]
     end

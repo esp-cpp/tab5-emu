@@ -2,7 +2,7 @@
 
 Not an emulator: the FoxdieTeam decompilation of the game
 ([mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing), via
-davidmonterocrespo24's `esp32-port` branch) compiled for the ESP32-P4 against
+davidmonterocrespo24's `esp32-port` branch) compiled against
 [psyz](https://github.com/Xeeynamo/psyz) (his fork's `esp32` branch), a
 PlayStation SDK reimplementation with a software GTE and GPU. The S3 port this
 follows is described at
@@ -14,11 +14,11 @@ Layout:
 
 | | |
 |---|---|
-| `mgs_reversing/` | submodule: the game (497 C files) + its portable port layer (`port/`: PSX threads on FreeRTOS, the vblank, a virtual CD over files, the software GPU binding) |
+| `mgs_reversing/` | submodule: the game (497 C files), its portable port layer (`port/`: PSX threads on FreeRTOS, the vblank, a virtual CD over files, the software GPU binding), and `mgs.core` around them ([`sdk/`](https://github.com/esp-cpp/mgs_reversing/tree/esp32p4/sdk): display, pads, pause, save states) |
 | `psyz/` | submodule: psyz (`psyz/`) and the PSY-Q decomp libraries it builds on (`decomp/`) |
-| `src/` | the Tab5 half of the platform layer: display (VRAM -> RGB565 -> the HAL), pads (the HAL's merged gamepad), data root, pause, lifecycle |
-| `shim/` | the three headers the upstream build took from a private directory: `libpad.h`, `gtemac.h`, `libsn.h` |
-| `psyq_sources.cmake` | the curated list of PSY-Q decomp units that build (from the SOTN port) |
+
+The core is the same source for this firmware and for
+[esp-box-emu](https://github.com/esp-cpp/esp-box-emu) (ESP32-S3).
 
 ## Game data
 
@@ -86,14 +86,17 @@ mgs/STAGE.DIR,boxart/mgs.jpg,Metal Gear Solid
   another build is refused before it changes anything, and the pause menu says
   why.
 - Pause, reset, relaunch and quit in place.
-- Memory card: the game's own saves (Mei Ling's codec frequency, 140.85;
+- Memory card: the game's own saves (Mei Ling's codec frequency, 140.96;
   the title's load) go to `/sdcard/saves/mgs_card1.mcd`, a raw 128 KB card
   image as PC emulators use, made the first time the game looks. Unlike
-  save states they survive any rebuild.
+  save states they survive any rebuild. (With a core from before 2026-12-29
+  Mei Ling reports "some kind of error".)
 - Both discs: the disc change screen swaps to `DISC2` and the game goes on
   to disc 2's first stage; a save state taken on disc 2 reinserts it.
 - Not done: full-motion video (MDEC,
   movies are skipped). 56 of the 96 stages have decompiled actors upstream.
+- Some messages of the memory card's screen are Integral's Japanese ones, which
+  the US disc's font draws as garbage.
 
 ## Measuring
 
@@ -115,15 +118,13 @@ bands and compares all of VRAM.
 
 ## Where things are decided
 
-- `mgs_reversing` carries three small platform hooks on a local `esp32p4`
-  branch (SD root, mts stack memory, a pause flag); they are weak / defaulted
-  so the S3 build is unaffected.
+- What differs between the boards is in `mgs_reversing/sdk/CMakeLists.txt`: the
+  memory for textures and for the disc's read-ahead, the drawing loops, and what
+  is in internal RAM.
 - mts task stacks live in PSRAM (`MGS_THREAD_STACK_CAPS`): the Tab5's internal
   RAM is its scarce memory, and unlike the S3 boards nothing here reads disc
   data from flash while the game runs (the cache hazard that forced internal
   stacks upstream).
-- The game's `.bss` is moved to PSRAM after the archive is built
-  (`tools/bss_to_psram.py`), as for the other cores.
 - Every mts task and the vblank tick are pinned to core 0 (they must share a
   core, see `port/esp32_vblank.c`); the scanout and the HAL's video task run
   on core 1.
