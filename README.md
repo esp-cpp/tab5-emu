@@ -246,7 +246,7 @@ https://github.com/user-attachments/assets/641a64b0-b3af-429b-8582-a38fc9a5cdad
   They are on the SD card, so they are still there after a restart. With
   **Resume last save** on, a game starts from the state you last saved or
   loaded.
-- **Memory cards**: Metal Gear Solid (Mei Ling's codec frequency, 140.85) and The
+- **Memory cards**: Metal Gear Solid (Mei Ling's codec frequency, 140.96) and The
   Phantom Menace (its own pause menu) save as on the PlayStation, to
   `saves/mgs_card1.mcd` and `saves/tpm_card1.mcd`. PC emulators read these files
   too.
@@ -762,7 +762,7 @@ components/
   emu-sdk/          the emulator SDK: what cores are built against, and their loader
   settings/         settings.bin: the launcher's settings, each game's last slot
   jk/               OpenJKDF2 port: engine submodule + ESP32 platform layer + glue
-  mgs/              Metal Gear Solid: mgs_reversing + psyz submodules + the Tab5 platform layer
+  mgs/              Metal Gear Solid: mgs_reversing (the game, its port and core) + psyz submodules
   tpm/              The Phantom Menace: tpm-decomp submodule (the game's C, translator, runtime) + glue
   scummvm/          ScummVM (startrek, mohawk's Myst, scumm's v7 games) with its ESP32 backend
   quake/            Quake: quakegeneric submodule (WinQuake) + the core's platform layer

@@ -23,7 +23,7 @@ SECTIONS
   {
     _ext_ram_data_start = ABSOLUTE(.);
     /* Metal Gear Solid resets its statics between launches from a snapshot
-     * (components/mgs/src/mgs.cpp) and saves them in save states; its glue
+     * (mgs_reversing's sdk/mgs.cpp) and saves them in save states; its glue
      * (mgs.cpp, mgs_platform.cpp: the config, the SD root) is outside the
      * brackets. Inside a section list EXCLUDE_FILE covers only the pattern
      * right after it, hence twice. */

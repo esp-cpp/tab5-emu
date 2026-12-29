@@ -114,13 +114,14 @@ game, so it only uses time that would be lost. Narrow bands also keep the rows
 being worked on in the L2 cache. That matters as much as the second CPU,
 because PSRAM is slow in comparison.
 
-**Clearing the screen.** Metal Gear Solid's clear goes to the PPA, the chip's 2D
-engine. In The Phantom Menace, front to back, there is little to clear: the
-background colour only goes where the list has left something uncovered.
+**Clearing the screen.** Front to back there is little to clear: the background
+colour only goes where the list has left something uncovered. (Metal Gear Solid
+clears before it sends the list, so its clearing waits for that.) Other large
+fills go to the PPA, the chip's 2D engine.
 
 **Colours.** Video memory has red and blue the other way round from what the
 firmware takes. The CPU's vector unit converts eight pixels at a time
-([bgr555.S](../components/mgs/sdk/bgr555.S)). It is compared with a plain loop
+([bgr555.S](https://github.com/esp-cpp/mgs_reversing/blob/esp32p4/sdk/bgr555.S)). It is compared with a plain loop
 once, over all 65536 values, and the plain loop is used if they differ.
 
 ## Metal Gear Solid
@@ -136,7 +137,7 @@ flowchart TB
         vbl["Vertical blank,<br/>about 60 times a second"]
         cd["Virtual disc drive:<br/>files, read ahead"]
     end
-    subgraph glue["components/mgs/src"]
+    subgraph glue["mgs_reversing/sdk"]
         eng["Start, pause, states"]
         plat["Buttons, sound, display"]
     end
