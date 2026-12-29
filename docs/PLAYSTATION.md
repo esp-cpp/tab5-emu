@@ -114,9 +114,10 @@ game, so it only uses time that would be lost. Narrow bands also keep the rows
 being worked on in the L2 cache. That matters as much as the second CPU,
 because PSRAM is slow in comparison.
 
-**Clearing the screen.** Metal Gear Solid's clear goes to the PPA, the chip's 2D
-engine. In The Phantom Menace, front to back, there is little to clear: the
-background colour only goes where the list has left something uncovered.
+**Clearing the screen.** Front to back there is little to clear: the background
+colour only goes where the list has left something uncovered. (Metal Gear Solid
+clears before it sends the list, so its clearing waits for that.) Other large
+fills go to the PPA, the chip's 2D engine.
 
 **Colours.** Video memory has red and blue the other way round from what the
 firmware takes. The CPU's vector unit converts eight pixels at a time
