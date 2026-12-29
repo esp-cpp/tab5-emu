@@ -165,9 +165,9 @@ sequenceDiagram
 In the code, the game is a `Cart` ([main/cart.hpp](../main/cart.hpp)): the pause
 menu, the save slots and their screenshots, video scaling. `SdkCart`
 ([main/sdk_cart.hpp](../main/sdk_cart.hpp)) is the one that drives a core file.
-`make_cart()` ([main/carts.hpp](../main/carts.hpp)) picks the core from the
-game's platform, which comes from its file name
-([rom_info](../components/rom_info/src/rom_info.cpp)).
+`make_cart()` ([main/carts.hpp](../main/carts.hpp)) starts the core that
+`cores.csv` names for the game's file: the firmware's table
+([rom_info](../components/rom_info/cores.csv)) and the player's own on the card.
 
 ## Two CPUs
 

@@ -97,6 +97,12 @@ inline std::vector<std::pair<std::string, uint32_t>> sdk_core_files() {
   };
 }
 
+/// Whether <core>.core is one of them
+inline bool ships_core(const char *core) {
+  const auto files = sdk_core_files();
+  return std::any_of(files.begin(), files.end(), [&](const auto &file) { return file.first == core; });
+}
+
 /// This build's own folder of core files on the card: /sdcard/cores/<the
 /// first 8 hex digits of its ELF SHA-256>. Empty now (every core is an
 /// emulator-SDK core file, in the shared folder); the link's hosts still
@@ -123,9 +129,8 @@ inline std::unique_ptr<Cart> make_sdk_cart(const char *core, const Cart::Config 
   snprintf(path, sizeof path, "%s/%s.core", shared_core_folder().c_str(), core);
   if (struct stat st; stat(path, &st) != 0) {
     // (the hosts copy the build's)
-    snprintf(why, sizeof why,
-             "Its core file, %s, is not on the SD card. An update with emulink or the web console copies this "
-             "firmware's core files there.", path + strlen(Tab5Emu::mount_point) + 1);
+    snprintf(why, sizeof why, "Its core file, %s, is not on the SD card.%s", path + strlen(Tab5Emu::mount_point) + 1,
+             ships_core(core) ? " An update with emulink or the web console copies this firmware's core files there." : "");
     error = why;
     return nullptr;
   }
@@ -190,87 +195,19 @@ inline std::unique_ptr<Cart> make_cart(const RomInfo &info, std::string &error) 
              heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 #endif
-  switch (info.platform) {
-  case Emulator::JEDI_KNIGHT:
-    // (the ROM is the install's marker file: the engine reads its folder; the
-    // scratch block is its heap)
-    return make_sdk_cart("jk", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::MGS:
-    // (the ROM is the disc files' STAGE.DIR: the game reads its folder; the
-    // scratch block is its arena, the PSX's RAM, VRAM, ...)
-    return make_sdk_cart("mgs", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::TPM:
-    // (the ROM is a file in the game's folder, where its disc image is: the
-    // core translates the game's code from it; the scratch block is its arena)
-    return make_sdk_cart("tpm", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error,
-        {.not_found = "It needs your disc: copy its image (the .bin) to the game's folder on the SD card.",
-         .unsupported = "Its disc image is not the one it needs: the USA version, Rev 1, a .bin of 2352-byte sectors."});
-  case Emulator::GBA:
-    // (gpSP pages the ROM from the card itself, into a cache in its scratch
-    // block)
-    return make_sdk_cart("gba", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::SNES:
-    // (it reads the ROM itself, into its scratch block: the ROM arena)
-    return make_sdk_cart("snes", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::SEGA_GENESIS:
-  case Emulator::SEGA_MEGA_DRIVE:
-    return make_sdk_cart("genesis", Cart::Config{
-        .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::SEGA_32X:
-    // (PicoDrive reads the ROM itself, into its scratch block)
-    return make_sdk_cart("32x", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::PICO8:
-    // (femto8 reads the cart itself; its cart data in the game's folder)
-    return make_sdk_cart("pico8", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::NES:
-    return make_sdk_cart("nes", Cart::Config{
-        .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::GAMEBOY:
-  case Emulator::GAMEBOY_COLOR:
-  case Emulator::SEGA_MASTER_SYSTEM:
-  case Emulator::SEGA_GAME_GEAR: {
-    // (one emulator each, a core file per console: gb / gbc, sms / gg)
-    const char *core = info.platform == Emulator::GAMEBOY ? "gb"
-                       : info.platform == Emulator::GAMEBOY_COLOR ? "gbc"
-                       : info.platform == Emulator::SEGA_MASTER_SYSTEM ? "sms" : "gg";
-    return make_sdk_cart(core, Cart::Config{
-        .info = info, .copy_romdata = true, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  }
-  case Emulator::MSX:
-  case Emulator::DOOM:
-    // (they read their own files: the 4 MB buffer for game files is the
-    // core's scratch block, LaunchInfo::scratch)
-    return make_sdk_cart(info.platform == Emulator::MSX ? "msx" : "doom", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::DARK_FORCES:
-    // (it reads DARK.GOB and the rest itself, and keeps all it allocates in
-    // the 4 MB scratch block)
-    return make_sdk_cart("darkforces", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::SCUMMVM:
-    // (the ROM is a marker file in the game's folder: ScummVM reads the
-    // folder itself; the scratch block is its game's arena)
-    return make_sdk_cart("scummvm", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::QUAKE:
-    // (the ROM is a marker file, <game>/<game>.quake: the engine reads the
-    // folder itself; the scratch block is its hunk)
-    return make_sdk_cart("quake", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  case Emulator::PC_X86:
-    // (the ROM is the machine's ini file: the core opens its BIOS and disk
-    // images; the scratch block is the guest's RAM)
-    return make_sdk_cart("pc", Cart::Config{
-        .info = info, .copy_romdata = false, .verbosity = espp::Logger::Verbosity::INFO}, error);
-  default:
-    error = "This firmware has no emulator for it.";
+  // (what plays it, cores.csv said: rom_info's parse_metadata(). A core that
+  // reads its own files, all but the cartridge consoles', gets the buffer for
+  // game files as its scratch block)
+  const std::string &core = info.platform.core();
+  if (core.empty()) {
+    error = "Nothing on this device plays it.";
     return nullptr;
   }
+  SdkCart::Reasons reasons{};
+  if (core == "tpm") {
+    reasons = {.not_found = "It needs your disc: copy its image (the .bin) to the game's folder on the SD card.",
+               .unsupported = "Its disc image is not the one it needs: the USA version, Rev 1, a .bin of 2352-byte sectors."};
+  }
+  return make_sdk_cart(core.c_str(), Cart::Config{
+      .info = info, .copy_romdata = info.platform.load(), .verbosity = espp::Logger::Verbosity::INFO}, error, reasons);
 }

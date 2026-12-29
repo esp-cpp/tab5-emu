@@ -1,0 +1,69 @@
+# Which core plays which files, and the console the game list shows them under.
+# This table is built into the firmware. A cores.csv of your own on the SD card
+# (next to metadata.csv) adds to it, and its lines come first: a new core needs
+# its file in the card's folder cores, and a line there. No new firmware.
+#
+# A game is listed if its core ships with this firmware or is on the card.
+
+[consoles]
+# key, name, short name: in the game list's order. The key names the console's
+# art, boxart/consoles/<key>.jpg.
+nes, NES
+snes, Super Nintendo
+gb, Game Boy
+gbc, Game Boy Color
+gba, Game Boy Advance
+sms, Master System
+gg, Game Gear
+genesis, Sega Genesis
+32x, Sega 32X
+msx, MSX
+playstation, PlayStation
+pc, PC
+pico8, PICO-8
+
+[files]
+# file, core, console, options
+#   file: the end of the file name if it starts with a dot, else all of it.
+#     Upper and lower case are the same. The first line that fits counts.
+#   core: <core>.core
+#   options: load           the firmware reads the file for the core
+#            has=TEXT@BYTE  only a file with TEXT in the 16 bytes from there
+.nes, nes, nes, load
+.sfc, snes, snes
+.smc, snes, snes
+.gb, gb, gb, load
+.gbc, gbc, gbc, load
+.gba, gba, gba
+.sms, sms, sms, load
+.gg, gg, gg, load
+.32x, 32x, 32x
+# (a 32X cartridge says so in its header, whatever its file is called)
+.gen, 32x, 32x, has=32X@0x100
+.md, 32x, 32x, has=32X@0x100
+.gen, genesis, genesis, load
+.md, genesis, genesis, load
+.rom, msx, msx
+.p8, pico8, pico8
+.p8.png, pico8, pico8
+
+# These read the folder the file is in.
+# Metal Gear Solid
+stage.dir, mgs, playstation
+.mgs, mgs, playstation
+# Star Wars Episode I: The Phantom Menace
+slus_008.84, tpm, playstation
+# Jedi Knight, and Mysteries of the Sith (jkm, jkmots)
+.jk, jk, pc
+jk.cd, jk, pc
+jk1.gob, jk, pc
+.jkm, jk, pc
+jkmots.cd, jk, pc
+.df, darkforces, pc
+dark.gob, darkforces, pc
+.wad, doom, pc
+# (a file of any content in the game's folder: <base>/id1/id1.quake)
+.quake, quake, pc
+.scummvm, scummvm, pc
+# (a PC's settings: its BIOS and disk images)
+.pc, pc, pc

@@ -1,4 +1,6 @@
 idf_component_register(
   INCLUDE_DIRS "include"
   SRC_DIRS "src"
-  REQUIRES format tab5-emu)
+  EMBED_TXTFILES "cores.csv"
+  REQUIRES format emu-sdk
+  PRIV_REQUIRES tab5-emu)

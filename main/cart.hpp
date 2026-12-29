@@ -459,8 +459,8 @@ protected:
 
   /// Whether the game's touch controls have sticks (the pause menu offers
   /// their sensitivities)
-  static bool has_touch_sticks(Emulator platform) {
-    return platform == Emulator::JEDI_KNIGHT || platform == Emulator::QUAKE;
+  static bool has_touch_sticks(const Platform &platform) {
+    return platform.core() == "jk" || platform.core() == "quake";
   }
 
   /// A console's own rows in the pause menu (kept per game)

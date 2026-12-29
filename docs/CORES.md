@@ -234,16 +234,18 @@ follow: a C engine, some glue, and few changes to the firmware.
    the top [CMakeLists.txt](../CMakeLists.txt). An engine that is a submodule
    also goes in the checkout step of
    [build.yml](../.github/workflows/build.yml).
-3. **The game's platform**: a value in `Emulator` and the file type, in
-   [rom_info](../components/rom_info/). A new console also needs its place in
-   the list there, its look in [emu-ui](https://github.com/esp-cpp/emu-ui), and
-   its touch pad in [touch_gamepads.hpp](../main/touch_gamepads.hpp).
-4. **The cart**: the core's size and a `case` in `make_cart()`, both in
+3. **Its files**: a line in [cores.csv](../components/rom_info/cores.csv), and one
+   for a new console. That one can also have its look in
+   [emu-ui](https://github.com/esp-cpp/emu-ui) and its touch pad in
+   [touch_gamepads.hpp](../main/touch_gamepads.hpp).
+4. **What the firmware ships**: the core's size, in `sdk_core_files()` in
    [main/carts.hpp](../main/carts.hpp).
 
-To try it, `emulink cores build-core/<name>.core` copies only that file to the
-card. No new firmware is needed as long as its API version stays the same,
-which makes for a short test cycle.
+Steps 2 to 4 are for a core that ships with the firmware. **To try one, none of
+them is needed:** `emulink cores build-core/<name>.core` copies the file to the
+card, and a `cores.csv` there, next to `metadata.csv`, says what it plays
+([README](../README.md#corescsv-which-core-plays-which-file)). That works on any
+firmware whose API version is the core's or later.
 
 Things that have cost time before:
 
