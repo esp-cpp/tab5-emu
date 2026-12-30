@@ -13,7 +13,7 @@
 > Knight running natively, all from one launcher on a microSD card.
 
 <p align="center">
-  <img src="docs/images/highlights.webp" alt="The Tab5 filmed while it runs: the launcher, Super Mario World, Sonic the Hedgehog 2, The Minish Cap, the pause menu with its save slots, Doom, The Phantom Menace and Metal Gear Solid" width="80%">
+  <img src="docs/images/highlights.webp" alt="Highlights, a minute and a half, filmed on the Tab5: the launcher, games of every console, the pause menu with its save slots, Doom, Dark Forces, Jedi Knight, The Phantom Menace, Metal Gear Solid, Monkey Island, the settings and a firmware update" width="80%">
 </p>
 
 > [!TIP]
@@ -225,7 +225,7 @@ https://github.com/user-attachments/assets/641a64b0-b3af-429b-8582-a38fc9a5cdad
 ## The launcher
 
 <p align="center">
-  <img src="docs/images/launcher.jpg" alt="The launcher on the Tab5: console tabs along the top, the NES games in a list with their save counts, The Legend of Zelda selected with its boxart, its name and a Play button" width="49%">
+  <img src="docs/images/launcher.jpg" alt="The launcher on the Tab5: console tabs along the top, the games in a list with their save counts, on the Game Boy's green background; Batman: The Animated Series is selected, with its boxart, its name and a Play button" width="49%">
   <img src="docs/images/launcher-picker.jpg" alt="The console picker: a tile per console in its colors with its game count, over the dimmed launcher" width="49%">
   <img src="docs/images/launcher-settings.jpg" alt="The settings panel slid in from the right: volume, mute, brightness, video scaling, resume last save and USB drive" width="49%">
   <img src="docs/images/pause-menu.jpg" alt="The pause menu in a game: resume, save, load, slot, reset and quit, the settings, and the picture of the chosen save slot" width="49%">
@@ -615,7 +615,7 @@ rollback on, a new firmware that resets before it is up (marked valid once
 the launcher runs) falls back to the slot it was updated from.
 
 <p align="center">
-  <img src="docs/images/update.jpg" alt="The Tab5 while it is updated: Updating firmware, 53 %, a progress bar, and the note to keep the USB cable connected" width="60%">
+  <img src="docs/images/update.jpg" alt="The Tab5 while it is updated: Updating firmware, 43 %, a progress bar, and the note to keep the USB cable connected" width="60%">
 </p>
 
 It only takes a firmware that can do the same in turn (it says so in its
