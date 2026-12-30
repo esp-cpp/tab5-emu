@@ -31,9 +31,9 @@ set(GBA_SDK_CORE ON)
 ### Metal Gear Solid (mgs_reversing decompilation on psyz, native, shared with
 ### esp-box-emu): mgs.core, from components/mgs/mgs_reversing/sdk ###
 set(MGS_SDK_CORE ON)
-### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native):
-### tpm.core, from components/tpm/sdk (it translates the game's code from the
-### player's own disc image when it starts) ###
+### Star Wars Episode I: The Phantom Menace (tpm-decomp on psyz, native, shared
+### with esp-box-emu): tpm.core, from components/tpm/tpm-decomp/sdk (it translates
+### Sony's libraries from the player's own disc image when it starts) ###
 set(TPM_SDK_CORE ON)
 set(TPM_COMPONENTS tpm) # (its Kconfig only)
 ### PICO-8 (femto8, shared with esp-box-emu): pico8.core, from
@@ -227,7 +227,10 @@ if(TPM_SDK_CORE)
     endif()
     list(APPEND EMU_SDK_CORE_ARGS_tpm "-DTPM_${v}=${x}")
   endforeach()
-  list(APPEND sdk_cores tpm ${CMAKE_CURRENT_LIST_DIR}/components/tpm/sdk)
+  # (Metal Gear Solid's psyz, and what its core has for the picture and the board)
+  list(APPEND EMU_SDK_CORE_ARGS_tpm "-DTPM_PSYZ=${CMAKE_CURRENT_LIST_DIR}/components/mgs/psyz"
+       "-DMGS_SDK=${CMAKE_CURRENT_LIST_DIR}/components/mgs/mgs_reversing/sdk")
+  list(APPEND sdk_cores tpm ${CMAKE_CURRENT_LIST_DIR}/components/tpm/tpm-decomp/sdk)
 endif()
 if(MGS_SDK_CORE)
   list(APPEND sdk_cores mgs ${CMAKE_CURRENT_LIST_DIR}/components/mgs/mgs_reversing/sdk)

@@ -9,8 +9,10 @@ RISC-V machine code when the game starts. The runtime around both is the
 PlayStation (BIOS, interrupts, DMA, CD-ROM, GPU ports), on psyz's software
 rasterizer, GTE and SPU, the same pieces the Metal Gear Solid port in
 `components/mgs` uses. It is an
-[emulator SDK](https://github.com/esp-cpp/emu-sdk) core: `tpm.core` (`sdk/`),
-which the firmware loads from the card when the game starts.
+[emulator SDK](https://github.com/esp-cpp/emu-sdk) core: `tpm.core`
+([tpm-decomp/sdk](https://github.com/esp-cpp/tpm-decomp/tree/main/sdk)), which the
+firmware loads from the card when the game starts. The ESP32-S3-BOX's is built from
+the same source.
 
 How it works, with diagrams: [docs/PLAYSTATION.md](../../docs/PLAYSTATION.md).
 
@@ -53,14 +55,8 @@ translator is checked against, frame by frame.)
 
 Nothing to set up: the firmware's build makes `tpm.core` with the other core
 files (`idf.py build`), passing it the "Star Wars Episode I" settings of
-`idf.py menuconfig` (`sdk/CMakeLists.txt`, by the same names less `CONFIG_`).
-On its own:
-
-```sh
-cmake -S sdk -B build-sdk -G Ninja -DEMU_SDK_DIR=<emu-sdk> -DEMU_SDK_ESPP_DIR=<espp> \
-      -DCMAKE_TOOLCHAIN_FILE=<emu-sdk>/cmake/toolchain-esp32p4.cmake
-cmake --build build-sdk   # -> build-sdk/tpm.core, for /sdcard/cores/
-```
+`idf.py menuconfig` (`tpm-decomp/sdk/CMakeLists.txt`, by the same names less `CONFIG_`).
+How it is built on its own: `tpm-decomp/sdk/README.md`.
 
 ## On the SD card
 

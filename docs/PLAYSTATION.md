@@ -195,7 +195,10 @@ flowchart TB
 - **Time.** The runtime moves the console's clock on at the ends of loops, and
   where the game waits. There it delivers the vertical blank, the disc's data
   and other interrupts.
-- **Movies** are decoded natively, with their sound.
+- **Movies** are decoded natively, with their sound: from the disc's bits
+  straight to the pixels.
+- **The [ESP32-S3-BOX](https://github.com/esp-cpp/esp-box-emu)** runs the same
+  source, but interprets Sony's libraries: it has no room for their translation.
 
 | CPU 0 | Priority | CPU 1 | Priority |
 |---|---|---|---|
