@@ -197,5 +197,5 @@ void Menu::update_slot_display() {
   const auto path = slot_image_callback_ ? slot_image_callback_() : std::string{};
   view_->set_slot_image(nullptr);
   const bool ok = slot_image_data_.load(path, slot_image_desc_);
-  view_->set_slot_image(ok ? &slot_image_desc_ : nullptr);
+  view_->set_slot_image(ok ? &slot_image_desc_ : nullptr, !path.empty());
 }
