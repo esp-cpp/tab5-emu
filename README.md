@@ -13,7 +13,7 @@
 > Knight running natively, all from one launcher on a microSD card.
 
 <p align="center">
-  <img src="docs/images/launcher.gif" alt="The tab5-emu launcher: scrolling down the NES games, each with its boxart and save count, then right through the consoles (Super Nintendo, Game Boy, Game Boy Color), each in its own colors" width="80%">
+  <img src="docs/images/highlights.webp" alt="The Tab5 filmed while it runs: the launcher, Super Mario World, Sonic the Hedgehog 2, The Minish Cap, the pause menu with its save slots, Doom, The Phantom Menace and Metal Gear Solid" width="80%">
 </p>
 
 > [!TIP]
@@ -131,7 +131,7 @@ source.
 https://github.com/user-attachments/assets/24d01f38-ea30-4a68-a6e2-731dbd7e1fb0
 
 <p>
-<img src="docs/images/mgs-opening.jpg" width="32%"> <img src="docs/images/mgs-codec.jpg" width="32%"> <img src="docs/images/mgs-item-menu.jpg" width="32%">
+<img src="docs/images/mgs-title.jpg" alt="Metal Gear Solid's title screen on the Tab5" width="32%"> <img src="docs/images/mgs-guards.jpg" alt="A cutscene: a guard at the elevator" width="32%"> <img src="docs/images/mgs-dock.jpg" alt="Snake at the dock, with the radar" width="32%">
 </p>
 
 The FoxdieTeam decompilation of the PlayStation game
@@ -152,7 +152,7 @@ discs work. See [components/mgs/README.md](components/mgs/README.md), and
 https://github.com/user-attachments/assets/a1001e13-553d-4048-aa23-dba5409316e3
 
 <p>
-<img src="docs/images/tpm-conference.jpg" width="32%"> <img src="docs/images/tpm-corridor.jpg" width="32%"> <img src="docs/images/tpm-pause.jpg" width="32%">
+<img src="docs/images/tpm-room.jpg" alt="The conference room, where the first level begins" width="32%"> <img src="docs/images/tpm-corridor.jpg" alt="Obi-Wan in the first level" width="32%"> <img src="docs/images/tpm-lightsaber.jpg" alt="The lightsaber in the corridor" width="32%">
 </p>
 
 The 1999 PlayStation game, USA Rev 1, through
@@ -183,7 +183,7 @@ Contributions are very welcome. See
 https://github.com/user-attachments/assets/2e6b5173-f53a-4591-8347-96aa53e222f2
 
 <p>
-<img src="docs/images/jk-corridor.jpg" width="32%"> <img src="docs/images/jk-explosion.jpg" width="32%"> <img src="docs/images/jk-catwalk.jpg" width="32%">
+<img src="docs/images/jk-corridor.jpg" alt="A corridor in the second level" width="32%"> <img src="docs/images/jk-lightsaber.jpg" alt="The lightsaber, in the level it is named after" width="32%"> <img src="docs/images/jk-catwalk.jpg" alt="A walkway, with energy cells picked up" width="32%">
 </p>
 
 The 1997 PC game through [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2)
@@ -210,16 +210,25 @@ games' own resolution, scaled up.
 | <img src="docs/images/snes-dkc.png" alt="Donkey Kong Country on the Super Nintendo core" width="100%"><br>**Super Nintendo**: Donkey Kong Country | <img src="docs/images/snes-smw.png" alt="Super Mario World's title screen" width="100%"><br>**Super Nintendo**: Super Mario World | <img src="docs/images/snes-chrono-trigger.png" alt="Chrono Trigger's opening" width="100%"><br>**Super Nintendo**: Chrono Trigger |
 | <img src="docs/images/gba-minish-cap.png" alt="The Minish Cap's title screen on the Game Boy Advance core" width="100%"><br>**Game Boy Advance**: The Minish Cap | <img src="docs/images/gba-metroid-fusion.png" alt="Metroid Fusion's title screen" width="100%"><br>**Game Boy Advance**: Metroid Fusion | <img src="docs/images/genesis-sonic3.png" alt="Sonic 3's opening on the Genesis core" width="100%"><br>**Genesis**: Sonic the Hedgehog 3 |
 | <img src="docs/images/nes-smb3.png" alt="Super Mario Bros. 3's world map on the NES core" width="100%"><br>**NES**: Super Mario Bros. 3 | <img src="docs/images/gbc-links-awakening.png" alt="Link's Awakening DX's opening on the Game Boy Color core" width="100%"><br>**Game Boy Color**: Link's Awakening DX | <img src="docs/images/gg-streets-of-rage-2.png" alt="Streets of Rage II's title screen on the Game Gear core" width="100%"><br>**Game Gear**: Streets of Rage II |
-| <img src="docs/images/doom.png" alt="Doom's first level" width="100%"><br>**Doom** (PrBoom) | <img src="docs/images/pico8-celeste.png" alt="Celeste's title screen on the PICO-8 core" width="100%"><br>**PICO-8**: Celeste | <img src="docs/images/gba-title.jpg" alt="A Game Boy Advance game on the Tab5's screen" width="100%"><br>**Game Boy Advance** on the panel |
+| <img src="docs/images/doom.png" alt="Doom's first level" width="100%"><br>**Doom** (PrBoom) | <img src="docs/images/pico8-celeste.png" alt="Celeste's title screen on the PICO-8 core" width="100%"><br>**PICO-8**: Celeste | |
+
+On the hardware (filmed: the picture is the running screen, set into a brighter
+exposure of the case):
+
+| | | |
+|:---:|:---:|:---:|
+| <img src="docs/images/hw-snes-smw.jpg" alt="Super Mario World on the Tab5" width="100%"><br>**Super Nintendo**: Super Mario World | <img src="docs/images/hw-genesis-sonic2.jpg" alt="Sonic the Hedgehog 2 on the Tab5" width="100%"><br>**Genesis**: Sonic the Hedgehog 2 | <img src="docs/images/hw-gba-minish-cap.jpg" alt="The Minish Cap on the Tab5" width="100%"><br>**Game Boy Advance**: The Minish Cap |
+| <img src="docs/images/hw-32x-star-wars.jpg" alt="Star Wars Arcade on the Tab5" width="100%"><br>**Sega 32X**: Star Wars Arcade | <img src="docs/images/hw-doom.jpg" alt="Doom on the Tab5" width="100%"><br>**Doom** (PrBoom) | <img src="docs/images/hw-scummvm-monkey.jpg" alt="The Secret of Monkey Island on the Tab5" width="100%"><br>**ScummVM**: The Secret of Monkey Island |
 
 https://github.com/user-attachments/assets/641a64b0-b3af-429b-8582-a38fc9a5cdad
 
 ## The launcher
 
 <p align="center">
-  <img src="docs/images/launcher.jpg" alt="The launcher: console tabs along the top, the NES games in a list with their save counts, Super Mario Bros. 3 selected with its boxart, its name and a Play button" width="32%">
-  <img src="docs/images/launcher-picker.jpg" alt="The console picker: a tile per console in its colors with its game count, over the dimmed launcher" width="32%">
-  <img src="docs/images/launcher-settings.jpg" alt="The settings panel slid in from the right: volume, mute, brightness, video scaling, resume last save and USB drive" width="32%">
+  <img src="docs/images/launcher.jpg" alt="The launcher on the Tab5: console tabs along the top, the NES games in a list with their save counts, The Legend of Zelda selected with its boxart, its name and a Play button" width="49%">
+  <img src="docs/images/launcher-picker.jpg" alt="The console picker: a tile per console in its colors with its game count, over the dimmed launcher" width="49%">
+  <img src="docs/images/launcher-settings.jpg" alt="The settings panel slid in from the right: volume, mute, brightness, video scaling, resume last save and USB drive" width="49%">
+  <img src="docs/images/pause-menu.jpg" alt="The pause menu in a game: resume, save, load, slot, reset and quit, the settings, and the picture of the chosen save slot" width="49%">
 </p>
 
 - **Games by console**: the list is grouped by console, and each console
@@ -604,6 +613,10 @@ the cable in); the launcher takes no game until it is done. A game must be
 quit first: the emulator does not write its flash while one runs. With
 rollback on, a new firmware that resets before it is up (marked valid once
 the launcher runs) falls back to the slot it was updated from.
+
+<p align="center">
+  <img src="docs/images/update.jpg" alt="The Tab5 while it is updated: Updating firmware, 53 %, a progress bar, and the note to keep the USB cable connected" width="60%">
+</p>
 
 It only takes a firmware that can do the same in turn (it says so in its
 image: emulink's `EmulinkAppDesc`): one from before the in-app update, or
