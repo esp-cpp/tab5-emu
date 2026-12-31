@@ -28,6 +28,7 @@ struct JitStats {
   unsigned long blocks, uops, bytes, calls, ran, flushes, pd_flushes;
 };
 extern "C" const JitStats *jit_stats(void);
+extern "C" bool jit_worker(void);
 
 namespace {
 
@@ -120,7 +121,7 @@ void close_all_files() {
 
 struct State {
   std::string ini;
-  sdk::task::Task *machine = nullptr, *video = nullptr, *sound = nullptr;
+  sdk::task::Task *machine = nullptr, *video = nullptr, *sound = nullptr, *recompiler = nullptr;
   std::atomic<bool> stop{false}, paused{false}, parked{false}, ended{false}, reset{false};
   bool end_reported = false;
   int width = 0, height = 0;
@@ -645,6 +646,10 @@ void machine_task(void *) {
     for (int i = 0; i < 4; i++) {
       pglue_step();   // (PC_STEP_COUNT instructions, then the devices)
     }
+    if (!g->recompiler) { // (no memory for its task: here, then)
+      while (jit_worker()) {
+      }
+    }
     const int64_t now = sdk::timer::now_us();
     if (now >= next_input) {
       next_input = now + kInputPeriodUs;
@@ -676,6 +681,16 @@ void machine_task(void *) {
       last_ran = j->ran;
       last_report = now;
       next_report = now + 10000000;
+    }
+  }
+}
+
+// The recompiler, on the other CPU: the machine asks it for the code of blocks that ran often, and interprets them until
+// it's there (tiny386's fast/fast_jit_async.h)
+void recompiler_task(void *) {
+  while (!g->stop) {
+    if (g->paused || !jit_worker()) {
+      sdk::timer::sleep_us(1000);
     }
   }
 }
@@ -786,7 +801,11 @@ public:
     } else {
       g_program_end.arm();
     }
-    g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0);
+    g->recompiler = sdk::task::start("pc_recompiler", recompiler_task, nullptr, 4096, -1, 1, sdk::memory::Kind::Psram);
+    if (!g->recompiler) {
+      psdk_print(1, "PC: no task for the recompiler on the other CPU");
+    }
+    g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0); // (it asks if there is a recompiler)
     g->video = sdk::task::start("pc_video", video_task, nullptr, 8192, 0, 1);
     g->sound = sdk::task::start("pc_sound", sound_task, nullptr, 4096, 1, 1);
     if (!g->machine || !g->video || !g->sound) {
@@ -897,7 +916,7 @@ private:
   static void join_tasks() {
     g->stop = true;
     g->paused = false;
-    for (auto *task : {&g->sound, &g->video, &g->machine}) {
+    for (auto *task : {&g->sound, &g->video, &g->recompiler, &g->machine}) {
       if (*task) {
         sdk::task::join(*task);
         *task = nullptr;
