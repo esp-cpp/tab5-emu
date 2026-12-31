@@ -19,8 +19,8 @@ extern "C" {
 /// is in <image>.undo; a call after one that was cut off puts that back first
 int win_shell(const char *image, const char *program, char *why, size_t why_size);
 
-/// Called before each of its writes to the image, if set
-extern void (*win_shell_before_write)(uint32_t sector, uint32_t count);
+/// Called before each of its writes to the image, if set: 0, or it isn't written
+extern int (*win_shell_before_write)(uint32_t sector, uint32_t count);
 
 #ifdef __cplusplus
 }

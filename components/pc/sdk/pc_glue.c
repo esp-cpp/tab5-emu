@@ -270,7 +270,9 @@ static int glue_start(const char *ini_path, const PglueStart *how, void *memory,
   }
   if (!goes_on) {
     if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0]) {
-      keep_changing();
+      if (keep_changing(glue_error, sizeof(glue_error))) {
+        return -1;
+      }
       const int fit = glue_set_program(conf.disks[0], how->start_program);
       keep_changed();
       if (!fit) {
@@ -336,11 +338,6 @@ int pglue_real_mode(void) {
   CPUI386_State state;
   cpui386_get_state(glue_pc->cpu, &state);
   return !(state.cr0 & 1);
-}
-int pglue_paging(void) {
-  CPUI386_State state;
-  cpui386_get_state(glue_pc->cpu, &state);
-  return (state.cr0 >> 31) & 1;
 }
 int pglue_no_desktop(void) { return glue_no_desktop; }
 void pglue_set_no_desktop(int on) { glue_no_desktop = on; }

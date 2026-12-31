@@ -94,8 +94,6 @@ long pglue_instructions(void);
 uint32_t pglue_idle_us(void);
 /// The CPU is in real mode: Windows (95) doesn't run, not yet or no more
 int pglue_real_mode(void);
-/// It has paging on: Windows runs (or another protected mode system)
-int pglue_paging(void);
 /// Windows was given the ini's program in place of its desktop (a PC that goes on where it was: as it was told)
 int pglue_no_desktop(void);
 void pglue_set_no_desktop(int on);

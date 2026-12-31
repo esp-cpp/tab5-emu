@@ -562,9 +562,14 @@ The pause menu has three settings for it:
 | **Back to last shutdown** | on: the next start is one from the beginning, with the disk as it was when Windows was shut down last (or when the PC was first started here, if it never was). What was saved since is lost, also by another `.pc` file with the same disk. It does that once. For another time, switch it off, start the PC, and switch it on again |
 
 The way back to the last shutdown ends when more than 96 MB of the disk were
-written since. PCs with a floppy image aren't kept. You can delete the `.kept`
-files at any time, and `.old` too, unless the PC doesn't start and says that its
-disk was being put back: then only `.old` has the rest.
+written since. PCs with a floppy image aren't kept.
+
+You can delete the `.kept` files at any time, and `.old` too, unless the PC doesn't
+start and says that its disk was being put back: then only `.old` has the rest. When
+you put a backup of the image in its place, delete its `.old` as well. If Windows
+can't switch the PC off itself and stays at "It's now safe to turn off your
+computer", choose the pause menu's **Reset** there, not **Quit**: that screen would
+be kept.
 
 ### cores.csv: which core plays which file
 

@@ -429,10 +429,10 @@ public:
     uint8_t no_desktop, known;
     uint16_t empty;
     int32_t shown;
-    uint8_t going_down, windows_ran, reserved[2];
+    uint8_t going_down, reserved[3];
   };
   Kept keep() const {
-    return {static_cast<uint8_t>(pglue_no_desktop()), known_, empty_, shown_, armed_ && step_ == Step::Off, 0, {}};
+    return {static_cast<uint8_t>(pglue_no_desktop()), known_, empty_, shown_, armed_ && step_ == Step::Off, {}};
   }
   /// It goes on. (Before Windows took "Shut Down", it looks again from the beginning)
   void arm(const Kept &was) {
@@ -616,29 +616,6 @@ private:
 };
 ProgramEnd g_program_end;
 
-// Windows is down, but the PC still on: "It's now safe to turn off your computer", where it can't do that itself; or its
-// MS-DOS mode. A PC that is quit then isn't kept: the next start is one from the beginning
-class WindowsDown {
-public:
-  void start(bool ran) { *this = {}, ran_ = ran ? kRan : 0; }
-  void poll(int64_t now) {
-    if (now < next_) {
-      return;
-    }
-    next_ = now + 500000;
-    ran_ += pglue_paging() && ran_ < kRan;
-    real_ = pglue_real_mode() ? real_ + 1 : 0;
-  }
-  bool ran() const { return ran_ == kRan; }
-  bool now() const { return ran() && real_ >= 4; }
-
-private:
-  static constexpr int kRan = 20; // (10 s)
-  int ran_ = 0, real_ = 0;
-  int64_t next_ = 0;
-};
-WindowsDown g_windows_down;
-
 // ---------------------------------------------------------------------------
 // the tasks
 // ---------------------------------------------------------------------------
@@ -664,7 +641,6 @@ void machine_task(void *) {
     if (g->reset.exchange(false)) {
       pglue_reset();
       g_program_end.arm();
-      g_windows_down.start(false);
     }
     for (int i = 0; i < 4; i++) {
       pglue_step();   // (PC_STEP_COUNT instructions, then the devices)
@@ -676,7 +652,6 @@ void machine_task(void *) {
         poll_input();
       }
       g_program_end.poll(now);
-      g_windows_down.poll(now);
       if (pglue_powered_off() && !g->ended) {
         sdk::console::print(sdk::console::Level::Info, "PC: powered off");
         g->ended = true;
@@ -808,10 +783,8 @@ public:
       ProgramEnd::Kept was;
       memcpy(&was, kept, sizeof(was));
       g_program_end.arm(was);
-      g_windows_down.start(was.windows_ran);
     } else {
       g_program_end.arm();
-      g_windows_down.start(false);
     }
     g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0);
     g->video = sdk::task::start("pc_video", video_task, nullptr, 8192, 0, 1);
@@ -896,7 +869,7 @@ public:
 
   void stop() noexcept override {
     join_tasks();
-    if (g->ended || g_windows_down.now()) {
+    if (g->ended) {
       pglue_end(PGLUE_SHUT_DOWN, nullptr);
     } else if (sdk::settings::value(kKeepPc) && pglue_can_keep()) {
       // the PC as it is, for the next time (2.5 s)
@@ -910,8 +883,7 @@ public:
       }
       release_input(); // (what is held now isn't held then)
       uint8_t kept[PGLUE_KEEP_BYTES] = {};
-      ProgramEnd::Kept is = g_program_end.keep();
-      is.windows_ran = g_windows_down.ran();
+      const ProgramEnd::Kept is = g_program_end.keep();
       static_assert(sizeof(is) <= sizeof(kept));
       memcpy(kept, &is, sizeof(is));
       pglue_end(PGLUE_KEEP, kept);

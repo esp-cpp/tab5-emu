@@ -431,14 +431,20 @@ int keep_start(PC *pc, const PglueStart *how, char *why, size_t why_size) {
 static int read_first(void *user, uint64_t sector, uint8_t *buf, int n) {
   return lseek(shell_fd, (off_t)sector * 512, SEEK_SET) < 0 || all(shell_fd, buf, (size_t)n * 512, 0) ? -1 : 0;
 }
-static void first_written(uint32_t sector, uint32_t count) { du_before_write(disks[0].undo, sector, (int)count); }
+static int first_written(uint32_t sector, uint32_t count) { return du_before_write(disks[0].undo, sector, (int)count); }
 
-void keep_changing(void) {
-  if (disk_count && disks[0].place == 0 && (shell_fd = open(disks[0].image, O_RDONLY)) >= 0) {
+int keep_changing(char *why, size_t why_size) {
+  if (disk_count && disks[0].place == 0) {
+    shell_fd = open(disks[0].image, O_RDONLY);
+    if (shell_fd < 0) {
+      snprintf(why, why_size, "%s can't be read", disks[0].image);
+      return -1;
+    }
     du_reader(disks[0].undo, read_first, NULL);
     du_syncing(disks[0].undo);
     win_shell_before_write = first_written;
   }
+  return 0;
 }
 void keep_changed(void) {
   if (shell_fd >= 0) {
@@ -487,7 +493,7 @@ int keep_end(PglueEnd how, const void *core) {
       // a point for the disks, and the machine for it (in the file that doesn't have the newest one: that stays good until
       // this one is)
       const uint32_t t0 = psdk_uticks();
-      const uint32_t this_one = (any_number() & ~1u) | 2 | (~du_point(disks[0].undo, DU_NEWEST) & 1);
+      const uint32_t this_one = (any_number() & ~1u) | 2 | (~du_file_id(disks[0].undo) & 1);
       const int kept = how == PGLUE_KEEP && !floppies && keep_write(this_one, core) == 0;
       for (int i = 0; i < disk_count; i++) {
         du_snapshot(disks[i].undo, this_one, kept ? my_tag : 0);

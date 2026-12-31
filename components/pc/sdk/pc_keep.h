@@ -16,8 +16,8 @@
 int keep_open(const PCConfig *conf, const char *ini_path, char *why, size_t why_size);
 /// After pc_new(), before the machine runs: 1: it goes on where it was, 0: it is to be started; -1 as above
 int keep_start(PC *pc, const PglueStart *how, char *why, size_t why_size);
-/// Around changes to the first disk's image by others than the machine (keep_attach() not called yet)
-void keep_changing(void);
+/// Around changes to the first disk's image by others than the machine (keep_attach() not called yet). 0, or -1 as above
+int keep_changing(char *why, size_t why_size);
 void keep_changed(void);
 /// The machine's writes from here on. 0, or -1 as above
 int keep_attach(char *why, size_t why_size);
