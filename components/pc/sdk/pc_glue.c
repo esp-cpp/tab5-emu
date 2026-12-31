@@ -337,6 +337,11 @@ int pglue_real_mode(void) {
   cpui386_get_state(glue_pc->cpu, &state);
   return !(state.cr0 & 1);
 }
+int pglue_paging(void) {
+  CPUI386_State state;
+  cpui386_get_state(glue_pc->cpu, &state);
+  return (state.cr0 >> 31) & 1;
+}
 int pglue_no_desktop(void) { return glue_no_desktop; }
 void pglue_set_no_desktop(int on) { glue_no_desktop = on; }
 

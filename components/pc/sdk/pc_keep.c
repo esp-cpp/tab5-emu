@@ -11,6 +11,9 @@
 
 #include "diskundo.h"
 #include "win_shell.h"
+#ifdef DU_TEST
+#include "undotest.h" // (test/keeptest.c's files, on which the power goes)
+#endif
 
 #define MOST_OLD (192u << 20)     // (bytes of <image>.old)
 #define CHUNK (128u << 10)        // (written and read at once)
@@ -37,6 +40,7 @@ static int floppies; // (they have no way back: the PC isn't kept)
 static const PCConfig *pc_conf;
 static char ini[256];
 static uint32_t config;
+static uint32_t my_tag; // (this ini's, not 0: whose the kept machine of a point is, and who went back to the last shutdown)
 static PC *machine;
 static uint8_t core_kept[PGLUE_KEEP_BYTES];
 static int resumed;
@@ -93,6 +97,7 @@ int keep_open(const PCConfig *conf, const char *ini_path, char *why, size_t why_
   snprintf(ini, sizeof(ini), "%s", ini_path);
   resumed = 0;
   pc_conf = conf;
+  my_tag = text_sum(2166136261u, ini_path) | 1;
   floppies = (conf->fdd[0] && conf->fdd[0][0]) || (conf->fdd[1] && conf->fdd[1][0]);
   // (what must be the same for a kept PC to go on)
   const uint32_t numbers[] = {(uint32_t)conf->mem_size, (uint32_t)conf->vga_mem_size, (uint32_t)conf->cpu_gen, (uint32_t)conf->fpu};
@@ -245,9 +250,9 @@ static int keep_write(uint32_t id, const void *core) {
   return bad ? -1 : 0;
 }
 
-// The memory from the file, and the devices' state looked at. FINE: `then` may put it into the machine (a block to
-// free); else the memory may be changed. NONE: there's no such file, or it is another session's, another PC's (its ini was
-// changed) or another version's; DAMAGED: it should be there, and isn't whole
+// The memory from the file, and the devices' state looked at. FINE: it can go into the machine (a block to free); else
+// the memory may be changed. NONE: there's no such file any more, or it is another PC's (its ini was changed) or another
+// version's; DAMAGED: it was written whole (its point says so), and isn't now
 enum { FINE, NONE, DAMAGED };
 static int keep_read(uint32_t id, Stream *s, void **block) {
   char path[280];
@@ -309,21 +314,38 @@ static uint32_t pieces(int point) {
   }
   return n;
 }
+// All disks to the point, or each to its last session's end: 1; 0: nothing was changed; -1: some are, or half (why)
+#define LAST_END -1
 static int go_back(int point, char *why, size_t why_size) {
-  const uint32_t n = pieces(point), t0 = psdk_uticks();
+  const uint32_t t0 = psdk_uticks();
+  uint32_t n = 0;
+  int changed = 0;
   for (int i = 0; i < disk_count; i++) {
+    const int to = point != LAST_END ? point : du_point(disks[i].undo, DU_NEWEST) ? DU_NEWEST : DU_SHUTDOWN;
+    if (!du_point(disks[i].undo, to)) {
+      psdk_print(1, "PC: too much was written since: %s can't go back", disks[i].image);
+      if (changed) {
+        snprintf(why, why_size, "%s can't be put back to what it was", disks[i].image);
+      }
+      return changed ? -1 : 0;
+    }
+    if (!du_pieces(disks[i].undo, to) && to == DU_NEWEST) {
+      continue;
+    }
     // (win_shell.c's change that was cut off, if there is one, is undone by this: its own undo would come too late)
     char path[280];
     snprintf(path, sizeof(path), "%s.undo", disks[i].image);
     unlink(path);
-    if (du_go_back(disks[i].undo, point)) {
-      if (i > 0 || du_half_way(disks[i].undo)) {
+    n += du_pieces(disks[i].undo, to);
+    if (du_go_back(disks[i].undo, to)) {
+      if (changed || du_half_way(disks[i].undo)) {
         snprintf(why, why_size, "%s can't be put back to what it was", disks[i].image);
         return -1;
       }
       psdk_print(1, "PC: its disk can't go back: a piece of what it had is damaged");
       return 0;
     }
+    changed = 1;
   }
   psdk_print(0, "PC: its disk is as it was: %u pieces put back, %u ms", (unsigned)n, (unsigned)((psdk_uticks() - t0) / 1000));
   return 1;
@@ -335,7 +357,7 @@ static int go_on(int point, int *damaged, char *why, size_t why_size) {
   Stream s;
   void *block;
   *damaged = 0;
-  if (!id) {
+  if (!id || du_tag(disks[0].undo, point) != my_tag) { // (no machine was kept then, or another ini's)
     return 0;
   }
   int r = keep_read(id, &s, &block);
@@ -348,6 +370,7 @@ static int go_on(int point, int *damaged, char *why, size_t why_size) {
     *damaged = r == DAMAGED;
     return 0;
   }
+  // (the older one becomes the newest by this, also if no piece has changed)
   int result = point == DU_OLDER ? go_back(point, why, why_size) : 1;
   if (result == 1) {
     Snapshot sn = {.mode = SNAP_LOAD, .io = from_stream, .user = &s};
@@ -376,23 +399,19 @@ int keep_start(PC *pc, const PglueStart *how, char *why, size_t why_size) {
   if (cut_off) {
     psdk_print(0, "PC: the last session was cut off");
   }
-  // back to the last shutdown: once, when the player has switched it on
-  int resume = how->resume && !floppies;
-  const int asked = how->last_shutdown && !du_note(disks[0].undo);
-  int back = asked ? DU_SHUTDOWN : cut_off && how->go_back ? (common(DU_NEWEST) ? DU_NEWEST : DU_SHUTDOWN) : -1;
-  if (back >= 0 && !common(back)) {
-    psdk_print(1, "PC: too much was written since: its disk can't go back");
-    back = -1;
-  }
-  if (back >= 0 && pieces(back) && go_back(back, why, why_size) < 0) {
+  // back to the last shutdown: once, when the player has switched it on: it was off at a start before, which the disk's file
+  // notes. (Not the other way round: a file that begins anew knows nothing, and a setting left on must do nothing then)
+  const int asked = how->last_shutdown && du_noted(disks[0].undo, my_tag);
+  const int back = asked ? DU_SHUTDOWN : LAST_END;
+  if ((asked || (cut_off && how->go_back)) && go_back(back, why, why_size) < 0) {
     return -1;
   }
-  if (how->last_shutdown != (int)du_note(disks[0].undo) && du_set_note(disks[0].undo, how->last_shutdown != 0)) {
+  if (du_set_note(disks[0].undo, my_tag, !how->last_shutdown) && asked) {
     snprintf(why, why_size, "%s.old can't be written: is the card full, or write-protected?", disks[0].image);
     return -1;
   }
   // (only if its disks haven't changed since)
-  if (resume && !asked && common(DU_NEWEST) && !pieces(DU_NEWEST)) {
+  if (how->resume && !floppies && !asked && common(DU_NEWEST) && !pieces(DU_NEWEST)) {
     int damaged;
     int r = go_on(DU_NEWEST, &damaged, why, why_size);
     if (r == 0 && damaged) {
@@ -471,7 +490,7 @@ int keep_end(PglueEnd how, const void *core) {
       const uint32_t this_one = (any_number() & ~1u) | 2 | (~du_point(disks[0].undo, DU_NEWEST) & 1);
       const int kept = how == PGLUE_KEEP && !floppies && keep_write(this_one, core) == 0;
       for (int i = 0; i < disk_count; i++) {
-        du_snapshot(disks[i].undo, this_one);
+        du_snapshot(disks[i].undo, this_one, kept ? my_tag : 0);
       }
       if (how == PGLUE_KEEP) {
         result = kept && common(DU_NEWEST) == this_one ? 0 : -1;
@@ -492,3 +511,12 @@ void keep_leave(void) {
   disk_count = 0;
   machine = NULL;
 }
+
+#ifdef DU_TEST
+void keep_power_cut(void) { // (all of this is new after one)
+  disk_count = 0;
+  machine = NULL;
+  resumed = 0;
+  shell_fd = -1;
+}
+#endif
