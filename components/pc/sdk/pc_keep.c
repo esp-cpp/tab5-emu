@@ -13,9 +13,11 @@
 #include "win_shell.h"
 #ifdef DU_TEST
 #include "undotest.h" // (test/keeptest.c's files, on which the power goes)
-#endif
-
+extern uint32_t test_most_old;
+#define MOST_OLD test_most_old
+#else
 #define MOST_OLD (192u << 20)     // (bytes of <image>.old)
+#endif
 #define CHUNK (128u << 10)        // (written and read at once)
 #define ROOM (256u << 10)         // (the devices' state: 100 KB)
 #define HEAD 4096
@@ -74,6 +76,9 @@ static void close_all(void) {
   disk_count = 0;
 }
 
+static const char kHalfWay[] = "%s was being put back, and that can't be finished. Is the card full? Or was the image "
+                               "replaced or changed since? (Then delete its .old file)";
+
 // A session without a record: what the disks' files say isn't true any more once their images are written. 0, or -1: that
 // can't be said in them
 static int no_record(char *why, size_t why_size) {
@@ -84,8 +89,7 @@ static int no_record(char *why, size_t why_size) {
   for (int i = 0; i < 4; i++) {
     const int r = is_disk(i) ? du_forget(pc_conf->disks[i]) : 0;
     if (r) {
-      snprintf(why, why_size, r > 0 ? "%s was being put back when that was cut off, and it can't be finished now (is the card full?)"
-                                    : "%s.old can't be written: is the card full, or write-protected?", pc_conf->disks[i]);
+      snprintf(why, why_size, r > 0 ? kHalfWay : "%s.old can't be written: is the card full, or write-protected?", pc_conf->disks[i]);
       return -1;
     }
   }
@@ -109,11 +113,12 @@ int keep_open(const PCConfig *conf, const char *ini_path, char *why, size_t why_
       config = (config ^ (uint32_t)st.st_size) * 16777619u;
     }
   }
+  const uint32_t this_start = any_number();
   for (int i = 0; i < 4; i++) {
     if (!is_disk(i)) {
       continue;
     }
-    DiskUndo *undo = du_open(conf->disks[i], any_number(), MOST_OLD);
+    DiskUndo *undo = du_open(conf->disks[i], this_start, MOST_OLD);
     if (!undo) {
       return no_record(why, why_size);
     }
@@ -121,7 +126,7 @@ int keep_open(const PCConfig *conf, const char *ini_path, char *why, size_t why_
     disks[disk_count].image = conf->disks[i];
     disks[disk_count++].place = i;
     if (du_half_way(undo)) {
-      snprintf(why, why_size, "%s was being put back when that was cut off, and it can't be finished now (is the card full?)", conf->disks[i]);
+      snprintf(why, why_size, kHalfWay, conf->disks[i]);
       keep_leave();
       return -1;
     }
@@ -319,16 +324,25 @@ static uint32_t pieces(int point) {
 static int go_back(int point, char *why, size_t why_size) {
   const uint32_t t0 = psdk_uticks();
   uint32_t n = 0;
-  int changed = 0;
-  for (int i = 0; i < disk_count; i++) {
-    const int to = point != LAST_END ? point : du_point(disks[i].undo, DU_NEWEST) ? DU_NEWEST : DU_SHUTDOWN;
-    if (!du_point(disks[i].undo, to)) {
-      psdk_print(1, "PC: too much was written since: %s can't go back", disks[i].image);
-      if (changed) {
-        snprintf(why, why_size, "%s can't be put back to what it was", disks[i].image);
-      }
-      return changed ? -1 : 0;
+  int changed = 0, to = point;
+  if (point == LAST_END) {
+    to = DU_SHUTDOWN;
+    for (int i = 0; i < disk_count; i++) {
+      to = du_point(disks[i].undo, DU_NEWEST) ? DU_NEWEST : to;
     }
+  }
+  // (all disks to the same moment, or none of them: one that went back alone doesn't fit the others)
+  if (!common(to)) {
+    psdk_print(1, "PC: its disk can't go back: too much was written since");
+    return 0;
+  }
+  for (int i = 0; i < disk_count && disk_count > 1; i++) {
+    if (!du_can_go_back(disks[i].undo, to)) {
+      psdk_print(1, "PC: %s can't go back: a piece of what it had is damaged", disks[i].image);
+      return 0;
+    }
+  }
+  for (int i = 0; i < disk_count; i++) {
     if (!du_pieces(disks[i].undo, to) && to == DU_NEWEST) {
       continue;
     }
@@ -486,8 +500,9 @@ int keep_end(PglueEnd how, const void *core) {
       du_synced(disks[i].undo);
     }
     if (how == PGLUE_SHUT_DOWN && synced) {
+      const uint32_t this_one = any_number() | 1;
       for (int i = 0; i < disk_count; i++) {
-        du_shut_down(disks[i].undo);
+        du_shut_down(disks[i].undo, this_one);
       }
     } else if (synced) {
       // a point for the disks, and the machine for it (in the file that doesn't have the newest one: that stays good until

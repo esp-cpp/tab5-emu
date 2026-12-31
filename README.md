@@ -566,10 +566,12 @@ written since. PCs with a floppy image aren't kept.
 
 You can delete the `.kept` files at any time, and `.old` too, unless the PC doesn't
 start and says that its disk was being put back: then only `.old` has the rest. When
-you put a backup of the image in its place, delete its `.old` as well. If Windows
+you put a backup of the image in its place, delete its `.old` as well. PCs with two
+hard disks go back with both, or not at all. If Windows
 can't switch the PC off itself and stays at "It's now safe to turn off your
 computer", choose the pause menu's **Reset** there, not **Quit**: that screen would
-be kept.
+be kept. The core doesn't notice such a shutdown either: "Back to last shutdown"
+leads to an earlier one then, or to the first start here.
 
 ### cores.csv: which core plays which file
 
