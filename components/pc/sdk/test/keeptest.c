@@ -1,10 +1,11 @@
 // pc_keep.c with diskundo.c, under QEMU: random sessions of three PCs with the same disk images (one of them with a floppy; every
 // fourth run has two disks), whose settings change; the power goes and the card fails anywhere (tiny386's rv32bench/testfiles.h),
-// files are damaged, the images are changed by others, or backups put in their place in the middle of a way back. After each start:
+// files are damaged, the images are changed by others, or, in the middle of a way back, changed or replaced by backups; in every
+// fifth run or so the record of what the images had is soon full. After each start:
 //   0. each image is one that was there once, as a whole: at a session's start or end, or when it was cut off. No excuses;
 //   1. a machine that goes on finds the disks it had, and its memory;
 //   2. the images are what they were before the start, unless the player wanted them back, or a kept machine's file was damaged;
-//   3. going back leads to where the last session ended, or where the PC was shut down.
+//   3. going back leads to where the last session ended, or where the PC was shut down, and all images go, or none.
 #include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -27,6 +28,7 @@
 static const char *const kImage = "disk.img", *const kImage2 = "disk2.img";
 static const uint32_t kFrom[2] = {0, S1}, kSectors[2] = {S1, S2};
 static int disks_used = 1;
+uint32_t test_most_old = 192u << 20;   // (pc_keep.c's)
 
 #include "testfiles.h"
 
@@ -39,7 +41,7 @@ static uint32_t hash(const void *p, size_t n) {
   for (size_t i = 0; i < n / 4; i++) h = (h ^ w[i]) * 16777619u, h ^= h >> 13;
   return h;
 }
-static unsigned long starts, went_on, went_older, went_back, went_shutdown, cold, refused, restored;
+static unsigned long starts, went_on, went_older, went_back, went_shutdown, cold, refused, restored, halves, deleted, stayed;
 static void must(int ok, const char *what) {
   if (!ok) { printf("keeptest: WRONG: %s (after %lu starts, %lu writes, %lu cuts, %lu errors)\n", what, starts, writes, cuts, fails); exit(1); }
 }
@@ -110,6 +112,12 @@ static uint32_t *states[2], states_n[2];
 static void a_state(int d) {
   states[d][states_n[d]++ % STATES] = hash(of(now, d), size_of(d));
 }
+static int was_there(int d) {   // (on the card now)
+  const uint32_t h = hash(of(disk, d), size_of(d));
+  for (uint32_t i = 0; i < STATES && i < states_n[d]; i++)
+    if (states[d][i] == h) return 1;
+  return 0;
+}
 static void read_disks(void) {
   for (int d = 0; d < 2; d++) {
     FILE *f = fopen(d ? kImage2 : kImage, "rb");
@@ -119,9 +127,7 @@ static void read_disks(void) {
 }
 static void rule_0(const char *when) {
   for (int d = 0; d < disks_used; d++) {
-    const uint32_t h = hash(of(disk, d), size_of(d));
-    int there = 0;
-    for (uint32_t i = 0; i < STATES && i < states_n[d] && !there; i++) there = states[d][i] == h;
+    const int there = was_there(d);
     if (!there) printf("keeptest: disk %d %s\n", d, when);
     must(there, "an image that never was, as a whole");
   }
@@ -175,9 +181,11 @@ int main(void) {
   if (c) { fscanf(c, "%ld %ld %d", &seed, &rounds, &talk); fclose(c); }
   rnd_state = seed * 2654435761u | 1;
   disks_used = seed % 4 == 1 ? 2 : 1;
+  const int little = seed % 5 == 0 || seed % 8 == 1;   // (these runs: more is written since a point than the record takes)
+  if (little) test_most_old = 33280 * (disks_used > 1 ? 10 : 40);
   for (int i = 0; i < BYTES / 4; i++) ((uint32_t *)now)[i] = rnd(0);
   for (int d = 0; d < 2; d++) write_whole(d, of(now, d)), add(&ends[d], d), add(&shuts[d], d), a_state(d);
-  const int calm = seed % 3 == 0;   // (these runs: mostly one PC, few cuts, but its files go bad: the older machine's turn)
+  const int calm = seed % 3 == 0 || seed % 8 == 1;   // (these runs: mostly one PC, few cuts, but its files go bad: the older machine's turn)
   static const char *const inis[3] = {"a.pc", "b.pc", "c.pc"};
   static volatile int maybe[3];      // was_off isn't sure: the record began anew, or an error came
   static volatile int resume[3] = {1, 1, 1}, back[3], shut[3], was_off[3], mem[3] = {12, 12, 12};
@@ -186,9 +194,15 @@ int main(void) {
   static volatile int spoiled;       // files were damaged since the last shutdown, or an error left the record void
   static volatile int moving;        // the images may be on their way back
   static volatile int others[2];
+  static volatile int replaced[2];   // in the middle of a way back: a backup is in the image's place
+  static volatile int half[2];       // or others changed it there, and it's half of an image
+  static volatile long end_at[2], shut_at[2];   // which session's end, which shutdown the images' points are: the same, or they stay
+  static volatile int end_known = 1, shut_known = 1;   // (not while one of them is being written)
   static volatile unsigned long fails_before;
   static volatile int damaged_kept;  // a kept machine's file went bad (until a session ends well)
   for (volatile long round = 0; round < rounds; round++) {
+    // (that start didn't get far, or the card failed: which records are new?)
+    if (starts == 1 || others[0] || others[1] || moving || fails != fails_before) end_known = shut_known = 0;
     if (setjmp(power)) {
       if (fails != fails_before) spoiled = 1;
       read_disks();
@@ -215,7 +229,7 @@ int main(void) {
     fails_before = fails;
     if (!moving && rnd(calm ? 5 : 14) == 0) {   // a file goes bad
       const int which = calm && rnd(8) ? 1 : rnd(4);
-      if (which == 0) { damage(rnd(disks_used) ? "disk2.img.old" : "disk.img.old", rnd(3) ? 32768 : 0, 1 << 30); spoiled = 1; }
+      if (which == 0) { damage(rnd(disks_used) ? "disk2.img.old" : "disk.img.old", rnd(3) ? 32768 : 0, 1 << 30); spoiled = 1; end_known = shut_known = 0; }
       else {
         char path[20];
         sprintf(path, "%s.kept%lu", inis[which - 1], (unsigned long)rnd(2));
@@ -232,20 +246,36 @@ int main(void) {
         *(d ? &image2_time : &image_time) = clock_now & ~1;
         others[d] = 1;
         a_state(d);
-      } else {          // or a way back was cut off, and a backup is put in its place
+      } else if (rnd(2)) {   // or a way back was cut off, and half of the image is changed by others
+        read_disks();
+        uint8_t *const at = of(disk, d);
+        int n = 0;
+        if (!replaced[d] && !half[d] && !was_there(d))
+          for (uint32_t s = 0; s < size_of(d); s += 32768)   // (those that went back already have a record, for certain)
+            n += !!memcmp(at + s, of(now, d) + s, s + 32768 < size_of(d) ? 32768 : size_of(d) - s);
+        if (n >= 2) {   // (one alone may be the one that was being written)
+          for (uint32_t s = 0; s < size_of(d); s += 32768)
+            if (memcmp(at + s, of(now, d) + s, s + 32768 < size_of(d) ? 32768 : size_of(d) - s)) at[s + rnd(512)] ^= 1 + rnd(255);
+          write_whole(d, at);
+          clock_now += 7200;
+          *(d ? &image2_time : &image_time) = clock_now & ~1;
+          half[d] = spoiled = 1;
+          halves++;
+        }
+      } else if (!half[d]) {   // or a backup is put in its place
         const Points *p = rnd(2) ? &ends[d] : &shuts[d];
         memcpy(of(now, d), p->was[rnd(p->n)], size_of(d));
         write_whole(d, of(now, d));
         clock_now += 4;   // (a copy has a time of its own, by whatever clock)
         *(d ? &image2_time : &image_time) = (rnd(2) ? clock_now : clock_now - 5000) & ~1;
-        spoiled = 1;
+        replaced[d] = spoiled = 1;
         restored++;
       }
     }
     const int me = rnd(calm ? 12 : 3) ? 0 : 1 + rnd(2);
     if (rnd(calm ? 40 : 6) == 0) resume[me] = !resume[me];
     if (rnd(6) == 0) back[me] = !back[me];
-    if (rnd(calm ? 25 : 6) == 0) shut[me] = !shut[me];
+    if (rnd(calm && !little ? 25 : 6) == 0) shut[me] = !shut[me];
     if (rnd(calm ? 60 : 12) == 0) mem[me] = mem[me] == 12 ? 14 : 12;
     static PCConfig conf;
     conf = (PCConfig){.mem_size = mem[me] << 20, .vga_mem_size = 1 << 20, .disks = {kImage, disks_used > 1 ? kImage2 : NULL}, .fdd = {me == 2 ? "floppy.img" : NULL}, .cpu_gen = 5, .fpu = 1};
@@ -279,9 +309,25 @@ int main(void) {
         for (int d = 0; d < disks_used; d++) must(same(d), "the image after a refused start");
         moving = 0;
       }
+      if (fails == failed && was_moving) {   // (then it says what to do, and the player does it: a backup, without .old)
+        must(strstr(why, "delete its .old file") != NULL, "a refused start says what to do");
+        for (int d = 0; d < disks_used; d++)
+          if (half[d] || replaced[d]) {
+            if (half[d]) memcpy(of(now, d), shuts[d].was[0], size_of(d));
+            write_whole(d, of(now, d));
+            remove(d ? "disk2.img.old" : "disk.img.old");
+            half[d] = replaced[d] = 0;
+            others[d] = 1;
+            deleted++;
+          }
+      }
       continue;
     }
     read_disks();
+    for (int d = 0; d < disks_used; d++) {
+      must(!half[d], "half of an image, changed by others, taken for a whole one");
+      replaced[d] = 0;
+    }
     rule_0("after keep_open()");
     for (int d = 0; d < disks_used; d++) {
       if (was_moving && !same(d)) {   // (a way back that was finished)
@@ -291,14 +337,15 @@ int main(void) {
       }
       must(same(d), "the image after keep_open()");
       if (others[d]) only(&ends[d], d), only(&shuts[d], d);
+      if (others[d] || starts == 1) end_at[d] = shut_at[d] = -starts;   // (a new record: as it was found)
     }
     if (others[0]) was_off[0] = was_off[1] = was_off[2] = 0;
     open_images();
-    trouble(12);
+    trouble(asked || back[me] ? 3 : 12);
     const int r = keep_start(&pc, &how, why, sizeof(why));
     read_disks();
     if (r < 0) {
-      must(fails != failed || spoiled || disks_used > 1, "a start refused by keep_start()");
+      must(fails != failed || spoiled, "a start refused by keep_start()");
       refused++;
       spoiled = 1;
       if (talk) printf("   refused: %s\n", why);
@@ -320,7 +367,24 @@ int main(void) {
       for (int i = 0; i < RAM; i += 4096) must(ram[i] == 0 || (i >= 0xa0000 && i < 0xc0000), "a new machine's memory isn't empty");
       cold++;
     }
-    int counted = 0;
+    int counted = 0, stays = 0;
+    if (r == 0 && disks_used > 1 && !was_moving && !any_others && fails == failed && (!same(0) || !same(1))) {
+      const int one_shutdown = !shut_known || shut_at[0] == shut_at[1], one_end = !end_known || end_at[0] == end_at[1];
+      must((asked && one_shutdown) || (wanted && one_end), "the images went back to two different moments");
+    }
+    if (clean && r == 0 && (sure_asked || (wanted && !asked))) {   // (too much was written since, for one of them? Or they have no
+                                                                   // moment in common, after others changed one)
+      int went = 0;
+      const int in_common = disks_used == 1 || (sure_asked ? shut_at[0] == shut_at[1] : end_at[0] == end_at[1]);
+      for (int d = 0; d < disks_used; d++) {
+        went |= !same(d);
+        stays |= !is(sure_asked ? &shuts[d] : &ends[d], d, of(disk, d));
+      }
+      must(!went || !stays, "an image went back, and the other one didn't");
+      if (sure_asked ? shut_known : end_known)
+        must(!stays || little || !in_common, "it didn't go back");
+      stayed += stays;
+    }
     for (int d = 0; d < disks_used; d++) {
       const uint8_t *is_now = of(disk, d);
       if (!same(d)) {
@@ -335,10 +399,10 @@ int main(void) {
         memcpy(of(now, d), is_now, size_of(d));
         if (clean) ends[d].n = 0;   // (that is the last end now)
         add(&ends[d], d);
-      } else if (clean) {
+      } else if (clean && !stays) {
         if (sure_asked) must(is(&shuts[d], d, is_now), "it didn't go back to the last shutdown");
         else if (wanted && !asked) must(is(&ends[d], d, is_now), "it didn't go back to the last session's end");
-        if (sure_asked) only(&ends[d], d);
+        if (sure_asked) only(&ends[d], d), end_at[d] = shut_at[d], end_known = shut_known;
       }
       others[d] = 0;
     }
@@ -375,7 +439,7 @@ int main(void) {
     }
     if (keep_attach(why, sizeof(why))) must(0, "keep_attach()");
     for (int k = rnd(30); k > 0; k--) {
-      const int d = rnd(disks_used);
+      const int d = little && disks_used > 1 && rnd(4) ? 1 : rnd(disks_used);
       const uint32_t n = 1 + rnd(rnd(4) ? 16 : 64), s = rnd(kSectors[d] - n);
       if (undo[d] && du_before_write(undo[d], s, n)) continue;
       put(d, s, n);
@@ -389,6 +453,8 @@ int main(void) {
     static uint8_t core[PGLUE_KEEP_BYTES];
     const PglueEnd end = rnd(6) == 0 ? PGLUE_SHUT_DOWN : resume[me] ? PGLUE_KEEP : PGLUE_DROP;
     unsure = 1;   // (while it ends)
+    end_known = 0;
+    if (end == PGLUE_SHUT_DOWN) shut_known = 0;
     for (int d = 0; d < disks_used; d++) {
       add(&ends[d], d);
       if (end == PGLUE_SHUT_DOWN) add(&shuts[d], d);
@@ -402,7 +468,11 @@ int main(void) {
       for (int d = 0; d < disks_used; d++) {
         ends[d].n = 1;
         if (end == PGLUE_SHUT_DOWN) shuts[d].n = 1;
+        end_at[d] = starts;
+        if (end == PGLUE_SHUT_DOWN) shut_at[d] = starts;
       }
+      end_known = 1;
+      if (end == PGLUE_SHUT_DOWN) shut_known = 1;
       if (end == PGLUE_SHUT_DOWN) spoiled = 0;
     }
     unsure = fails != failed;
@@ -413,6 +483,7 @@ int main(void) {
     cut = -1;
   }
   printf("keeptest: seed %ld fine: %lu starts: %lu went on, %lu from the beginning, %lu refused; the disk back: %lu a session, %lu to a "
-         "shutdown, %lu with an older machine; %lu power cuts, %lu errors, %lu backups put in place\n", seed, starts, went_on, cold, refused, went_back, went_shutdown, went_older, cuts, fails, restored);
+         "shutdown, %lu with an older machine; %lu power cuts, %lu errors; in a way back %lu backups put in place, %lu images changed, %lu files deleted; too "
+         "much written for one %lu\n", seed, starts, went_on, cold, refused, went_back, went_shutdown, went_older, cuts, fails, restored, halves, deleted, stayed);
   return 0;
 }
