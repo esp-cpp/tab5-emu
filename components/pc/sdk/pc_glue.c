@@ -282,7 +282,9 @@ static int glue_start(const char *ini_path, const PglueStart *how, void *memory,
     load_bios_and_reset(glue_pc);
     glue_pc->boot_start_time = get_uticks();
   }
-  keep_attach();
+  if (keep_attach(glue_error, sizeof(glue_error))) {
+    return -1;
+  }
   *width = conf.width;
   *height = conf.height;
   psdk_print(0, "PC: %ld KB, VGA %ld KB, a %s86%s, %dx%d; %s", conf.mem_size >> 10, conf.vga_mem_size >> 10,
@@ -300,7 +302,14 @@ int pglue_init(const char *ini_path, const PglueStart *how, void *memory, size_t
 }
 
 const void *pglue_resumed(void) { return keep_core(); }
-int pglue_end(PglueEnd how, const void *keep) { return keep_end(how, keep); }
+int pglue_can_keep(void) { return keep_possible(); }
+int pglue_end(PglueEnd how, const void *keep) {
+  if (how == PGLUE_NOT_RUN) {
+    keep_leave();
+    return 0;
+  }
+  return keep_end(how, keep);
+}
 
 static volatile int glue_waited; // (the guest halted since the last frame: it has time)
 

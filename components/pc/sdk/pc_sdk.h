@@ -51,7 +51,8 @@ typedef struct {
 typedef struct {
   int start_program; ///< with the ini's [start] program in place of Windows' desktop (win_shell.h)
   int resume;        ///< where it was, if it was kept (pglue_end())
-  int go_back;       ///< after a session that was cut off: back to the last end of one, with the disk as it was then
+  int go_back;       ///< after a session that was cut off: with the disk as it was before that (and the PC, if it was kept)
+  int last_shutdown; ///< from the beginning, with the disk as it was when the PC was shut down last: once, when this changes to 1
 } PglueStart;
 /// The machine of the ini file at `ini_path` (tiny386's format; paths in it
 /// relative to its folder), its RAM and VGA RAM in `memory`: 0, or -1 (-2: too
@@ -62,9 +63,9 @@ int pglue_init(const char *ini_path, const PglueStart *how, void *memory, size_t
 #define PGLUE_KEEP_BYTES 64
 const void *pglue_resumed(void);
 /// The end of the session, with all its tasks gone: the PC was shut down; or it is kept as it is (with
-/// PGLUE_KEEP_BYTES of the core's own), 2.5 s for 12 MB of RAM; or neither (also after a failed start; nothing
-/// if it was called before). 0, or -1: it couldn't be kept
-typedef enum { PGLUE_SHUT_DOWN, PGLUE_KEEP, PGLUE_DROP } PglueEnd;
+/// PGLUE_KEEP_BYTES of the core's own), 2.5 s for 12 MB of RAM; or neither; or it never ran. 0, or -1: it couldn't be kept
+typedef enum { PGLUE_SHUT_DOWN, PGLUE_KEEP, PGLUE_DROP, PGLUE_NOT_RUN } PglueEnd;
+int pglue_can_keep(void);
 int pglue_end(PglueEnd how, const void *keep);
 /// The picture as it is, darker, and a line of text over it (its tasks gone): shown while the PC is kept
 void pglue_picture_with(const char *text, PgluePicture *p);

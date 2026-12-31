@@ -429,15 +429,21 @@ public:
     uint8_t no_desktop, known;
     uint16_t empty;
     int32_t shown;
+    uint8_t going_down, reserved[3];
   };
-  Kept keep() const { return {static_cast<uint8_t>(pglue_no_desktop()), known_, empty_, shown_}; }
-  /// It goes on. (While it was shutting Windows down, it looks again from the beginning)
+  Kept keep() const {
+    return {static_cast<uint8_t>(pglue_no_desktop()), known_, empty_, shown_, armed_ && step_ == Step::Off, {}};
+  }
+  /// It goes on. (Before Windows took "Shut Down", it looks again from the beginning)
   void arm(const Kept &was) {
     pglue_set_no_desktop(was.no_desktop);
     arm();
     known_ = was.known != 0;
     empty_ = was.empty;
     shown_ = was.shown;
+    if (armed_ && was.going_down) {
+      step_ = Step::Off;
+    }
   }
   /// At Windows' window: the player's buttons are not for it (Start and Select,
   /// for the pause menu, would close it). But they are for what Windows may ask
@@ -675,7 +681,7 @@ void machine_task(void *) {
 }
 
 // the settings (kSettings), by their places
-enum : uint32_t { kBusyFrames, kStartProgram, kKeepPc, kAfterCut };
+enum : uint32_t { kBusyFrames, kStartProgram, kKeepPc, kAfterCut, kLastShutdown };
 
 // how many frames a second while the guest works: fewer are more speed for it (pglue_vga_step())
 void apply_settings() {
@@ -752,7 +758,8 @@ public:
     int width = kMaxWidth, height = kMaxHeight;
     const PglueStart how = {.start_program = static_cast<int>(sdk::settings::value(kStartProgram)),
                             .resume = static_cast<int>(sdk::settings::value(kKeepPc)),
-                            .go_back = static_cast<int>(sdk::settings::value(kAfterCut))};
+                            .go_back = static_cast<int>(sdk::settings::value(kAfterCut)),
+                            .last_shutdown = static_cast<int>(sdk::settings::value(kLastShutdown))};
     if (const int err = pglue_init(game.rom_path, &how, game.scratch, game.scratch_size, &width, &height); err != 0) {
       sdk::console::print(sdk::console::Level::Error, "PC: %s", pglue_error());
       cleanup();
@@ -763,6 +770,7 @@ public:
     apply_settings();
     g->audio = static_cast<int16_t *>(sdk::memory::alloc(kAudioChunk * 4, sdk::memory::Kind::Psram, 0));
     if (!g->audio) {
+      pglue_end(PGLUE_NOT_RUN, nullptr);
       cleanup();
       return sdk::Status::NoMemory;
     }
@@ -862,7 +870,7 @@ public:
     join_tasks();
     if (g->ended) {
       pglue_end(PGLUE_SHUT_DOWN, nullptr);
-    } else if (sdk::settings::value(kKeepPc)) {
+    } else if (sdk::settings::value(kKeepPc) && pglue_can_keep()) {
       // the PC as it is, for the next time (2.5 s)
       PgluePicture pic;
       pglue_picture_with("Saving, to continue here next time", &pic);
@@ -955,7 +963,8 @@ const sdk::settings::Setting kSettings[] = {
      .step = 1,
      .choices = nullptr,
      .choice_count = 0},
-    // (it wasn't quit nor shut down: the disk with all that was written, as after a power cut; or as it was at the last end)
+    // (it was neither quit nor shut down: the disk with all that was written, as after a power cut; or as it was before that
+    // session)
     {.key = "after_cut",
      .label = "After a sudden end",
      .kind = sdk::settings::Kind::Choice,
@@ -965,6 +974,16 @@ const sdk::settings::Setting kSettings[] = {
      .step = 1,
      .choices = kAfterCutChoices,
      .choice_count = 2},
+    // (at the next start, once: off and on again for another time)
+    {.key = "last_shutdown",
+     .label = "Back to last shutdown",
+     .kind = sdk::settings::Kind::Toggle,
+     .default_value = 0,
+     .min = 0,
+     .max = 1,
+     .step = 1,
+     .choices = nullptr,
+     .choice_count = 0},
 };
 
 const sdk::CoreInfo s_info = {
@@ -980,7 +999,7 @@ const sdk::CoreInfo s_info = {
     .settings = kSettings,
     .setting_count = std::size(kSettings),
     .scratch_bytes = kScratchBytes,
-    .per_game_settings = 1u << kStartProgram, // (each PC has its own program, or none)
+    .per_game_settings = 1u << kStartProgram | 1u << kLastShutdown, // (each PC has its own program, or none, and disk)
 };
 
 } // namespace

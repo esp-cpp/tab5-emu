@@ -540,26 +540,31 @@ needs a USB keyboard.
 
 Quit a PC from the pause menu, in the middle of a game if you like: it is kept as
 it is (3 seconds), and the next time it goes on there, 3 seconds after Play instead
-of the 44 of a start with Golf. End it in Windows or DOS itself, and
-the next start is one from the beginning.
+of the 44 of a start with Golf. End it in Windows or DOS itself, and the next start
+is one from the beginning.
 
 A running Windows and its disk belong together, so the disk has a way back:
 
 - **The disk image is always the newest one.** (Before you copy it, shut Windows
   down: one that is only kept has some of its writes still in its memory.)
-- What a piece of it had before goes into `<image>.old`. If the PC kept last can't
-  be read, the one before it goes on, with the disk as it was then.
-- After a **sudden end** (the battery was empty, say) the PC starts from the
-  beginning, with all that was written to its disk. If you'd rather lose what was
-  done since: with **After a sudden end** on "Go back" in the pause menu, it goes on
-  where you quit it last, or starts with the disk as it was when Windows was last
-  shut down.
-- Changed the image on a computer? Then the kept PC doesn't fit it any more, and
-  is left alone: a start from the beginning.
+- What a piece of it had before goes into `<image>.old`. If the PC kept last turns
+  out to be damaged, the one kept before it goes on, with the disk as it was then.
+  What was saved in between is lost in that case.
+- Changed the image on a computer? Then the kept PC doesn't fit it any more, and is
+  left alone: a start from the beginning.
 
-**Continue where it was**, in the pause menu, switches it off. The `.kept` and `.old`
-files can be deleted at any time: the disk image doesn't need them. PCs with a
-floppy image aren't kept.
+The pause menu has three settings for it:
+
+| | |
+|---|---|
+| **Continue where it was** | off: every start is one from the beginning |
+| **After a sudden end** (the battery was empty, say) | "Keep the disk": Windows starts from the beginning, with all that was written. "Go back": the PC goes on where you quit it last, with its disk as it was then |
+| **Back to last shutdown** | on: the next start is one from the beginning, with the disk as it was when Windows was shut down last. What was saved since is lost. Once: switch it off and on again for another time |
+
+The way back to the last shutdown ends when more than 96 MB of the disk were
+written since. PCs with a floppy image aren't kept. You can delete the `.kept`
+files at any time, and `.old` too, unless the PC doesn't start and says that its
+disk was being put back: then only `.old` has the rest.
 
 ### cores.csv: which core plays which file
 

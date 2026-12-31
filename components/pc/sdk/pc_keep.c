@@ -33,6 +33,8 @@ static struct {
   int place; // (tiny386's disks[])
 } disks[4];
 static int disk_count;
+static int floppies; // (they have no way back: the PC isn't kept)
+static const PCConfig *pc_conf;
 static char ini[256];
 static uint32_t config;
 static PC *machine;
@@ -59,6 +61,8 @@ static uint32_t any_number(void) {
   return sum(2166136261u, from, sizeof(from));
 }
 
+static int is_disk(int i) { return pc_conf->disks[i] && pc_conf->disks[i][0] && !pc_conf->iscd[i]; }
+
 static void close_all(void) {
   for (int i = 0; i < disk_count; i++) {
     du_close(disks[i].undo);
@@ -66,9 +70,30 @@ static void close_all(void) {
   disk_count = 0;
 }
 
+// A session without a record: what the disks' files say isn't true any more once their images are written. 0, or -1: that
+// can't be said in them
+static int no_record(char *why, size_t why_size) {
+  for (int i = 0; i < disk_count; i++) {
+    du_leave(disks[i].undo);
+  }
+  disk_count = 0;
+  for (int i = 0; i < 4; i++) {
+    const int r = is_disk(i) ? du_forget(pc_conf->disks[i]) : 0;
+    if (r) {
+      snprintf(why, why_size, r > 0 ? "%s was being put back when that was cut off, and it can't be finished now (is the card full?)"
+                                    : "%s.old can't be written: is the card full, or write-protected?", pc_conf->disks[i]);
+      return -1;
+    }
+  }
+  psdk_print(1, "PC: no record of what is written to its disk: the PC can't be kept");
+  return 0;
+}
+
 int keep_open(const PCConfig *conf, const char *ini_path, char *why, size_t why_size) {
   snprintf(ini, sizeof(ini), "%s", ini_path);
   resumed = 0;
+  pc_conf = conf;
+  floppies = (conf->fdd[0] && conf->fdd[0][0]) || (conf->fdd[1] && conf->fdd[1][0]);
   // (what must be the same for a kept PC to go on)
   const uint32_t numbers[] = {(uint32_t)conf->mem_size, (uint32_t)conf->vga_mem_size, (uint32_t)conf->cpu_gen, (uint32_t)conf->fpu};
   config = sum(2166136261u, numbers, sizeof(numbers));
@@ -79,27 +104,20 @@ int keep_open(const PCConfig *conf, const char *ini_path, char *why, size_t why_
       config = (config ^ (uint32_t)st.st_size) * 16777619u;
     }
   }
-  for (int i = 0; i < 2; i++) {
-    if (conf->fdd[i] && conf->fdd[i][0]) {
-      return 0; // (floppies have no way back: the PC isn't kept)
-    }
-  }
   for (int i = 0; i < 4; i++) {
-    if (!conf->disks[i] || !conf->disks[i][0] || conf->iscd[i]) {
+    if (!is_disk(i)) {
       continue;
     }
     DiskUndo *undo = du_open(conf->disks[i], any_number(), MOST_OLD);
     if (!undo) {
-      psdk_print(1, "PC: no way back for %s: the PC can't be kept", conf->disks[i]);
-      close_all();
-      return 0;
+      return no_record(why, why_size);
     }
     disks[disk_count].undo = undo;
     disks[disk_count].image = conf->disks[i];
     disks[disk_count++].place = i;
     if (du_half_way(undo)) {
-      snprintf(why, why_size, "%s: it was being put back when the power went, and that can't be finished", conf->disks[i]);
-      close_all();
+      snprintf(why, why_size, "%s was being put back when that was cut off, and it can't be finished now (is the card full?)", conf->disks[i]);
+      keep_leave();
       return -1;
     }
   }
@@ -227,45 +245,47 @@ static int keep_write(uint32_t id, const void *core) {
   return bad ? -1 : 0;
 }
 
-// The memory from the file, and the devices' state looked at: 1: `then` may put it
-// into the machine (a block to free), 0: nothing of use; the memory may be changed
+// The memory from the file, and the devices' state looked at. FINE: `then` may put it into the machine (a block to
+// free); else the memory may be changed. NONE: there's no such file, or it is another session's, another PC's (its ini was
+// changed) or another version's; DAMAGED: it should be there, and isn't whole
+enum { FINE, NONE, DAMAGED };
 static int keep_read(uint32_t id, Stream *s, void **block) {
   char path[280];
   file_of(id, path, sizeof(path));
   *block = NULL;
   *s = (Stream){.fd = open(path, O_RDONLY), .sum = 2166136261u};
   if (s->fd < 0) {
-    return 0;
+    return NONE;
   }
   Head h;
+  int result = DAMAGED;
   s->buf = room(block);
-  int ok = s->buf && all(s->fd, s->buf, HEAD, 0) == 0;
-  if (ok) {
+  if (s->buf && all(s->fd, s->buf, HEAD, 0) == 0) {
     memcpy(&h, s->buf, sizeof(h));
-    ok = h.magic == MAGIC && h.format == FORMAT && h.sum == sum(2166136261u, &h, offsetof(Head, sum)) && h.id == id &&
-         h.config == config && h.devices <= ROOM;
-  }
-  if (ok) {
-    s->left = h.memory;
-    Snapshot sn = {.mode = SNAP_LOAD, .io = from_stream, .user = s};
-    ok = pc_snapshot_memory(machine, &sn) == 0 && s->left == 0 && s->sum == h.memory_sum;
-  }
-  if (ok) {
-    ok = all(s->fd, s->buf, h.devices, 0) == 0 && sum(2166136261u, s->buf, h.devices) == h.devices_sum;
-    s->at = 0;
-    s->size = h.devices;
+    if (h.magic == MAGIC && h.format == FORMAT && h.sum == sum(2166136261u, &h, offsetof(Head, sum))) {
+      if (h.id != id || h.config != config || h.devices > ROOM) {
+        result = NONE;
+      } else {
+        s->left = h.memory;
+        Snapshot sn = {.mode = SNAP_LOAD, .io = from_stream, .user = s};
+        if (pc_snapshot_memory(machine, &sn) == 0 && s->left == 0 && s->sum == h.memory_sum &&
+            all(s->fd, s->buf, h.devices, 0) == 0 && sum(2166136261u, s->buf, h.devices) == h.devices_sum) {
+          // (all of it is as it was written: would the machine take it?)
+          s->at = 0;
+          s->size = h.devices;
+          sn = (Snapshot){.mode = SNAP_CHECK, .io = from_stream, .user = s};
+          result = pc_snapshot(machine, &sn) == 0 ? FINE : NONE;
+          s->at = 0;
+          memcpy(core_kept, h.core, sizeof(core_kept));
+        }
+      }
+    }
   }
   close(s->fd);
-  if (ok) {
-    Snapshot sn = {.mode = SNAP_CHECK, .io = from_stream, .user = s};
-    ok = pc_snapshot(machine, &sn) == 0;
-    s->at = 0;
-    memcpy(core_kept, h.core, sizeof(core_kept));
-  }
-  if (!ok) {
+  if (result != FINE) {
     free(*block);
   }
-  return ok;
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -292,20 +312,56 @@ static uint32_t pieces(int point) {
 static int go_back(int point, char *why, size_t why_size) {
   const uint32_t n = pieces(point), t0 = psdk_uticks();
   for (int i = 0; i < disk_count; i++) {
+    // (win_shell.c's change that was cut off, if there is one, is undone by this: its own undo would come too late)
+    char path[280];
+    snprintf(path, sizeof(path), "%s.undo", disks[i].image);
+    unlink(path);
     if (du_go_back(disks[i].undo, point)) {
       if (i > 0 || du_half_way(disks[i].undo)) {
         snprintf(why, why_size, "%s can't be put back to what it was", disks[i].image);
         return -1;
       }
+      psdk_print(1, "PC: its disk can't go back: a piece of what it had is damaged");
       return 0;
     }
-    // (a change of its shell that was cut off is undone by this too)
-    char path[280];
-    snprintf(path, sizeof(path), "%s.undo", disks[i].image);
-    unlink(path);
   }
   psdk_print(0, "PC: its disk is as it was: %u pieces put back, %u ms", (unsigned)n, (unsigned)((psdk_uticks() - t0) / 1000));
   return 1;
+}
+
+// The machine from the point's file: 1; 0: it isn't there or damaged (*damaged)
+static int go_on(int point, int *damaged, char *why, size_t why_size) {
+  const uint32_t id = common(point), t0 = psdk_uticks();
+  Stream s;
+  void *block;
+  *damaged = 0;
+  if (!id) {
+    return 0;
+  }
+  int r = keep_read(id, &s, &block);
+  if (r == DAMAGED) { // (once more: it may have been the card)
+    r = keep_read(id, &s, &block);
+  }
+  if (r != FINE) {
+    psdk_print(r == DAMAGED, "PC: it can't go on where it was %s: %s", point == DU_NEWEST ? "last" : "before",
+               r == DAMAGED ? "the file is damaged" : "there's no file for that");
+    *damaged = r == DAMAGED;
+    return 0;
+  }
+  int result = point == DU_OLDER ? go_back(point, why, why_size) : 1;
+  if (result == 1) {
+    Snapshot sn = {.mode = SNAP_LOAD, .io = from_stream, .user = &s};
+    resumed = pc_snapshot(machine, &sn) == 0;
+    if (!resumed) { // (looked at before: no memory for it)
+      snprintf(why, why_size, "no memory for the PC as it was kept");
+      result = -1;
+    }
+  }
+  free(block);
+  if (result == 1) {
+    psdk_print(0, "PC: it goes on where it was, %u ms", (unsigned)((psdk_uticks() - t0) / 1000));
+  }
+  return result;
 }
 
 int keep_start(PC *pc, const PglueStart *how, char *why, size_t why_size) {
@@ -313,57 +369,42 @@ int keep_start(PC *pc, const PglueStart *how, char *why, size_t why_size) {
   if (!disk_count) {
     return 0;
   }
-  int cut_off = 0, changed = 0;
+  int cut_off = 0;
   for (int i = 0; i < disk_count; i++) {
     cut_off |= !du_was_closed(disks[i].undo);
   }
   if (cut_off) {
     psdk_print(0, "PC: the last session was cut off");
   }
-  const int back = cut_off && how->go_back;
-  for (int point = DU_NEWEST; how->resume && point <= DU_OLDER; point++) {
-    const uint32_t id = common(point), t0 = psdk_uticks();
-    if (!id) {
-      continue;
-    }
-    if (point == DU_NEWEST && pieces(point) && !back) {
-      break; // (its disks went on since: that is newer)
-    }
-    Stream s;
-    void *block;
-    changed = 1;
-    if (!keep_read(id, &s, &block)) {
-      psdk_print(1, "PC: the PC kept %s can't be read", point == DU_NEWEST ? "last" : "before");
-      continue;
-    }
-    int r = pieces(point) || point == DU_OLDER ? go_back(point, why, why_size) : 1;
-    if (r == 1) {
-      Snapshot sn = {.mode = SNAP_LOAD, .io = from_stream, .user = &s};
-      resumed = pc_snapshot(machine, &sn) == 0;
-      if (!resumed) { // (looked at before: no memory for it)
-        snprintf(why, why_size, "no memory for the PC as it was kept");
-        r = -1;
-      }
-    }
-    free(block);
-    if (r < 0) {
-      return -1;
-    }
-    if (resumed) {
-      psdk_print(0, "PC: it goes on where it was, %u ms", (unsigned)((psdk_uticks() - t0) / 1000));
-      return 1;
-    }
+  // back to the last shutdown: once, when the player has switched it on
+  int resume = how->resume && !floppies;
+  const int asked = how->last_shutdown && !du_note(disks[0].undo);
+  int back = asked ? DU_SHUTDOWN : cut_off && how->go_back ? (common(DU_NEWEST) ? DU_NEWEST : DU_SHUTDOWN) : -1;
+  if (back >= 0 && !common(back)) {
+    psdk_print(1, "PC: too much was written since: its disk can't go back");
+    back = -1;
   }
-  if (changed) { // (the memory as pc_new() makes it)
+  if (back >= 0 && pieces(back) && go_back(back, why, why_size) < 0) {
+    return -1;
+  }
+  if (how->last_shutdown != (int)du_note(disks[0].undo) && du_set_note(disks[0].undo, how->last_shutdown != 0)) {
+    snprintf(why, why_size, "%s.old can't be written: is the card full, or write-protected?", disks[0].image);
+    return -1;
+  }
+  // (only if its disks haven't changed since)
+  if (resume && !asked && common(DU_NEWEST) && !pieces(DU_NEWEST)) {
+    int damaged;
+    int r = go_on(DU_NEWEST, &damaged, why, why_size);
+    if (r == 0 && damaged) {
+      r = go_on(DU_OLDER, &damaged, why, why_size);
+    }
+    if (r != 0) {
+      return r;
+    }
+    // (the memory as pc_new() makes it)
     memset(pc->phys_mem, 0, 0xa0000);
     memset(pc->phys_mem + 0xc0000, 0, (size_t)pc->phys_mem_size - 0xc0000);
     memset(pc->vga_mem, 0, (size_t)pc->vga_mem_size);
-  }
-  if (back && common(DU_SHUTDOWN) && pieces(DU_SHUTDOWN) && go_back(DU_SHUTDOWN, why, why_size) < 0) {
-    return -1;
-  }
-  for (int i = 0; i < disk_count; i++) {
-    du_drop_snapshots(disks[i].undo);
   }
   return 0;
 }
@@ -390,21 +431,23 @@ void keep_changed(void) {
   }
 }
 
-void keep_attach(void) {
+static int ide_undo(int i, DiskUndo *undo) {
+  return ide_set_undo(disks[i].place < 2 ? machine->ide : machine->ide2, disks[i].place & 1, undo);
+}
+
+int keep_attach(char *why, size_t why_size) {
   for (int i = 0; i < disk_count; i++) {
-    if (ide_set_undo(disks[i].place < 2 ? machine->ide : machine->ide2, disks[i].place & 1, disks[i].undo)) {
-      psdk_print(1, "PC: no way back for %s: the PC can't be kept", disks[i].image);
-      for (int k = 0; k < i; k++) {
-        ide_set_undo(disks[k].place < 2 ? machine->ide : machine->ide2, disks[k].place & 1, NULL);
+    if (ide_undo(i, disks[i].undo)) { // (an image with a header of its own)
+      while (i-- > 0) {
+        ide_undo(i, NULL);
       }
-      for (int k = 0; k < disk_count; k++) {
-        du_shut_down(disks[k].undo); // (its time tells the next session that it changed since)
-      }
-      close_all();
-      return;
+      return no_record(why, why_size);
     }
   }
+  return 0;
 }
+
+int keep_possible(void) { return disk_count && machine && !floppies; }
 
 const void *keep_core(void) { return resumed ? core_kept : NULL; }
 
@@ -421,16 +464,19 @@ int keep_end(PglueEnd how, const void *core) {
       for (int i = 0; i < disk_count; i++) {
         du_shut_down(disks[i].undo);
       }
-    } else if (how == PGLUE_KEEP && synced) {
-      // (in the file that doesn't have the newest one: that stays good until this one is)
-      const uint32_t t0 = psdk_uticks(), id = (any_number() & ~1u) | (~du_point(disks[0].undo, DU_NEWEST) & 1);
-      if (id && keep_write(id, core) == 0) {
-        for (int i = 0; i < disk_count; i++) {
-          du_snapshot(disks[i].undo, id);
-        }
-        result = common(DU_NEWEST) == id ? 0 : -1;
+    } else if (synced) {
+      // a point for the disks, and the machine for it (in the file that doesn't have the newest one: that stays good until
+      // this one is)
+      const uint32_t t0 = psdk_uticks();
+      const uint32_t this_one = (any_number() & ~1u) | 2 | (~du_point(disks[0].undo, DU_NEWEST) & 1);
+      const int kept = how == PGLUE_KEEP && !floppies && keep_write(this_one, core) == 0;
+      for (int i = 0; i < disk_count; i++) {
+        du_snapshot(disks[i].undo, this_one);
       }
-      psdk_print(result != 0, "PC: %s, %u ms", result ? "it can't be kept" : "kept as it is", (unsigned)((psdk_uticks() - t0) / 1000));
+      if (how == PGLUE_KEEP) {
+        result = kept && common(DU_NEWEST) == this_one ? 0 : -1;
+        psdk_print(result != 0, "PC: %s, %u ms", result ? "it can't be kept" : "kept as it is", (unsigned)((psdk_uticks() - t0) / 1000));
+      }
     }
   }
   close_all();

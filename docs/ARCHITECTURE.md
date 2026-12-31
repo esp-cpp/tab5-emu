@@ -434,22 +434,28 @@ flowchart TB
     point --> next{"Next start:<br/>newest file fine,<br/>disk not touched since?"}
     next -- yes --> go["Goes on"]
     next -- "file damaged" --> older["The file before, and the<br/>disk put back to its point"] --> go
-    next -- "disk went on:<br/>a sudden end" --> cold["A start from the beginning<br/>(or back, if the player says so)"]
+    next -- "disk went on:<br/>a sudden end" --> cold["A start from the beginning<br/>(or back, if the player chose that)"]
 ```
 
 - **`<image>.old`** has what a piece of 32 KB had before it was written for the first
   time since the last point. It is written, with a checksum, before the image is. So
-  the image can go back to the last two times the PC was kept, and to its last
+  the image can go back to the last two ends of a session, and to its last
   shutdown, and that also holds when the power goes in the middle of any write
   ([diskundo.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/diskundo.h)). A
   piece costs 8 ms, once.
+- **No write without that record.** If the card doesn't take it, the points are made
+  void first; if it doesn't take that either, the image isn't written. An image that
+  others changed is known by its size, its time and the sums of its first 1 MB, where
+  the file allocation table is.
 - **The files** hold no addresses: each device writes its fields by itself
   ([snapshot.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/snapshot.h)). A new
-  build of the core reads them, as long as no device's fields have changed. A file is
-  looked at completely before anything of it goes into the machine.
+  build of the core reads them, as long as no device's fields have changed. The memory
+  is read first, then the devices' part is checked as a whole. Only then does it go
+  into the machine; otherwise the memory is cleared, and the PC starts from the
+  beginning.
 - **Both are tested in QEMU:** a machine that went on must end like the one that never
   stopped, to the last bit of its memory, picture and disk; and the power is cut in the
-  middle of thousands of writes
+  middle of thousands of writes, or the card made to fail
   ([rv32bench](https://github.com/esp-cpp/tiny386/tree/esp32p4/rv32bench): `snaptest.sh`,
   `undotest.sh`).
 
