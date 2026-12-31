@@ -37,21 +37,7 @@ int psdk_fclose(FILE *f);
 // pc_glue.c, for the SDK side
 // ---------------------------------------------------------------------------
 
-/// The machine of the ini file at `ini_path` (tiny386's format; paths in it
-/// relative to its folder; start_program: with its [start] program in place of
-/// Windows' desktop, see win_shell.h), its RAM and VGA RAM in `memory`: 0, or -1 (-2: too
-/// little memory) with pglue_error() saying why. width / height: its frame buffer's (the ini's
-/// [display], at most the given ones)
-int pglue_init(const char *ini_path, int start_program, void *memory, size_t bytes, int *width, int *height);
-const char *pglue_error(void);
-/// Run the CPU a while (pc_step: 512 instructions, the devices between)
-void pglue_step(void);
-/// Reset the machine (at its next step)
-void pglue_reset(void);
-/// The VGA's retrace, and at its end a frame, if the picture may have changed:
-/// 1 when there is one
-int pglue_vga_step(void);
-/// That frame: the guest's picture, its mode's size, pitch pixels from line to
+/// A frame (pglue_vga_step()): the guest's picture, its mode's size, pitch pixels from line to
 /// line. In the VGA's own memory where the firmware can show it from there
 /// (Windows' 256-colour and 16-bit modes), else in the frame buffer it was
 /// drawn into. RGB565, or 8 bits a pixel with their colours in palette
@@ -60,6 +46,36 @@ typedef struct {
   const uint16_t *palette;
   int w, h, pitch;
 } PgluePicture;
+
+/// How the PC starts
+typedef struct {
+  int start_program; ///< with the ini's [start] program in place of Windows' desktop (win_shell.h)
+  int resume;        ///< where it was, if it was kept (pglue_end())
+  int go_back;       ///< after a session that was cut off: back to the last end of one, with the disk as it was then
+} PglueStart;
+/// The machine of the ini file at `ini_path` (tiny386's format; paths in it
+/// relative to its folder), its RAM and VGA RAM in `memory`: 0, or -1 (-2: too
+/// little memory) with pglue_error() saying why. width / height: its frame buffer's (the ini's
+/// [display], at most the given ones)
+int pglue_init(const char *ini_path, const PglueStart *how, void *memory, size_t bytes, int *width, int *height);
+/// It went on where it was: what pglue_end() was given to keep. NULL: it started anew
+#define PGLUE_KEEP_BYTES 64
+const void *pglue_resumed(void);
+/// The end of the session, with all its tasks gone: the PC was shut down; or it is kept as it is (with
+/// PGLUE_KEEP_BYTES of the core's own), 2.5 s for 12 MB of RAM; or neither (also after a failed start; nothing
+/// if it was called before). 0, or -1: it couldn't be kept
+typedef enum { PGLUE_SHUT_DOWN, PGLUE_KEEP, PGLUE_DROP } PglueEnd;
+int pglue_end(PglueEnd how, const void *keep);
+/// The picture as it is, darker, and a line of text over it (its tasks gone): shown while the PC is kept
+void pglue_picture_with(const char *text, PgluePicture *p);
+const char *pglue_error(void);
+/// Run the CPU a while (pc_step: 512 instructions, the devices between)
+void pglue_step(void);
+/// Reset the machine (at its next step)
+void pglue_reset(void);
+/// The VGA's retrace, and at its end a frame, if the picture may have changed:
+/// 1 when there is one
+int pglue_vga_step(void);
 void pglue_picture(PgluePicture *p);
 /// How many frames a second at most while the guest is busy, in modes of
 /// 640x480 and more (30 while it has time)
@@ -77,8 +93,9 @@ long pglue_instructions(void);
 uint32_t pglue_idle_us(void);
 /// The CPU is in real mode: Windows (95) doesn't run, not yet or no more
 int pglue_real_mode(void);
-/// Windows was given the ini's program in place of its desktop
+/// Windows was given the ini's program in place of its desktop (a PC that goes on where it was: as it was told)
 int pglue_no_desktop(void);
+void pglue_set_no_desktop(int on);
 
 /// bytes of what is left of the scratch block (after the guest's RAM, the VGA's,
 /// the frame buffer and the fast path's blocks; a reserve stays), 64-byte

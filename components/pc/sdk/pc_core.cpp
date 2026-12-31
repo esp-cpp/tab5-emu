@@ -424,6 +424,21 @@ public:
     *this = {};
     armed_ = pglue_no_desktop() != 0;
   }
+  /// What it knows, for a PC that is kept as it is (pglue_end())
+  struct Kept {
+    uint8_t no_desktop, known;
+    uint16_t empty;
+    int32_t shown;
+  };
+  Kept keep() const { return {static_cast<uint8_t>(pglue_no_desktop()), known_, empty_, shown_}; }
+  /// It goes on. (While it was shutting Windows down, it looks again from the beginning)
+  void arm(const Kept &was) {
+    pglue_set_no_desktop(was.no_desktop);
+    arm();
+    known_ = was.known != 0;
+    empty_ = was.empty;
+    shown_ = was.shown;
+  }
   /// At Windows' window: the player's buttons are not for it (Start and Select,
   /// for the pause menu, would close it). But they are for what Windows may ask
   /// after that
@@ -659,10 +674,13 @@ void machine_task(void *) {
   }
 }
 
+// the settings (kSettings), by their places
+enum : uint32_t { kBusyFrames, kStartProgram, kKeepPc, kAfterCut };
+
 // how many frames a second while the guest works: fewer are more speed for it (pglue_vga_step())
 void apply_settings() {
   static constexpr int kPerSecond[] = {10, 15, 30};
-  const int32_t v = sdk::settings::value(0);
+  const int32_t v = sdk::settings::value(kBusyFrames);
   pglue_busy_frames(kPerSecond[v < 0 || v > 2 ? 1 : v]);
 }
 
@@ -732,7 +750,10 @@ public:
     g = new State;
     g->ini = game.rom_path;
     int width = kMaxWidth, height = kMaxHeight;
-    if (const int err = pglue_init(game.rom_path, sdk::settings::value(1), game.scratch, game.scratch_size, &width, &height); err != 0) {
+    const PglueStart how = {.start_program = static_cast<int>(sdk::settings::value(kStartProgram)),
+                            .resume = static_cast<int>(sdk::settings::value(kKeepPc)),
+                            .go_back = static_cast<int>(sdk::settings::value(kAfterCut))};
+    if (const int err = pglue_init(game.rom_path, &how, game.scratch, game.scratch_size, &width, &height); err != 0) {
       sdk::console::print(sdk::console::Level::Error, "PC: %s", pglue_error());
       cleanup();
       return err == -2 ? sdk::Status::NoMemory : sdk::Status::NotFound;
@@ -750,12 +771,20 @@ public:
     sdk::audio::sample_rate(kRate);
     sdk::input::set_touch_mode(sdk::input::TouchMode::Pointer);
 
-    g_program_end.arm();
+    if (const void *kept = pglue_resumed()) {
+      ProgramEnd::Kept was;
+      memcpy(&was, kept, sizeof(was));
+      g_program_end.arm(was);
+    } else {
+      g_program_end.arm();
+    }
     g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0);
     g->video = sdk::task::start("pc_video", video_task, nullptr, 8192, 0, 1);
     g->sound = sdk::task::start("pc_sound", sound_task, nullptr, 4096, 1, 1);
     if (!g->machine || !g->video || !g->sound) {
-      stop();
+      join_tasks();
+      pglue_end(PGLUE_DROP, nullptr);
+      cleanup();
       return sdk::Status::NoMemory;
     }
     return sdk::Status::Ok;
@@ -830,6 +859,33 @@ public:
   }
 
   void stop() noexcept override {
+    join_tasks();
+    if (g->ended) {
+      pglue_end(PGLUE_SHUT_DOWN, nullptr);
+    } else if (sdk::settings::value(kKeepPc)) {
+      // the PC as it is, for the next time (2.5 s)
+      PgluePicture pic;
+      pglue_picture_with("Saving, to continue here next time", &pic);
+      if (pic.pixels) {
+        sdk::video::wait_frame(200000);
+        sdk::video::palette(pic.palette, pic.palette ? 256 : 0);
+        sdk::video::native_size(static_cast<uint32_t>(pic.w), static_cast<uint32_t>(pic.h), pic.pitch);
+        sdk::video::push_frame(pic.pixels);
+      }
+      release_input(); // (what is held now isn't held then)
+      uint8_t kept[PGLUE_KEEP_BYTES] = {};
+      const ProgramEnd::Kept is = g_program_end.keep();
+      static_assert(sizeof(is) <= sizeof(kept));
+      memcpy(kept, &is, sizeof(is));
+      pglue_end(PGLUE_KEEP, kept);
+    } else {
+      pglue_end(PGLUE_DROP, nullptr);
+    }
+    cleanup();
+  }
+
+private:
+  static void join_tasks() {
     g->stop = true;
     g->paused = false;
     for (auto *task : {&g->sound, &g->video, &g->machine}) {
@@ -838,10 +894,8 @@ public:
         *task = nullptr;
       }
     }
-    cleanup();
   }
 
-private:
   static void cleanup() {
     if (!g) {
       return;
@@ -870,6 +924,7 @@ private:
 PcCore s_core;
 
 const char *const kBusyChoices[] = {"10 a second", "15 a second", "30 a second"};
+const char *const kAfterCutChoices[] = {"Keep the disk", "Go back"};
 const sdk::settings::Setting kSettings[] = {
     {.key = "busy_frames",
      .label = "Picture while busy",
@@ -890,6 +945,26 @@ const sdk::settings::Setting kSettings[] = {
      .step = 1,
      .choices = nullptr,
      .choice_count = 0},
+    // (the PC is kept as it is when the player quits, and goes on there at its next start)
+    {.key = "keep_pc",
+     .label = "Continue where it was",
+     .kind = sdk::settings::Kind::Toggle,
+     .default_value = 1,
+     .min = 0,
+     .max = 1,
+     .step = 1,
+     .choices = nullptr,
+     .choice_count = 0},
+    // (it wasn't quit nor shut down: the disk with all that was written, as after a power cut; or as it was at the last end)
+    {.key = "after_cut",
+     .label = "After a sudden end",
+     .kind = sdk::settings::Kind::Choice,
+     .default_value = 0,
+     .min = 0,
+     .max = 1,
+     .step = 1,
+     .choices = kAfterCutChoices,
+     .choice_count = 2},
 };
 
 const sdk::CoreInfo s_info = {
@@ -903,9 +978,9 @@ const sdk::CoreInfo s_info = {
     .display_height = 600,
     .core = &s_core,
     .settings = kSettings,
-    .setting_count = 2,
+    .setting_count = std::size(kSettings),
     .scratch_bytes = kScratchBytes,
-    .per_game_settings = 1u << 1, // (each PC has its own program, or none)
+    .per_game_settings = 1u << kStartProgram, // (each PC has its own program, or none)
 };
 
 } // namespace

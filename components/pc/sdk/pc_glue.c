@@ -8,6 +8,7 @@
 
 #include "pc.h"
 
+#include "pc_keep.h"
 #include "pc_sdk.h"
 #include "win_shell.h"
 
@@ -24,7 +25,10 @@ static volatile int glue_drawn;
 // what tiny386 asks of its platform (pc.h's HAL, BUILD_ESP32's extras)
 // ---------------------------------------------------------------------------
 
-uint32_t get_uticks(void) { return psdk_uticks(); }
+// (the guest's: a PC that goes on where it was has the time it had then)
+static uint32_t glue_ahead_us;
+uint32_t get_uticks(void) { return psdk_uticks() + glue_ahead_us; }
+void set_uticks(uint32_t now) { glue_ahead_us = now - psdk_uticks(); }
 
 // The guest's RAM and VGA RAM: the core's scratch block, from its start
 static uint8_t *glue_memory;
@@ -168,7 +172,7 @@ static int glue_set_program(const char *disk, int start_program) {
   return 1;
 }
 
-int pglue_init(const char *ini_path, int start_program, void *memory, size_t bytes, int *width, int *height) {
+static int glue_start(const char *ini_path, const PglueStart *how, void *memory, size_t bytes, int *width, int *height) {
   static PCConfig conf; // (its strings stay: the machine keeps them)
   memset(&conf, 0, sizeof(conf));
   glue_error[0] = 0;
@@ -247,12 +251,8 @@ int pglue_init(const char *ini_path, int start_program, void *memory, size_t byt
              conf.vga_mem_size >> 10, conf.width, conf.height, (unsigned)(fb_bytes >> 10), (unsigned)(bytes >> 10));
     return -2;
   }
-  if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0]) {
-    if (!glue_set_program(conf.disks[0], start_program)) {
-      return -1;
-    }
-  } else if (glue_program[0]) {
-    psdk_print(1, "PC: %s: not in place of the desktop: hda is no disk", glue_program);
+  if (keep_open(&conf, ini_path, glue_error, sizeof(glue_error))) {
+    return -1;
   }
   glue_memory = memory;
   glue_memory_size = bytes;
@@ -264,8 +264,25 @@ int pglue_init(const char *ini_path, int start_program, void *memory, size_t byt
   glue_fb = fb;
   glue_width = conf.width;
   glue_height = conf.height;
-  load_bios_and_reset(glue_pc);
-  glue_pc->boot_start_time = get_uticks();
+  const int goes_on = keep_start(glue_pc, how, glue_error, sizeof(glue_error));
+  if (goes_on < 0) {
+    return -1;
+  }
+  if (!goes_on) {
+    if (conf.disks[0] && conf.disks[0][0] && !conf.iscd[0]) {
+      keep_changing();
+      const int fit = glue_set_program(conf.disks[0], how->start_program);
+      keep_changed();
+      if (!fit) {
+        return -1;
+      }
+    } else if (glue_program[0]) {
+      psdk_print(1, "PC: %s: not in place of the desktop: hda is no disk", glue_program);
+    }
+    load_bios_and_reset(glue_pc);
+    glue_pc->boot_start_time = get_uticks();
+  }
+  keep_attach();
   *width = conf.width;
   *height = conf.height;
   psdk_print(0, "PC: %ld KB, VGA %ld KB, a %s86%s, %dx%d; %s", conf.mem_size >> 10, conf.vga_mem_size >> 10,
@@ -273,6 +290,17 @@ int pglue_init(const char *ini_path, int start_program, void *memory, size_t byt
              conf.fpu ? " with its FPU" : "", conf.width, conf.height, ini_path);
   return 0;
 }
+
+int pglue_init(const char *ini_path, const PglueStart *how, void *memory, size_t bytes, int *width, int *height) {
+  const int r = glue_start(ini_path, how, memory, bytes, width, height);
+  if (r) {
+    keep_leave();
+  }
+  return r;
+}
+
+const void *pglue_resumed(void) { return keep_core(); }
+int pglue_end(PglueEnd how, const void *keep) { return keep_end(how, keep); }
 
 static volatile int glue_waited; // (the guest halted since the last frame: it has time)
 
@@ -301,6 +329,7 @@ int pglue_real_mode(void) {
   return !(state.cr0 & 1);
 }
 int pglue_no_desktop(void) { return glue_no_desktop; }
+void pglue_set_no_desktop(int on) { glue_no_desktop = on; }
 
 void pglue_reset(void) { glue_pc->reset_request = 1; }
 
@@ -358,6 +387,34 @@ int pglue_vga_step(void) {
 }
 
 void pglue_picture(PgluePicture *p) { *p = glue_pic; }
+
+extern const uint8_t vgafont16[256 * 16];
+void pglue_picture_with(const char *text, PgluePicture *p) {
+  const PgluePicture was = glue_pic;
+  const int w = was.w < glue_width ? was.w : glue_width, h = was.h < glue_height ? was.h : glue_height;
+  if (!was.pixels || w < 320 || h < 200) {
+    *p = was;
+    return;
+  }
+  // (into the frame buffer from its start; it may be in there itself, further on, with its pitch: line by line, forward)
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      const size_t i = (size_t)y * was.pitch + x;
+      const uint16_t c = was.palette ? was.palette[((const uint8_t *)was.pixels)[i]] : ((const uint16_t *)was.pixels)[i];
+      glue_fb[(size_t)y * w + x] = c >> 1 & 0x7bef;
+    }
+  }
+  const int twice = w >= 640 ? 2 : 1, length = (int)strlen(text), x0 = (w - length * 8 * twice) / 2, y0 = (h - 16 * twice) / 2;
+  for (int y = 0; y < 16 * twice; y++) {
+    for (int x = 0; x < length * 8 * twice; x++) {
+      const int on = vgafont16[(uint8_t)text[x / 8 / twice] * 16 + y / twice] >> (7 - x / twice % 8) & 1;
+      if (on && x0 + x >= 0 && x0 + x < w) {
+        glue_fb[(size_t)(y0 + y) * w + x0 + x] = 0xffff;
+      }
+    }
+  }
+  *p = (PgluePicture){glue_fb, NULL, w, h, w};
+}
 
 void pglue_busy_frames(int per_second) { glue_busy_us = 1000000 / per_second; }
 

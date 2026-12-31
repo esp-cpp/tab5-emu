@@ -44,7 +44,12 @@ static int read_at(Disk *d, uint32_t sector, void *to, uint32_t count) {
   return (fseek(d->f, (long)sector * SECTOR, SEEK_SET) == 0 && fread(to, SECTOR, count, d->f) == count) ||
          fail(d, "the disk image can't be read");
 }
+void (*win_shell_before_write)(uint32_t sector, uint32_t count);
+
 static int write_at(Disk *d, uint32_t sector, const void *from, uint32_t count) {
+  if (win_shell_before_write) {
+    win_shell_before_write(sector, count);
+  }
   return (fseek(d->f, (long)sector * SECTOR, SEEK_SET) == 0 && fwrite(from, SECTOR, count, d->f) == count &&
           fflush(d->f) == 0 && fsync(fileno(d->f)) == 0) ||
          fail(d, "the disk image can't be written");
