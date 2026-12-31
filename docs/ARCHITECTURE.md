@@ -394,7 +394,7 @@ What a save state holds depends on the core:
 | Emulators | the emulated console's memory and chips | meant to load |
 | Jedi Knight, Quake, Doom, Dark Forces, ScummVM | the engine's own saved game | meant to load |
 | Metal Gear Solid, The Phantom Menace | the memory of the running program, addresses and all | **refused**: use the memory card to keep progress. A firmware update can have the same effect, if it moves the ROM arena |
-| PC | none | |
+| PC | no slots: the PC is kept when it is quit ([below](#a-pc-that-goes-on)) | goes on, unless a device's state has changed: then a start from the beginning |
 
 States survive a restart of the game and of the Tab5. If a game has a state,
 the launcher loads the last one used by itself ("Resume last save"). A core can
@@ -420,6 +420,38 @@ report it as loaded.
 The settings, the last game and each game's last slot are in `settings.bin`
 ([settings.hpp](../components/settings/include/settings.hpp)), which has a
 version and is converted when a new firmware needs more fields.
+
+### A PC that goes on
+
+The PC's state is not only its memory. Windows has files open and half of its disk
+in its cache, so a state from yesterday with today's disk would destroy the disk.
+Therefore the core keeps the two together itself
+([pc_keep.c](../components/pc/sdk/pc_keep.c)):
+
+```mermaid
+flowchart TB
+    quit["Quit: memory and devices<br/>into the older of two files"] --> point["A point in &lt;image&gt;.old:<br/>the disk belongs to that file"]
+    point --> next{"Next start:<br/>newest file fine,<br/>disk not touched since?"}
+    next -- yes --> go["Goes on"]
+    next -- "file damaged" --> older["The file before, and the<br/>disk put back to its point"] --> go
+    next -- "disk went on:<br/>a sudden end" --> cold["A start from the beginning<br/>(or back, if the player says so)"]
+```
+
+- **`<image>.old`** has what a piece of 32 KB had before it was written for the first
+  time since the last point. It is written, with a checksum, before the image is. So
+  the image can go back to the last two times the PC was kept, and to its last
+  shutdown, and that also holds when the power goes in the middle of any write
+  ([diskundo.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/diskundo.h)). A
+  piece costs 8 ms, once.
+- **The files** hold no addresses: each device writes its fields by itself
+  ([snapshot.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/snapshot.h)). A new
+  build of the core reads them, as long as no device's fields have changed. A file is
+  looked at completely before anything of it goes into the machine.
+- **Both are tested in QEMU:** a machine that went on must end like the one that never
+  stopped, to the last bit of its memory, picture and disk; and the power is cut in the
+  middle of thousands of writes
+  ([rv32bench](https://github.com/esp-cpp/tiny386/tree/esp32p4/rv32bench): `snaptest.sh`,
+  `undotest.sh`).
 
 ## When something hangs or crashes
 
