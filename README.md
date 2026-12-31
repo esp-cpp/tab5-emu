@@ -762,9 +762,9 @@ fMSX's own menu.
 
 **PC**: the touch screen is a trackpad (a finger moves the pointer, a tap
 clicks, two fingers right click, a finger held still for 0.2 s holds the button:
-to drag, or for a swing in Golf); the gamepad's d-pad / stick moves the pointer
-too (A / B left / right click, X Enter, Y Escape); a USB keyboard and mouse are
-the PC's.
+to drag, or for a swing in Golf; a finger that only trembles moves nothing); the
+gamepad's d-pad / stick moves the pointer too (A / B left / right click, X Enter,
+Y Escape); a USB keyboard and mouse are the PC's.
 
 New controllers: the console prints each device's decoded buttons on change
 (debug level in `usb_hid.cpp`); a wrong mapping is a quirk-table entry in
