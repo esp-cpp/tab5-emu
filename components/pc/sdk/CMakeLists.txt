@@ -21,11 +21,11 @@ set(T "${CMAKE_CURRENT_LIST_DIR}/../tiny386")
 # amd64 CPUs and the terminal)
 set(machine
   pc.c fast/fast.c fpu.c i8042.c i8254.c i8259.c i8257.c ide.c ini.c misc.c pci.c vga.c vgafont.c ne2000.c
-  sb16.c pcspk.c adlib.c fmopl.c)
+  sb16.c pcspk.c adlib.c fmopl.c diskundo.c)
 list(TRANSFORM machine PREPEND "${T}/")
 # its heap and files are the core's (pc_core.cpp: freed and closed with the
 # game; tiny386 has no teardown)
-set_source_files_properties(${machine} "${CMAKE_CURRENT_LIST_DIR}/pc_glue.c" PROPERTIES COMPILE_DEFINITIONS
+set_source_files_properties(${machine} "${CMAKE_CURRENT_LIST_DIR}/pc_glue.c" "${CMAKE_CURRENT_LIST_DIR}/pc_keep.c" PROPERTIES COMPILE_DEFINITIONS
   "malloc=psdk_malloc;calloc=psdk_calloc;realloc=psdk_realloc;free=psdk_free;strdup=psdk_strdup;fopen=psdk_fopen;fclose=psdk_fclose")
 # (the interpreter, the VGA and the machine's step: tiny386's ESP32 build
 # has them at -O3)
@@ -42,7 +42,7 @@ execute_process(COMMAND git describe --always --dirty --tags WORKING_DIRECTORY "
 emu_sdk_add_core(pc
   VERSION "${version}"
   SOURCES ${machine} "${CMAKE_CURRENT_LIST_DIR}/pc_glue.c" "${CMAKE_CURRENT_LIST_DIR}/pc_core.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/win_shell.c"
+    "${CMAKE_CURRENT_LIST_DIR}/win_shell.c" "${CMAKE_CURRENT_LIST_DIR}/pc_keep.c"
   INCLUDE_DIRS "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/include" "${T}"
   # (as tiny386's ESP32 build: 16-bit frames drawn whole, the FPU, the OPL;
   # BUILD_ESP32: its memory layout, 512 instructions a step)
@@ -55,8 +55,9 @@ emu_sdk_add_core(pc
   # 95's disk reads ~4x cheaper; IDE_ENABLE_READ_HANDLE, IDE_DISK_CACHE_KB: reads by a read-only handle, whose seeks
   # don't walk the image's clusters, and a cache of them: Windows 95's start read for 3 s instead of 8; JIT_HOT=32: a block is compiled after 32 runs - Golf's Quick Start 20% sooner
   # than at 128, now that compiled code stays; VGA_RETRACE_BY_CLOCK: DOS games that wait for the screen's retrace
-  # see 70 a second, not one for each time the display task came by: 25 to 60)
-  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER IDE_ENABLE_READ_HANDLE IDE_DISK_CACHE_KB=1024 JIT_HOT=32 VGA_RETRACE_BY_CLOCK IRAM_ATTR_CPU_EXEC1=
+  # see 70 a second, not one for each time the display task came by: 25 to 60; PC_SNAPSHOT, DISK_UNDO: a PC kept as
+  # it is at the end of a session, and a way back for its disks: pc_keep.h)
+  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER IDE_ENABLE_READ_HANDLE IDE_DISK_CACHE_KB=1024 JIT_HOT=32 VGA_RETRACE_BY_CLOCK PC_SNAPSHOT DISK_UNDO IRAM_ATTR_CPU_EXEC1=
               "PC_CORE_VERSION=\"${version}\""
   COMPAT
   OPTIONS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-w>)

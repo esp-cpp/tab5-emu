@@ -61,7 +61,8 @@
   (BOOT button or the top-right corner) saves and loads slots with screenshots,
   and a game goes on from your last one when you start it again, also after the
   Tab5 was off. The PlayStation games keep their own memory-card saves too. When
-  a state cannot be loaded or saved, the menu says why ([Saves](#saves)).
+  a state cannot be loaded or saved, the menu says why ([Saves](#saves)). A PC
+  goes on where you quit it, in about 3 seconds ([how](#a-pc-goes-on-where-it-was)).
 - 🌐 **Web console**: plug into a computer and Chrome or Edge offers a control
   panel to watch and play the screen, manage games and boxart, browse the
   SD card, change settings and update the firmware. Nothing to install.
@@ -270,8 +271,10 @@ What an update does to them:
 
 The states of these two hold the running game as it lies in memory. A firmware
 update usually leaves them usable, but may not. One from another version is
-refused before it changes anything, and the pause menu says why. The PC has no
-save states.
+refused before it changes anything, and the pause menu says why.
+
+The PC has no slots, but is kept as it is whenever you quit it
+([below](#a-pc-goes-on-where-it-was)).
 
 A state that is damaged, or that was cut off because the power went while it was
 saved, is noticed before the game gets it: its size and checksum are kept with the
@@ -439,6 +442,8 @@ runs the firmware as it comes.
     bios.bin vgabios.bin      # SeaBIOS's, from tiny386's release (tiny386.tar.xz)
     win95.img                 # the hard disk: your own Windows 95 installed on it
     ms_golf_3.iso             # a CD image (optional)
+    win95.pc.kept0 .kept1     # the PC as it was when you quit it (created)
+    win95.img.old             # what its disk had before (created: up to 192 MB)
   nes/ snes/ gbc/ gba/ sms/ gg/ genesis/ 32x/ msx/ pico8/
                               # cartridge ROMs (any folder: metadata.csv has the paths)
   saves/                      # save states and their screenshots; the PlayStation
@@ -530,6 +535,41 @@ pad move its pointer. The sound card is a Sound Blaster 16
 `MSCDEX`. If the last line of `AUTOEXEC.BAT` switches the PC off (APM, INT 15h
 function 5307h), the launcher comes back when the game ends. What has to be typed
 needs a USB keyboard.
+
+### A PC goes on where it was
+
+Quit a PC from the pause menu, in the middle of a game if you like: it is kept as
+it is (3 seconds), and the next time it goes on there, 3 seconds after Play instead
+of the 44 of a start with Golf. End it in Windows itself, and the next start is one
+from the beginning.
+
+A running Windows and its disk belong together, so the disk has a way back:
+
+- **The disk image is always the newest one.** (Before you copy it, shut Windows
+  down: one that is only kept has some of its writes still in its memory.)
+- What a piece of it had before goes into `<image>.old`. If the PC kept last turns
+  out to be damaged, the one kept before it goes on, with the disk as it was then.
+  What was saved in between is lost in that case.
+- Changed the image on a computer? Then the kept PC doesn't fit it any more, and is
+  left alone: a start from the beginning.
+
+The pause menu has three settings for it:
+
+| | |
+|---|---|
+| **Continue where it was** | off: every start is one from the beginning |
+| **After a sudden end** (the battery was empty, say) | "Keep the disk": Windows starts from the beginning, with all that was written. "Go back": the PC goes on where you quit it last, with its disk as it was then |
+| **Back to last shutdown** | on: the next start is one from the beginning, with the disk as it was when Windows was shut down last (or when the PC was first started here, if it never was). What was saved since is lost, also by another `.pc` file with the same disk. It does that once. For another time, switch it off, start the PC, and switch it on again |
+
+The way back to the last shutdown ends when more than 96 MB of the disk were
+written since. PCs with a floppy image aren't kept.
+
+You can delete the `.kept` files at any time, and `.old` too, unless the PC doesn't
+start and says that its disk was being put back: then only `.old` has the rest. When
+you put a backup of the image in its place, delete its `.old` as well. If Windows
+can't switch the PC off itself and stays at "It's now safe to turn off your
+computer", choose the pause menu's **Reset** there, not **Quit**: that screen would
+be kept.
 
 ### cores.csv: which core plays which file
 
