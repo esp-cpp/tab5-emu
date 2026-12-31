@@ -446,7 +446,7 @@ flowchart TB
 - **No write without that record.** If the card doesn't take it, the points are made
   void first; if it doesn't take that either, the image isn't written. An image that
   others changed is known by its size, its time and the sums of its first 1 MB, where
-  the file allocation table is.
+  a FAT16 disk has its file allocation table.
 - **The files** hold no addresses: each device writes its fields by itself
   ([snapshot.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/snapshot.h)). A new
   build of the core reads them, as long as no device's fields have changed. The memory
@@ -457,7 +457,9 @@ flowchart TB
   stopped, to the last bit of its memory, picture and disk; and the power is cut in the
   middle of thousands of writes, or the card made to fail
   ([rv32bench](https://github.com/esp-cpp/tiny386/tree/esp32p4/rv32bench): `snaptest.sh`,
-  `undotest.sh`).
+  `undotest.sh`). The decisions, when to go on, when to go back, are tested with a
+  machine that knows its disk's sum, over thousands of sessions
+  ([keeptest.sh](../components/pc/sdk/test/keeptest.sh)).
 
 ## When something hangs or crashes
 

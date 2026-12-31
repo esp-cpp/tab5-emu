@@ -540,8 +540,8 @@ needs a USB keyboard.
 
 Quit a PC from the pause menu, in the middle of a game if you like: it is kept as
 it is (3 seconds), and the next time it goes on there, 3 seconds after Play instead
-of the 44 of a start with Golf. End it in Windows or DOS itself, and the next start
-is one from the beginning.
+of the 44 of a start with Golf. End it in Windows itself, and the next start is one
+from the beginning.
 
 A running Windows and its disk belong together, so the disk has a way back:
 
@@ -559,7 +559,7 @@ The pause menu has three settings for it:
 |---|---|
 | **Continue where it was** | off: every start is one from the beginning |
 | **After a sudden end** (the battery was empty, say) | "Keep the disk": Windows starts from the beginning, with all that was written. "Go back": the PC goes on where you quit it last, with its disk as it was then |
-| **Back to last shutdown** | on: the next start is one from the beginning, with the disk as it was when Windows was shut down last. What was saved since is lost. Once: switch it off and on again for another time |
+| **Back to last shutdown** | on: the next start is one from the beginning, with the disk as it was when Windows was shut down last (or when the PC was first started here, if it never was). What was saved since is lost, also by another `.pc` file with the same disk. It does that once. For another time, switch it off, start the PC, and switch it on again |
 
 The way back to the last shutdown ends when more than 96 MB of the disk were
 written since. PCs with a floppy image aren't kept. You can delete the `.kept`
