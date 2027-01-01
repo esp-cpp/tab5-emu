@@ -240,6 +240,12 @@ enum : int { kLeft = 1, kRight = 2, kMiddle = 4 };
 constexpr int64_t kHoldUs = 200000;
 constexpr int kHoldStill = 5; // (the picture's pixels from where it came down: 0.6 mm)
 constexpr int kTapStill = 10; // (a finger rolls as it leaves)
+// A finger is never quite still, and each report of the mouse costs Windows 95
+// with a program as Golf 15 to 20 ms, however small it is: with a trembling
+// finger, the swing it held lagged behind. So the pointer is on a leash: it
+// stays while the finger is within kHoldStill of where it came down, and then
+// goes with it, this many pixels behind
+constexpr int kLeash = 2;
 
 struct Input {
   sdk::input::Keyboard keyboard{};
@@ -249,7 +255,7 @@ struct Input {
   // and then moved drags with the left button
   struct {
     bool down = false;
-    int16_t x = 0, y = 0;
+    int16_t x = 0, y = 0;   // (the end of the leash: what the pointer went with)
     int16_t x0 = 0, y0 = 0; // (where it came down)
     int travel = 0;         // (the farthest it was from there)
     int fingers = 0;
@@ -315,6 +321,12 @@ void poll_input() {
   // the touch screen, as a trackpad (in the frame's pixels)
   const auto t = sdk::input::touch(false);
   auto &tp = g_in.pad_touch;
+  auto pull = [](int finger, int16_t &end) {
+    const int d = finger - end;
+    const int m = d > kLeash ? d - kLeash : d < -kLeash ? d + kLeash : 0;
+    end += m;
+    return m;
+  };
   if (t.fingers > 0) {
     if (!tp.down) {
       tp = {};
@@ -324,16 +336,15 @@ void poll_input() {
       tp.since = now;
     }
     tp.fingers = std::max<int>(tp.fingers, t.fingers);
-    const int mx = t.x - tp.x, my = t.y - tp.y;
-    tp.x = t.x;
-    tp.y = t.y;
     tp.travel = std::max({tp.travel, std::abs(t.x - tp.x0), std::abs(t.y - tp.y0)});
     if (!tp.drag && tp.fingers == 1 && tp.travel < kHoldStill && now - tp.since > kHoldUs) {
       tp.drag = true; // (held still: the button down, a drag)
       g_in.touch_buttons = kLeft;
     }
-    dx += mx;
-    dy += my;
+    if (tp.travel >= kHoldStill) {
+      dx += pull(t.x, tp.x);
+      dy += pull(t.y, tp.y);
+    }
   } else if (tp.down) {
     if (tp.drag) {
       g_in.touch_buttons = 0;
