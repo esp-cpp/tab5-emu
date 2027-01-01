@@ -493,7 +493,7 @@ const void *keep_core(void) { return resumed ? core_kept : NULL; }
 int keep_end(PglueEnd how, const void *core) {
   int result = how == PGLUE_KEEP ? -1 : 0;
   if (disk_count && machine) {
-    int synced = 1;
+    int synced = 1;   // (0: the images may not have all that the PC wrote)
     for (int i = 0; i < disk_count; i++) {
       du_syncing(disks[i].undo);
       synced &= ide_sync(disks[i].place < 2 ? machine->ide : machine->ide2, disks[i].place & 1) == 0;
@@ -516,6 +516,10 @@ int keep_end(PglueEnd how, const void *core) {
       if (how == PGLUE_KEEP) {
         result = kept && common(DU_NEWEST) == this_one ? 0 : -1;
         psdk_print(result != 0, "PC: %s, %u ms", result ? "it can't be kept" : "kept as it is", (unsigned)((psdk_uticks() - t0) / 1000));
+      }
+    } else { // (for the next start, this one was cut off)
+      while (disk_count) {
+        du_cut_off(disks[--disk_count].undo);
       }
     }
   }

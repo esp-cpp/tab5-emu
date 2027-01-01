@@ -4,7 +4,8 @@
 // ROM is the machine's ini file (<name>.pc, tiny386's format: its BIOS, disk
 // and CD images, memory, CPU; paths relative to its folder), a Windows 95
 // install say. The machine runs on a task of its own on the first CPU; the
-// VGA draws its frames and the sound devices play on tasks on the second.
+// VGA draws its frames, the sound devices play and the disks are written on
+// tasks on the second.
 // Its platform layer is pc_glue.c; this file is the firmware's side: frames,
 // sound, input (a USB keyboard and mouse; the touch screen as a trackpad;
 // the game pad as a mouse), pause, reset.
@@ -29,6 +30,11 @@ struct JitStats {
 };
 extern "C" const JitStats *jit_stats(void);
 extern "C" bool jit_worker(void);
+// its disks' writes, which another task puts on the card (tiny386's ide.h)
+extern "C" int ide_behind_start(void (*wake)(void), void (*nap)(void));
+extern "C" int ide_behind_work(void);
+extern "C" int ide_behind_again(void);
+extern "C" int ide_behind_end(void);
 
 namespace {
 
@@ -40,6 +46,7 @@ constexpr int kRate = 44100;
 constexpr int kAudioChunk = 256; // stereo frames a mixer call (tiny386's MIXER_BUF_LEN 512)
 constexpr uint32_t kScratchBytes = 18u << 20; // (the guest's RAM and VGA RAM: 16 MB + 2 MB)
 constexpr uint32_t kMachineStack = 32 * 1024;
+constexpr uint32_t kDiskStack = 6 * 1024;
 constexpr int64_t kInputPeriodUs = 5000;
 
 // ---------------------------------------------------------------------------
@@ -121,8 +128,9 @@ void close_all_files() {
 
 struct State {
   std::string ini;
-  sdk::task::Task *machine = nullptr, *video = nullptr, *sound = nullptr, *recompiler = nullptr;
-  std::atomic<bool> stop{false}, paused{false}, parked{false}, ended{false}, reset{false};
+  sdk::task::Task *machine = nullptr, *video = nullptr, *sound = nullptr, *recompiler = nullptr, *disk = nullptr;
+  std::atomic<bool> stop{false}, paused{false}, parked{false}, ended{false}, reset{false}, disk_stop{false};
+  sdk::sync::Semaphore *disk_work = nullptr; // (a write waits)
   bool end_reported = false;
   int width = 0, height = 0;
   std::atomic<bool> any_frame{false};
@@ -706,6 +714,26 @@ void recompiler_task(void *) {
   }
 }
 
+// The disks' writes, on the other CPU: the machine leaves them in memory and goes on, this task puts them on the card in
+// their order (tiny386's ide.c). It goes on while the game is paused, and until the machine's task has ended: that one may
+// wait for it
+void disk_task(void *) {
+  bool failing = false;
+  while (!g->disk_stop) {
+    if (ide_behind_work()) {
+      if (failing) {
+        failing = false;
+        psdk_print(0, "PC: the card takes its disk's writes again");
+      }
+    } else if (!sdk::sync::take(g->disk_work, 1000000) && ide_behind_again() && !failing) {
+      failing = true;
+      psdk_print(1, "PC: the card doesn't take a write to its disk: tried again every second");
+    }
+  }
+}
+void disk_wake() { sdk::sync::give(g->disk_work); }
+void disk_nap() { sdk::timer::sleep_us(1000); }
+
 // the settings (kSettings), by their places
 enum : uint32_t { kBusyFrames, kStartProgram, kKeepPc, kAfterCut, kLastShutdown };
 
@@ -815,6 +843,14 @@ public:
     g->recompiler = sdk::task::start("pc_recompiler", recompiler_task, nullptr, 4096, -1, 1, sdk::memory::Kind::Psram);
     if (!g->recompiler) {
       psdk_print(1, "PC: no task for the recompiler on the other CPU");
+    }
+    g->disk_work = sdk::sync::semaphore(1, 0);
+    if (g->disk_work && ide_behind_start(disk_wake, disk_nap) == 0) {
+      g->disk = sdk::task::start("pc_disk", disk_task, nullptr, kDiskStack, 0, 1, sdk::memory::Kind::Psram);
+    }
+    if (!g->disk) {
+      ide_behind_end();
+      psdk_print(1, "PC: no task for its disks' writes on the other CPU");
     }
     g->machine = sdk::task::start("pc", machine_task, nullptr, kMachineStack, 0, 0); // (it asks if there is a recompiler)
     g->video = sdk::task::start("pc_video", video_task, nullptr, 8192, 0, 1);
@@ -933,6 +969,18 @@ private:
         *task = nullptr;
       }
     }
+    if (g->disk) {
+      g->disk_stop = true;
+      disk_wake();
+      sdk::task::join(g->disk);
+      g->disk = nullptr;
+      // (what still waits, here)
+      if (const int missing = ide_behind_end()) {
+        psdk_print(1, "PC: the card didn't take the last %d writes to its disk", missing);
+      }
+    }
+    sdk::sync::destroy(g->disk_work);
+    g->disk_work = nullptr;
   }
 
   static void cleanup() {

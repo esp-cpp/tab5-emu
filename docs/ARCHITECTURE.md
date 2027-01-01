@@ -447,17 +447,26 @@ flowchart TB
   void first; if it doesn't take that either, the image isn't written. An image that
   others changed is known by its size, its time and the sums of its first 1 MB, where
   a FAT16 disk has its file allocation table.
+- **Writes wait in memory,** up to 256 KB of them, and the other CPU puts them on the
+  card while the PC goes on. They go there one by one, in their order, each with its
+  record first. So after a power cut the disk is as if the power had gone a moment
+  earlier. A read has what waits on top of what the card has. A write that the card
+  doesn't take stays the first in the queue and is tried again every second; the PC's
+  next write fails meanwhile. At the end of a session all of them are on the card
+  before the point is made, or there is none
+  ([ide.c](https://github.com/esp-cpp/tiny386/blob/esp32p4/ide.c), `IDE_WRITE_BEHIND_KB`).
 - **The files** hold no addresses: each device writes its fields by itself
   ([snapshot.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/snapshot.h)). A new
   build of the core reads them, as long as no device's fields have changed. The memory
   is read first, then the devices' part is checked as a whole. Only then does it go
   into the machine; otherwise the memory is cleared, and the PC starts from the
   beginning.
-- **Both are tested in QEMU:** a machine that went on must end like the one that never
+- **All of it is tested in QEMU:** a machine that went on must end like the one that never
   stopped, to the last bit of its memory, picture and disk; and the power is cut in the
   middle of thousands of writes, or the card made to fail
   ([rv32bench](https://github.com/esp-cpp/tiny386/tree/esp32p4/rv32bench): `snaptest.sh`,
-  `undotest.sh`). The decisions, when to go on, when to go back, are tested with a
+  `undotest.sh`; `behindtest.sh` and `behindsmp.sh` for the writes that wait, with two
+  threads, one after the other and at the same time). The decisions, when to go on, when to go back, are tested with a
   machine that knows its disk's sum, over thousands of sessions
   ([keeptest.sh](../components/pc/sdk/test/keeptest.sh)).
 

@@ -135,7 +135,7 @@ say to each other:
 | `scummvm` | (the main loop only) | the engine and its mixer |
 | `jk` | the engine | mixer, music decoder |
 | `quake` | the engine | mixer, music decoder |
-| `pc` | the machine: CPU, disks, timers | the VGA's picture, Sound Blaster, the recompiler |
+| `pc` | the machine: CPU, disk reads, timers | the VGA's picture, Sound Blaster, the recompiler, disk writes |
 | `mgs`, `tpm` | the game, sound mixing | the PlayStation's drawing |
 
 For the SNES, one frame looks like this:

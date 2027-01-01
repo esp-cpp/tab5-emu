@@ -88,7 +88,11 @@ int ide_set_undo(IDEIFState *s, int drive, DiskUndo *u) {
   if (u) du_reader(u, reader, (void *)(intptr_t)drive);
   return 0;
 }
-int ide_sync(IDEIFState *s, int drive) { return t_fsync(image_fd[drive]); }
+int ide_sync(IDEIFState *s, int drive) {
+  const int missing = fail >= 0 && rnd(8) == 0;   // (the card didn't take the last writes)
+  fails += missing;
+  return t_fsync(image_fd[drive]) || missing ? -1 : 0;
+}
 static void open_images(void) {
   for (int d = 0; d < disks_used; d++) image_fd[d] = t_open(d ? kImage2 : kImage, O_RDWR);
 }
