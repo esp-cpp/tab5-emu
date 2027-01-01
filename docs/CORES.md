@@ -135,7 +135,7 @@ say to each other:
 | `scummvm` | (the main loop only) | the engine and its mixer |
 | `jk` | the engine | mixer, music decoder |
 | `quake` | the engine | mixer, music decoder |
-| `pc` | the machine: CPU, disks, timers | the VGA's picture, Sound Blaster |
+| `pc` | the machine: CPU, disks, timers | the VGA's picture, Sound Blaster, the recompiler |
 | `mgs`, `tpm` | the game, sound mixing | the PlayStation's drawing |
 
 For the SNES, one frame looks like this:
@@ -202,6 +202,14 @@ and The Phantom Menace has it in the core's own memory. `memory::sync_code()` do
 the cache step.
 What the recompiler cannot do, or not exactly, is left to the interpreter. The
 interpreter also serves as the reference the translated code is tested against.
+
+The PC's recompiler works on the other CPU. A block that has run 64 times goes into
+a queue, as a copy, and is interpreted until its code is there. Only the machine's
+own task puts code into a block, and only while no recompiled code runs. So
+neither CPU has to wait for the other
+([fast_jit_async.h](https://github.com/esp-cpp/tiny386/blob/esp32p4/fast/fast_jit_async.h)).
+It saves less than it sounds: Golf's first hole is there 2 % sooner. The code
+itself, and the memory it waits for, take far longer than making it.
 
 The PC goes one step further with a few small loops of Windows 95 and Microsoft
 Golf that it knows: the sound mixer's, the search for a palette's nearest colour,
