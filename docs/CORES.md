@@ -220,6 +220,12 @@ memory and registers
 While Golf only plays its birds and wind, these loops were two thirds of all
 instructions.
 
+SimCity 2000 got something similar: for each building of its map it handed its
+picture to Windows and took it back, to draw a sign that hardly any building has.
+The core looks first whether there is a sign, and leaves Windows alone if not. The
+pictures are the same; the map scrolls by a step in 0.8 to 1.4 s instead of 1.4 to
+2.8, and a menu opens after 0.7 s instead of 2.2.
+
 ## Adding a core
 
 The Quake core
