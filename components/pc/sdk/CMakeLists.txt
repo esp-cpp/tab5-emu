@@ -53,11 +53,12 @@ emu_sdk_add_core(pc
   # reaches; IDE_ENABLE_WRITE_GATHER: a command's sectors written to the card at once - Windows 95 swapping
   # sector by sector took up to 40% of the time; IDE_ENABLE_READ_GATHER: and a read command's read so - Windows
   # 95's disk reads ~4x cheaper; IDE_ENABLE_READ_HANDLE, IDE_DISK_CACHE_KB: reads by a read-only handle, whose seeks
-  # don't walk the image's clusters, and a cache of them: Windows 95's start read for 3 s instead of 8; JIT_ASYNC, JIT_HOT=64: a block is compiled after 64 runs, on the other CPU (pc_core.cpp's
+  # don't walk the image's clusters, and a cache of them: Windows 95's start read for 3 s instead of 8; IDE_WRITE_BEHIND_KB: writes wait in
+  # memory, and the other CPU puts them on the card, in their order (pc_core.cpp's disk_task); JIT_ASYNC, JIT_HOT=64: a block is compiled after 64 runs, on the other CPU (pc_core.cpp's
   # recompiler_task) - Golf's first hole 0.5 s sooner than after 32, 3 s sooner than after 8: more code is slower to fetch; VGA_RETRACE_BY_CLOCK: DOS games that wait for the screen's retrace
   # see 70 a second, not one for each time the display task came by: 25 to 60; PC_SNAPSHOT, DISK_UNDO: a PC kept as
   # it is at the end of a session, and a way back for its disks: pc_keep.h)
-  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER IDE_ENABLE_READ_HANDLE IDE_DISK_CACHE_KB=1024 JIT_ASYNC JIT_HOT=64 VGA_RETRACE_BY_CLOCK PC_SNAPSHOT DISK_UNDO IRAM_ATTR_CPU_EXEC1=
+  DEFINITIONS USE_FAST FAST_PD FAST_PD_SIZE=0x260000 PD_TENURED=0x160000 FAST_JIT JIT_CODE_SIZE=0x100000 BUILD_ESP32 BPP=16 I386_ENABLE_FPU USE_FMOPL MIXER_BUF_LEN=512 PC_STEP_COUNT=2048 PD_X87_ENABLED IDE_ENABLE_WRITE_GATHER IDE_ENABLE_READ_GATHER IDE_ENABLE_READ_HANDLE IDE_DISK_CACHE_KB=768 IDE_WRITE_BEHIND_KB=256 JIT_ASYNC JIT_HOT=64 VGA_RETRACE_BY_CLOCK PC_SNAPSHOT DISK_UNDO IRAM_ATTR_CPU_EXEC1=
               "PC_CORE_VERSION=\"${version}\""
   COMPAT
   OPTIONS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-w>)
