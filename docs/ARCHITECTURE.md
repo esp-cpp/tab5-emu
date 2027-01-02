@@ -521,8 +521,10 @@ flowchart TB
     mk --> cores["build/cores/*.core<br/>and cores.json"]
     bin --> ci["CI: firmware-binaries.zip"]
     cores --> ci
-    ci -- "main only" --> pages["GitHub Pages:<br/>web console and latest build"]
-    pages -- "Full flash,<br/>Core files" --> tab5["Tab5"]
+    ci -- "main, releases" --> pages["GitHub Pages:<br/>web console and newest build"]
+    ci -- "releases" --> rel["GitHub release:<br/>firmware-binaries.zip, programmers"]
+    pages -- "Update firmware,<br/>Full flash" --> tab5["Tab5"]
+    rel -- "programmer" --> tab5
     bin -- "idf.py flash,<br/>emulink ota" --> tab5
     cores -- "emulink cores" --> tab5
 ```
@@ -534,8 +536,10 @@ flowchart TB
   [ext_ram_data_image.py](../tools/ext_ram_data_image.py)).
 - **`cores.json`** lists each core file with its size and the hash of its
   header, so that only the files that changed need to be copied.
-- **CI** builds every pull request, and `main` after a merge. Each green build
-  of `main` is published for the web console's Full flash.
+- **CI** builds every pull request, `main` after a merge, and every release. Each
+  green build of `main` or of a release is published for the web console's Update
+  firmware and Full flash. A release also gets `firmware-binaries.zip` (the
+  firmware and the cores) and a programmer for Windows, macOS and Linux.
 
 ## Where to look
 

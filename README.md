@@ -313,16 +313,17 @@ server in between.
   save, shown in the launcher at once and saved to the card a moment later.
 - 🔧 **System**: chip, memory, ESP-IDF, OTA state and the services on the
   link; restart (or into download mode), and **Update firmware**, which
-  opens the espp OTA console for `build/tab5-emu.bin` (the emulator takes
-  it itself; on a Tab5 still on the older partition table it restarts into
-  its updater first). **Core files** checks that the running firmware's
-  game core files are on the SD card, and copies them from the published
-  build or from a build's `cores` folder (the Dashboard says when some are
-  missing).
+  sends the newest published build to the running emulator and copies its
+  game cores to the SD card: one click, about a minute, no file to pick.
+  **My own build** takes your `build/tab5-emu.bin`. **Core files** checks that
+  the running firmware's game core files are on the SD card, and copies them
+  from the published build or from a build's `cores` folder (the Dashboard
+  says when some are missing).
 - 🧰 **Full flash**: writes a whole build through the ROM download mode
-  (esptool-js): bootloader, partition table, OTA data and the emulator. The images are the latest main build, which the Pages workflow
-  publishes next to the page, or your own build's files. The page restarts the
-  Tab5 into download mode, then you pick its port.
+  (esptool-js): bootloader, partition table, OTA data and the emulator. The
+  images are the newest published build (a release, or a later build of main),
+  which the Pages workflow puts next to the page, or your own build's files. The
+  page restarts the Tab5 into download mode, then you pick its port.
   - A Tab5 that no longer starts can be flashed too, without a connection.
   - On Android the port is opened over WebUSB, since Android's Web Serial
     does not list it.
@@ -365,14 +366,20 @@ runs the firmware as it comes.
 
 ## Get started
 
-1. Build and flash the firmware ([Build](#build)), or flash the latest main
-   build from the browser: the web console's **Full flash** tab (Chrome or
-   Edge, on a desktop or Android). A Tab5 without this firmware yet goes into
-   download mode when you hold its BOOT button while resetting it. After the
-   first flash, updates can go over USB from the web console or `emulink ota`.
-   The game cores go on the SD card: the Full flash and `emulink ota` copy them
-   too, and the web console's System tab does it by itself
-   ([Core files](#core-files-on-the-sd-card)).
+1. Put the firmware on the Tab5, with the SD card in it. One of:
+   - **From the browser** (Chrome or Edge, on a desktop or Android): the
+     [web console](https://esp-cpp.github.io/tab5-emu/)'s **Full flash** tab.
+     It copies the game cores to the SD card too.
+   - **With the programmer** for Windows, macOS or Linux from the
+     [latest release](https://github.com/esp-cpp/tab5-emu/releases/latest): run
+     it with the Tab5 plugged in. Then connect the web console once, which
+     copies the game cores ([Core files](#core-files-on-the-sd-card)), or copy
+     `cores/` from the release's `firmware-binaries.zip` to the card.
+   - **From source** ([Build](#build)).
+
+   A Tab5 without this firmware yet goes into download mode when you hold its
+   BOOT button while resetting it. Later updates are one click: **Update
+   firmware** on the web console's System tab, or `emulink ota`.
 2. Put your games, their boxart and a `metadata.csv` on a microSD card
    ([SD card layout](#sd-card-layout)). The web console's **Library** tab can
    add games one at a time over USB.

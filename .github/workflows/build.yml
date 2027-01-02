@@ -5,6 +5,10 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # a release gets this build's files: firmware-binaries.zip, and programs for
+  # Windows, macOS and Linux that flash it (by hand, they are only built)
+  release:
+    types: [published]
   workflow_dispatch:
 
 env:
@@ -16,6 +20,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    outputs:
+      programmer-files: ${{ steps.programmer_files.outputs.artifact-id }}
 
     steps:
     - name: Checkout repo
@@ -38,7 +45,9 @@ jobs:
         # idf.py size cannot parse this app's map file yet (its overlay output
         # sections, e.g. .tab5_ovl.snes), so it may fail without failing the build;
         # the size delta step below runs only when it wrote its file
-        command: 'idf.py build && { idf.py size --format json2 --output-file build/idf_size.json || rm -f build/idf_size.json; }'
+        # the last command records the esptool version this build used, so the
+        # packaging job packages the same one (its flash arguments follow it)
+        command: 'idf.py build && { idf.py size --format json2 --output-file build/idf_size.json || rm -f build/idf_size.json; } && python -m esptool version | tail -1 > build/esptool_version.txt'
 
     - name: Zip up firmware binaries
       run: |
@@ -53,12 +62,35 @@ jobs:
         name: firmware-binaries
         path: firmware-binaries.zip
 
+    - name: Attach files to release
+      uses: softprops/action-gh-release@v2
+      if: ${{ github.event.release && github.event.action == 'published' }}
+      with:
+        files: firmware-binaries.zip
+
+    # what the programmers below write, in the build's folders (they only
+    # write flash, so the game cores stay out of them)
+    - name: Upload the programmers' files
+      uses: actions/upload-artifact@v4
+      id: programmer_files
+      if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
+      with:
+        name: programmer-files
+        path: |
+          build/bootloader/bootloader.bin
+          build/partition_table/partition-table.bin
+          build/ota_data_initial.bin
+          build/tab5-emu.bin
+          build/flasher_args.json
+          build/flash_args
+          build/esptool_version.txt
+
     - name: Determine Size Delta
       # pushes to main record their sizes, which pull requests use as their
       # base. Not a gate: when the base has no recorded sizes it is built, and
       # a base that does not build in CI cannot fail the firmware build above.
       # Only when idf.py size worked above (see the build step).
-      if: ${{ hashFiles('build/idf_size.json') != '' }}
+      if: ${{ hashFiles('build/idf_size.json') != '' && github.event_name != 'release' }}
       continue-on-error: true
       uses: esp-cpp/esp-idf-size-delta@v1
       with:
@@ -71,3 +103,19 @@ jobs:
         head_size_json: build/idf_size.json
         build_command: 'idf.py build'
         record: ${{ github.event_name == 'push' }}
+
+  package:
+    name: Package the binaries into executables for Windows, macOS, and Linux (Ubuntu)
+    needs: build
+    if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # (it attaches them to the release)
+      - uses: esp-cpp/esp-packaged-programmer-action@v1
+        with:
+          zipfile-id: ${{ needs.build.outputs.programmer-files }}
+          programmer-name: 'tab5-emu_programmer'

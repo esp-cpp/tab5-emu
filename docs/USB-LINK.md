@@ -146,10 +146,10 @@ copied:
 | `emulink ota` | yes, before the firmware |
 | `emulink cores` | yes, only them |
 | Web console: Full flash of the published build | yes, afterwards |
-| Web console: Update firmware | **no**: older cores go on working, and the System tab can copy a build's `cores` folder |
+| Web console: Update firmware | yes, once the new firmware runs (**My own build**: no, the System tab can copy a build's `cores` folder) |
 
-The web console offers to copy cores by itself only when one is missing, not when
-one is older.
+The web console's System tab offers to copy cores when one is missing, and, on a
+Tab5 that runs the published build, when one is another build's.
 
 `emulink cores <file>.core` puts a single core on the card, without a new
 firmware. What it needs to know:
