@@ -43,6 +43,10 @@ set_source_files_properties(${engine} "${CMAKE_CURRENT_LIST_DIR}/quake_glue.c" P
 
 execute_process(COMMAND git describe --always --dirty --tags WORKING_DIRECTORY "${Q}"
                 OUTPUT_VARIABLE version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+# (what the console's "version" says: the version, not when it was built: the
+# same sources give the same core file)
+set_property(SOURCE "${Q}/host.c" "${Q}/host_cmd.c" APPEND PROPERTY COMPILE_DEFINITIONS
+  "__TIME__=\"quake.core\"" "__DATE__=\"${version}\"")
 emu_sdk_add_core(quake
   VERSION "${version}"
   SOURCES ${engine} "${CMAKE_CURRENT_LIST_DIR}/quake_glue.c" "${CMAKE_CURRENT_LIST_DIR}/quake_core.cpp"

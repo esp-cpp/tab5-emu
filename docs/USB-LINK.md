@@ -157,8 +157,9 @@ firmware. What it needs to know:
 - a core built with a newer SDK than the firmware's is refused when it is
   started;
 - **save states of Metal Gear Solid and The Phantom Menace load only in the core
-  that wrote them** ([why](PLAYSTATION.md#save-states)), and may not load after a
-  firmware update either. Save in the game, to the memory card, before replacing
+  that wrote them** or one built from the same sources
+  ([why](PLAYSTATION.md#save-states)), and may not load after a firmware update
+  either. Save in the game, to the memory card, before replacing
   one of these.
 
 ## The web console
