@@ -85,6 +85,11 @@ flowchart TB
   same major version. A newer core on an older firmware is refused, with words
   that say what to update. So after an SDK update the firmware goes first, then
   the cores.
+- **The pages may come from several blocks of the heap.** If there is no block for
+  all of a core, the loader takes the largest one and goes on with the rest. Mapped,
+  the pieces follow each other, and the core does not notice. On the ESP32-S3, which
+  has far less memory, one small block left in the middle of it was enough to keep
+  Metal Gear Solid from starting.
 - **Whole megabytes are mapped**, even for a small core. The P4 fetches
   instructions ahead, and a fetch from an unmapped page is an error it does not
   forgive.
@@ -109,7 +114,7 @@ flowchart TB
 | `scummvm` | ScummVM | 3.3 MB | 8 MB: the running game's memory |
 | `jk` | OpenJKDF2 | 1.0 MB | 6 MB: the engine's heap, which goes on in the firmware's when full |
 | `quake` | quakegeneric (WinQuake) | 0.3 MB | 12 MB: Quake's hunk |
-| `pc` | tiny386 | 0.7 MB | 18 MB: the PC's RAM, video RAM and code |
+| `pc` | tiny386 | 0.8 MB | 18 MB: the PC's RAM, video RAM and code |
 | `mgs` | mgs_reversing, psyz | 1.3 MB | 6 MB: the console's memory |
 | `tpm` | tpm-decomp, psyz | 0.7 MB | 6 MB: video memory, sound, drawing queue (the console's RAM is in the core itself) |
 

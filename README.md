@@ -643,6 +643,19 @@ that itself.
 Don't use `--recursive`: the engines' own submodules are desktop-only
 dependencies (this is the list CI checks out).
 
+**After pulling a newer version**, update the submodules and delete two files that
+ESP-IDF made for the old one, before you build:
+
+```sh
+git pull && git submodule update
+rm -f sdkconfig dependencies.lock    # made anew: the settings, the components' versions
+```
+
+ESP-IDF keeps them if they are there. With the old `dependencies.lock`, some of espp's
+parts would stay old. With the old `sdkconfig`, changed defaults would not reach your
+build. Memory is the first to suffer, and with it the save states of Metal Gear Solid
+and The Phantom Menace, which need everything at its usual address.
+
 ### Updates over USB
 
 The flash has two emulator slots of the same size (`ota_0` and `ota_1`,
@@ -855,8 +868,9 @@ core file, not part of the firmware's link: the cores (the `sdk/` folders of
 [`components/pico8/femto8`](https://github.com/esp-cpp/femto8),
 [`components/darkforces/TheForceEngine`](https://github.com/esp-cpp/TheForceEngine),
 `components/gba`, `components/snes`, `components/picodrive`,
-`components/scummvm`, `components/mgs`, `components/tpm`, `components/jk`,
-`components/quake` and `components/pc`) are built against the SDK (`components/emu-sdk`) into a
+[`components/mgs/mgs_reversing`](https://github.com/esp-cpp/mgs_reversing),
+[`components/tpm/tpm-decomp`](https://github.com/esp-cpp/tpm-decomp),
+`components/scummvm`, `components/jk`, `components/quake` and `components/pc`) are built against the SDK (`components/emu-sdk`) into a
 file per console or game: `nes.core`, `genesis.core`, `gb.core`, `gbc.core`,
 `sms.core`, `gg.core`, `msx.core`, `doom.core`, `pico8.core`,
 `darkforces.core`, `gba.core`, `snes.core`, `32x.core`, `scummvm.core`,
@@ -877,8 +891,8 @@ they run on any firmware with that API's version, whatever else changed.
   PSRAM (about 14 MB/s), checks it, links its imports and maps it at its own
   address ([`main/sdk_cart.hpp`](main/sdk_cart.hpp),
   [`main/sdk_host.cpp`](main/sdk_host.cpp)); a core's hot code and data go
-  to internal RAM while there is room. It gives the memory back when the
-  game ends. A file that is missing, damaged or for another SDK version is
+  to internal RAM while there is room. The PSRAM for a core need not be in one
+  piece. The firmware gives the memory back when the game ends. A file that is missing, damaged or for another SDK version is
   refused: the launcher says why, and `emulink launch` fails with the same
   message.
 - **Settings:** a core's own settings appear in the pause menu, and their
@@ -941,7 +955,7 @@ and share the emulator cores, the USB link, `emulink` and the web console.
 | Chip | ESP32-P4, 2× RISC-V @ 360 MHz, 32 MB PSRAM | ESP32-S3, 2× Xtensa LX7 @ 240 MHz, PSRAM |
 | Screen | 5" 1280x720 touch | 2.4" 320x240 touch |
 | Controls | touch gamepad, USB gamepads / keyboards / mice | d-pad, A / B / X / Y, Start / Select, haptics |
-| Systems | everything on the right, plus SNES, GBA, Sega 32X, ScummVM, a Windows 95 PC, and native Metal Gear Solid, The Phantom Menace, Jedi Knight and Quake | NES, Game Boy / Color, Master System / Game Gear, Genesis, MSX, PICO-8, Doom, Dark Forces |
+| Systems | everything on the right, plus SNES, GBA, Sega 32X, ScummVM, a Windows 95 PC, and native Jedi Knight and Quake | NES, Game Boy / Color, Master System / Game Gear, Genesis, MSX, PICO-8, Doom, Dark Forces, native Metal Gear Solid and The Phantom Menace |
 | Web console | [esp-cpp.github.io/tab5-emu](https://esp-cpp.github.io/tab5-emu/) | [esp-cpp.github.io/esp-box-emu](https://esp-cpp.github.io/esp-box-emu/) |
 
 ## License

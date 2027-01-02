@@ -346,9 +346,11 @@ flowchart TB
 ```
 
 - **The core window** is a range of addresses that nothing else uses. The
-  core's memory comes from the heap wherever there is room, and is then mapped
-  at the window. So a core's code and data are at the same addresses every
-  time, which save states of the PlayStation games depend on.
+  core's memory comes from the heap wherever there is room, in several pieces if
+  there is no room for it in one, and is then mapped at the window, piece after
+  piece. So a core's code and data are at the same addresses every time, which save
+  states of the PlayStation games depend on. (What a game asks for as one block, the
+  scratch block below, must still be in one piece.)
 - **The ROM arena** is one block of about 6 MB, reserved at boot, because
   later the heap may have no piece that big. SNES keeps its ROM in it, Jedi
   Knight its heap, the PlayStation games most of their console's memory.
