@@ -395,7 +395,7 @@ What a save state holds depends on the core:
 |---|---|---|
 | Emulators | the emulated console's memory and chips | meant to load |
 | Jedi Knight, Quake, Doom, Dark Forces, ScummVM | the engine's own saved game | meant to load |
-| Metal Gear Solid, The Phantom Menace | the memory of the running program, addresses and all | **refused**: use the memory card to keep progress. A firmware update can have the same effect, if it moves the ROM arena |
+| Metal Gear Solid, The Phantom Menace | the memory of the running program, addresses and all | **refused**: use the memory card to keep progress. The same sources give the same core, wherever they are built, so a state outlives any update that leaves the core's sources, tools and settings as they were. A firmware update can have the same effect as a new core, if it moves the ROM arena |
 | PC | no slots: the PC is kept when it is quit ([below](#a-pc-that-goes-on)) | goes on, unless a device's state has changed: then a start from the beginning |
 
 States survive a restart of the game and of the Tab5. If a game has a state,

@@ -232,11 +232,17 @@ It fits only if every address in it is right again. This is why:
 
 - the core always runs at the same address ([core window](ARCHITECTURE.md#memory));
 - the console's memory is one block at a fixed place, not many small ones;
-- a state is refused by another build of the core, where functions are
+- a state is refused by another version of the core, where functions are
   elsewhere, and by a firmware that has the block at another address. Both games
   put their block at a full megabyte, so that most firmware updates do not move
-  it. **Progress that should last goes on the memory card**, by saving in the
-  game itself.
+  it;
+- the same sources give the same program, byte for byte, in every folder and on
+  every computer
+  ([how](https://github.com/esp-cpp/emu-sdk#building-a-core)). So an update that
+  does not touch these games leaves their states usable, whoever built it.
+
+**Progress that should last goes on the memory card**, by saving in the
+game itself.
 
 Loading one while the game runs, for Metal Gear Solid:
 

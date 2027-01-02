@@ -267,11 +267,12 @@ What an update does to them:
 |---|---|
 | Memory cards | always load |
 | Save states of the emulators, Jedi Knight, Quake, Doom, Dark Forces and ScummVM | are meant to load |
-| Save states of Metal Gear Solid and The Phantom Menace | **no longer load**: before you update, save in the game too |
+| Save states of Metal Gear Solid and The Phantom Menace | load **only if the game's core is the same as before**: before you update, save in the game too |
 
-The states of these two hold the running game as it lies in memory. A firmware
-update usually leaves them usable, but may not. One from another version is
-refused before it changes anything, and the pause menu says why.
+The states of these two hold the running game as it lies in memory. They stay
+usable as long as an update leaves the game's own core as it was, whoever built
+it; a firmware update alone usually does, but may not. One from another version
+is refused before it changes anything, and the pause menu says why.
 
 The PC has no slots, but is kept as it is whenever you quit it
 ([below](#a-pc-goes-on-where-it-was)).
