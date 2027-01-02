@@ -643,15 +643,16 @@ that itself.
 Don't use `--recursive`: the engines' own submodules are desktop-only
 dependencies (this is the list CI checks out).
 
-**After pulling a newer version**, update the submodules and delete `sdkconfig`
-before you build:
+**After pulling a newer version**, update the submodules and delete two files that
+ESP-IDF made for the old one, before you build:
 
 ```sh
 git pull && git submodule update
-rm -f sdkconfig    # made anew from sdkconfig.defaults
+rm -f sdkconfig dependencies.lock    # made anew: the settings, the components' versions
 ```
 
-ESP-IDF keeps an `sdkconfig` that is there, so changed defaults would not reach your
+ESP-IDF keeps them if they are there. With the old `dependencies.lock`, some of espp's
+parts would stay old. With the old `sdkconfig`, changed defaults would not reach your
 build. Memory is the first to suffer, and with it the save states of Metal Gear Solid
 and The Phantom Menace, which need everything at its usual address.
 
