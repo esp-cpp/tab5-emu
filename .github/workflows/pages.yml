@@ -78,9 +78,9 @@ jobs:
           fw=site/firmware/latest
           mkdir -p "$fw"
           if [ -z "${RUN_ID:-}" ]; then
-            RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --status success --limit 100 \
-                       --json databaseId,event,headBranch \
-                       --jq '[.[] | select(.event == "release" or (.event == "push" and .headBranch == "main"))][0].databaseId // empty')
+            # (the newer of main's last one and the last release's: run ids go up)
+            runs() { gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --status success --limit 1 --json databaseId --jq '.[].databaseId' "$@"; }
+            RUN_ID=$({ runs --event push --branch main; runs --event release; } | sort -n | tail -1)
           fi
           if [ -z "$RUN_ID" ] || ! gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name firmware-binaries --dir "$fw"; then
             echo "No build to publish: the console goes out without firmware"
